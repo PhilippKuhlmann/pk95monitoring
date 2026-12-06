@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"pk95monitoring/internal/eventrules"
 	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/store"
 )
@@ -25,14 +24,14 @@ const (
 )
 
 // inventoryKey reports whether a check takes part in the inventory: not reach, not the
-// discovery check, not network checks and system log rules (both are configured), not the
-// event log check of agents before 0.16 (replaced by the rules) and not the backup checks.
-// Backup checks (Proxmox guests and tasks, Veeam, Proxmox Backup Server) stay out: backup
-// groups, jobs and their tasks come and go with the backups, and a new job must alert at
-// once instead of waiting as "new" until somebody accepts it.
+// discovery check, not network checks (configured) and none of the checks with a page of
+// their own (model.SeparateCheck: updates, system log rules, the event log check of agents
+// before 0.16, backups). The device page does not list those, so a "new" one could not be
+// accepted there. Backup groups, jobs and their tasks also come and go with the backups, and
+// a new job must alert at once instead of waiting as "new" until somebody accepts it.
 func inventoryKey(k string) bool {
-	return k != "" && k != reachKey && k != model.DiscoveryKey && k != "eventlog" && !strings.HasPrefix(k, "net:") && !strings.HasPrefix(k, eventrules.KeyPrefix) &&
-		!model.BackupCheck(k) && !strings.HasPrefix(k, "hv:") // Hyper-V VMs move (cluster, Replica failover)
+	return k != "" && k != reachKey && k != model.DiscoveryKey && !strings.HasPrefix(k, "net:") &&
+		!model.SeparateCheck(k) && !strings.HasPrefix(k, "hv:") // Hyper-V VMs move (cluster, Replica failover)
 }
 
 // reindex rebuilds the set of new keys and the vanished list from the inventory.

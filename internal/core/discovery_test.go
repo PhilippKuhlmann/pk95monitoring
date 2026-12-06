@@ -242,21 +242,28 @@ func TestDiscoveryBaselineAfterUpdate(t *testing.T) {
 
 // Backup checks are no part of the inventory: a PBS job or backup group found later alerts at
 // once instead of waiting as "new", and the discovery check does not list it.
-func TestDiscoveryIgnoresBackupChecks(t *testing.T) {
+// Checks with a page of their own (backups, updates, system log rules) are not on the device
+// page, so they must not wait there as "new" in the inventory.
+func TestDiscoveryIgnoresSeparateChecks(t *testing.T) {
 	e := newEnv(t, Options{})
 	id := e.discoveryAgent(t, "pbs01")
 	e.report(t, id, diskCheck(40), model.Check{Key: "pbs:server", Name: "Backup-Server", State: model.StateOK})
 	e.clk.Add(time.Minute)
 	e.report(t, id, diskCheck(40), model.Check{Key: "pbs:server", Name: "Backup-Server", State: model.StateOK},
 		model.Check{Key: "pbs:task:syncjob:backup:offsite:s-nightly", Name: "Sync-Job", State: model.StateCrit, Message: "Fehlgeschlagen"},
-		model.Check{Key: "veeam:job:x", Name: "Täglich", State: model.StateWarn})
+		model.Check{Key: "veeam:job:x", Name: "Täglich", State: model.StateWarn},
+		model.Check{Key: "pve:updates:srv-pve01", Name: "Updates srv-pve01", State: model.StateWarn},
+		model.Check{Key: "updates", Name: "Updates", State: model.StateOK},
+		model.Check{Key: "ev:rule1", Name: "Anmeldefehler", State: model.StateOK})
 	e.wait()
 	st := e.c.Status(id)
 	if cs := mustCheck(t, st, "pbs:task:syncjob:backup:offsite:s-nightly"); cs.Mode != "" || cs.State != model.StateCrit {
 		t.Fatalf("PBS job: %+v", cs)
 	}
-	if cs := mustCheck(t, st, "veeam:job:x"); cs.Mode != "" {
-		t.Fatalf("Veeam job: %+v", cs)
+	for _, k := range []string{"veeam:job:x", "pve:updates:srv-pve01", "updates", "ev:rule1"} {
+		if cs := mustCheck(t, st, k); cs.Mode != "" {
+			t.Fatalf("%s: %+v", k, cs)
+		}
 	}
 	if dc := mustCheck(t, st, model.DiscoveryKey); dc.State != model.StateOK || dc.Message != "1 Dienst bekannt, nichts zu entscheiden" {
 		t.Fatalf("discovery: %+v", dc)
