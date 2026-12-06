@@ -92,3 +92,37 @@ func TestForecast(t *testing.T) {
 		t.Fatalf("expiry %+v", rows)
 	}
 }
+
+// Proxmox Backup Server datastores get the same forecast (PBS's own estimate is not used).
+func TestForecastPBSDatastore(t *testing.T) {
+	e := newEnv(t, Options{})
+	id := e.agentDevice(t, "pbs", nil)
+	now := e.clk.Now().Unix()
+	ds := func(pct float64) model.Check {
+		return model.Check{Key: "pbs:ds:offsite", Name: "Datastore offsite", Group: "Datastores", State: model.StateOK,
+			Metrics: []model.Metric{{Name: "storage.usage", Instance: "offsite", Value: pct, Unit: "%"}}}
+	}
+	// 10 days: grows 0.5 % per day up to 91 %
+	for ts := now - 10*86400; ts < now; ts += 1800 {
+		if err := e.st.WriteMetrics(id, ts, []model.Check{ds(91 - 0.5*float64(now-ts)/86400)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.c.UpdateForecasts(); err != nil {
+		t.Fatal(err)
+	}
+	e.report(t, id, ds(91))
+	cs, _ := findCheck(e.c.Status(id), "pbs:ds:offsite")
+	days := math.NaN()
+	for _, m := range cs.Metrics {
+		if m.Name == "forecast.days" {
+			days = m.Value
+		}
+	}
+	if math.Abs(days-18) > 0.5 || cs.State != model.StateWarn || cs.Facts["Zuwachs"] != "0,5 % pro Tag" || cs.Facts["Voll voraussichtlich"] == "" {
+		t.Fatalf("forecast %v: %+v", days, cs)
+	}
+	if rows := e.c.Expiry(); len(rows) != 1 || rows[0].CheckKey != "pbs:ds:offsite" || rows[0].Kind != "storage" {
+		t.Fatalf("expiry %+v", rows)
+	}
+}

@@ -24,7 +24,8 @@ const (
 	Secret  = "c0ffee00-1234-4abc-9def-0123456789ab"
 )
 
-// Store is a simulated datastore; FullInDays 0 = no estimate.
+// Store is a simulated datastore. FullInDays > 0: it grows steadily and is full in that many
+// days (sent as PBS's "estimated-full-date" too; the demo back-fills the trend, see Growth).
 type Store struct {
 	Name              string
 	TotalGiB, UsedGiB float64
@@ -117,6 +118,20 @@ func New() *Server {
 	}
 	s.srv = httptest.NewTLSServer(http.HandlerFunc(s.handle))
 	return s
+}
+
+// Growth returns the growth of the datastores that fill up, in percentage points per day by
+// store name.
+func (s *Server) Growth() map[string]float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string]float64{}
+	for _, st := range s.stores {
+		if st.FullInDays > 0 && st.TotalGiB > 0 {
+			out[st.Name] = (100 - 100*st.UsedGiB/st.TotalGiB) / float64(st.FullInDays)
+		}
+	}
+	return out
 }
 
 // Close stops the server.

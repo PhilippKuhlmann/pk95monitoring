@@ -631,8 +631,10 @@ proxmox-backup-manager acl update / Audit --auth-id pk95mon@pbs
 proxmox-backup-manager acl update / Audit --auth-id 'pk95mon@pbs!monitoring'
 ```
 
-- **Datastores:** Belegung, frei und gesamt (85 / 95 %); schätzt der Backup-Server, dass ein Datastore in weniger
-  als 30 Tagen voll ist, ist das eine Warnung.
+- **Datastores:** Belegung, frei und gesamt (85 / 95 %) und die Speicherprognose wie bei jedem Speicher (siehe
+  [Speicherprognose](#speicherprognose)): voll in weniger als 30 Tagen ist eine Warnung, in weniger als 7 Tagen
+  kritisch. Die eigene Schätzung des Backup-Servers wird nicht verwendet – sie liegt nach Prune und Garbage
+  Collection oft in der Vergangenheit.
 - **Verifizierung:** ist die neueste Sicherung einer Gruppe bei der Verifizierung durchgefallen, ist das kritisch –
   sie lässt sich womöglich nicht wiederherstellen.
 - **Sicherungsgruppen:** neueste Sicherung je Gruppe (auch in Namespaces) mit Alter, Größe und Anzahl.
@@ -695,14 +697,15 @@ Eine Regel nennt einen Check-Schlüssel (`snmp:if:Gi1/0/1`) oder ein Muster mit 
 
 ## Speicherprognose
 
-Für jede Festplatte (Agent), jeden Proxmox-Speicher, ZFS-Pool und jedes Veeam-Repository berechnet der Server
+Für jede Festplatte (Agent), jeden Proxmox-Speicher, ZFS-Pool, jedes Veeam-Repository und jeden
+Proxmox-Backup-Server-Datastore berechnet der Server
 stündlich aus dem Verlauf der letzten 14 Tage, wie schnell der Speicher wächst, und daraus, **in wie vielen Tagen er
 voll ist** (Messwert `forecast.days`). Unter 30 Tagen gibt es eine Warnung, unter 7 Tagen einen kritischen Alarm –
 lange bevor die 85-%-Grenze greift. Eine Bereinigung (Belegung fällt um mehr als 3 Prozentpunkte) startet den Trend
 neu; gebraucht werden mindestens zwei Tage Verlauf danach. Stabiler oder schrumpfender Speicher und Prognosen über
 ein Jahr erscheinen nicht. Die Karte zeigt „voll in N Tagen“, die Fakten „Voll voraussichtlich“ und „Zuwachs“, die
-Seite **Ablaufdaten** listet allen Speicher, der in den nächsten 90 Tagen voll ist. Proxmox-Backup-Server-Datastores
-behalten ihre eigene Schätzung des Backup-Servers.
+Seite **Ablaufdaten** listet allen Speicher, der in den nächsten 90 Tagen voll ist. Auf der Seite des Checks setzt
+eine gestrichelte Linie die Belegung als Prognose fort (bis zur Hälfte des gewählten Zeitraums in die Zukunft).
 
 ## Netzwerk-Scan
 

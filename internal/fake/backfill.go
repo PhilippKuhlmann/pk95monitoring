@@ -18,13 +18,14 @@ import (
 var backfillStep int64 = 300
 
 // demoPolled are the polled demo devices (back-filled from one poll).
-var demoPolled = []string{"demo-pve", "demo-switch", "demo-unifi", "demo-ups", "demo-nut", "demo-printer", "demo-nas", "demo-web", "demo-sophos", "demo-securepoint", "demo-opnsense"}
+var demoPolled = []string{"demo-pve", "demo-pbs", "demo-switch", "demo-unifi", "demo-ups", "demo-nut", "demo-printer", "demo-nas", "demo-web", "demo-sophos", "demo-securepoint", "demo-opnsense"}
 
 // backfill writes BackfillDays of 5-minute samples for every demo device that has no
 // history yet (all of them on the first start; on later starts the demo devices added by a
 // newer version), then rolls them up. Agents use their simulation; the other devices are
-// polled once and their values are varied around the current ones.
-func backfill(c *core.Core, agents []*simAgent, now time.Time) error {
+// polled once and their values are varied around the current ones. growth (check key →
+// percentage points per day) gives fill levels a steady trend, so the forecast has one.
+func backfill(c *core.Core, agents []*simAgent, now time.Time, growth map[string]float64) error {
 	if BackfillDays <= 0 {
 		return nil
 	}
@@ -92,7 +93,7 @@ func backfill(c *core.Core, agents []*simAgent, now time.Time) error {
 	wg.Wait()
 	for id, tpl := range templates {
 		for ts := start; ts < end; ts += backfillStep {
-			if err := c.St.WriteMetrics(id, ts, vary(tpl, ts, end)); err != nil {
+			if err := c.St.WriteMetrics(id, ts, vary(tpl, ts, end, growth)); err != nil {
 				return err
 			}
 			wrote = true
@@ -152,8 +153,8 @@ func seedOf(s string) float64 {
 }
 
 // vary returns the template checks with values for time ts (end = now): gauges swing with
-// the day, counters and ages run backwards.
-func vary(tpl []model.Check, ts, end int64) []model.Check {
+// the day, counters and ages run backwards, fill levels with a growth rate grow towards now.
+func vary(tpl []model.Check, ts, end int64, growth map[string]float64) []model.Check {
 	out := make([]model.Check, 0, len(tpl))
 	ago := float64(end - ts)
 	day := 2 * math.Pi * float64(ts%86400) / 86400
@@ -162,11 +163,22 @@ func vary(tpl []model.Check, ts, end int64) []model.Check {
 			continue
 		}
 		n := model.Check{Key: ch.Key, Name: ch.Name, Group: ch.Group, State: ch.State}
+		rate, trend := growth[ch.Key]
+		usage := 0.0 // current fill level of a check with a trend (scales storage.used)
+		for _, m := range ch.Metrics {
+			if m.Name == "storage.usage" {
+				usage = m.Value
+			}
+		}
 		for _, m := range ch.Metrics {
 			s := seedOf(ch.Key + m.SeriesKey())
 			w := 0.6*math.Sin(day-2+s) + 0.25*math.Sin(float64(ts)/1900+s) + 0.3*(noise(s, ts)-0.5)
 			v := m.Value
 			switch {
+			case trend && m.Name == "storage.usage":
+				v = clamp(v-rate*ago/86400+0.1*w, 0, 100)
+			case trend && m.Name == "storage.used" && usage > 0:
+				v *= clamp(usage-rate*ago/86400, 0, 100) / usage
 			case strings.HasSuffix(m.Name, ".total"):
 			case m.Name == "uptime":
 				if v -= ago; v < 0 {

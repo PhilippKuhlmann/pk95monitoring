@@ -127,7 +127,11 @@ func Setup(c *core.Core) (stop func(), err error) {
 		closeAll()
 		return nil, err
 	}
-	if err := backfill(c, agents, now); err != nil {
+	growth := map[string]float64{}
+	for store, rate := range pbsSrv.Growth() {
+		growth["pbs:ds:"+store] = rate
+	}
+	if err := backfill(c, agents, now, growth); err != nil {
 		log.Printf("demo: back-fill: %v", err)
 	}
 	createWindows(c)

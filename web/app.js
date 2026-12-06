@@ -2422,6 +2422,8 @@ function bindRowLinks(root) {
 const GROUP_ORDER = ["Status", "Cluster", "Knoten", "System", "Hochverfügbarkeit", "Gateways", "VPN", "Festplatten", "Speicher", "VMs", "Container", "VMs / Container", "Active Directory", "Microsoft 365", "Lizenzen", "App-Registrierungen", "SQL Server", "SQL-Datenbanken", "SQL-Agent-Aufträge", "UniFi", "UniFi-Geräte", "UniFi Protect", "Kameras", "Hyper-V", "Hyper-V Replikation", "Docker", "Netzteile", "Kühlung", "RAID", "Netzwerk", "Schnittstellen", "PoE", "USV", "Drucker", "Sensoren", "Platten", "Dienste", "Updates", "Sicherungen", "Replikation", "Zertifikate", "Eigene Werte", "Netzwerk-Checks"];
 // tableKind: checks of large groups are table rows (Proxmox nodes, guests and storage, switch ports,
 // toner); every other check is a card.
+// FILL_METRICS: fill levels (percent) the core forecasts (forecast.days, see core/forecast.go).
+const FILL_METRICS = ["disk.usage", "storage.usage", "zfs.usage"];
 // fullIn: "voll in 23 Tagen" from the storage forecast of a check ("" without one).
 // fmtAgeH formats hours as "12 Min.", "3 Std." or "2 Tagen".
 const fmtAgeH = (h) => (h < 1 ? `${Math.max(1, Math.round(h * 60))} Min.` : h < 48 ? `${Math.round(h)} Std.` : `${Math.round(h / 24)} Tagen`);
@@ -3560,11 +3562,13 @@ function nearest(points, t) {
 }
 
 // chartCls is the colour class of series i of a chart; a series with dash (a total next to the
-// used value) is a gray dashed line.
-const chartCls = (list, i) => (list[i] && list[i].dash ? "sd" : `s${i % N_COLORS}`);
+// used value) is a gray dashed line, a trend (forecast) an amber dashed one.
+const chartCls = (list, i) => (list[i] && list[i].trend ? "st" : list[i] && list[i].dash ? "sd" : `s${i % N_COLORS}`);
 // drawChart renders one chart (several series of one metric) into box and binds the hover crosshair.
-// Series points: [ts, avg, min, max]; null avg or a jump in time is drawn as a gap.
-function drawChart(box, list, unit, from, to, step) {
+// Series points: [ts, avg, min, max]; null avg or a jump in time is drawn as a gap. A trend series
+// (trend: true, dash: true) is one straight line into the future: to is then later than now, and
+// nowAt marks the present with a vertical line.
+function drawChart(box, list, unit, from, to, step, nowAt) {
   const W = Math.max(280, Math.round(box.clientWidth || 600)), H = W < 520 ? 190 : 230;
   const PL = 62, PR = 12, PT = 10, PB = 24;
   const iw = W - PL - PR, ih = H - PT - PB;
@@ -3595,9 +3599,11 @@ function drawChart(box, list, unit, from, to, step) {
     if (x < PL - 0.5 || x > W - PR + 0.5) return;
     s += `<line class="gl gx" x1="${f1(x)}" x2="${f1(x)}" y1="${PT}" y2="${PT + ih}"/><text class="ax" x="${f1(Math.min(Math.max(x, PL + 14), W - PR - 14))}" y="${H - 6}" text-anchor="middle">${esc(timeLabel(t, tt.st, to - from))}</text>`;
   });
+  if (isNum(nowAt) && nowAt > from && nowAt < to) { const x = f1(X(nowAt)); s += `<line class="nowl" x1="${x}" x2="${x}" y1="${PT}" y2="${PT + ih}"/>`; }
   pts.forEach((ps, i) => {
     const segs = [];
     let cur = [];
+    if (list[i].trend) { if (ps.length > 1) segs.push(ps); ps = []; }
     ps.forEach((p, k) => {
       if (!isNum(p[1])) { if (cur.length) segs.push(cur); cur = []; return; }
       if (cur.length && p[0] - ps[k - 1][0] > gapAfter) { segs.push(cur); cur = []; }
@@ -3622,7 +3628,13 @@ function drawChart(box, list, unit, from, to, step) {
   const hide = () => { tip.hidden = true; xh.setAttribute("visibility", "hidden"); dots.innerHTML = ""; };
   const show = (t) => {
     t = Math.max(from, Math.min(to, t));
-    const rows = pts.map((ps, i) => { const p = nearest(ps, t); return p && Math.abs(p[0] - t) <= gapAfter && isNum(p[1]) ? { i, p } : null; }).filter(Boolean);
+    const rows = pts.map((ps, i) => {
+      if (list[i].trend) { // the straight line at t, from now on
+        const [a, b] = [ps[0], ps[ps.length - 1]];
+        return a && b && b[0] > a[0] && t > a[0] + gapAfter && t <= b[0] ? { i, p: [t, a[1] + ((b[1] - a[1]) * (t - a[0])) / (b[0] - a[0])] } : null;
+      }
+      const p = nearest(ps, t); return p && Math.abs(p[0] - t) <= gapAfter && isNum(p[1]) ? { i, p } : null;
+    }).filter(Boolean);
     if (!rows.length) { hide(); return; }
     const at = rows.reduce((a, r) => (Math.abs(r.p[0] - t) < Math.abs(a - t) ? r.p[0] : a), rows[0].p[0]);
     cur = at;
@@ -4177,14 +4189,26 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     const { from, to, step } = cache;
     info.textContent = `${fmtTime(from, true)} bis ${fmtTime(to, true)}${step ? ` · ein Punkt je ${fmtUptime(step)}` : ""}`;
     const last = (x) => { for (let i = (x.points || []).length - 1; i >= 0; i--) if (isNum(x.points[i][1])) return x.points[i][1]; return null; };
-    defs.forEach((d) => { d.full = d.list.map((s) => ({ ...s, points: (cache.byId.get(s.id) || {}).points || [] })); });
+    defs.forEach((d) => { d.full = d.list.map((s) => ({ ...s, points: (cache.byId.get(s.id) || {}).points || [] })); d.to = to; });
+    // fill levels with a forecast: a dashed line from the current level towards 100 %, at most
+    // half the range into the future (the history keeps two thirds of the width)
+    defs.forEach((d) => {
+      const multi = new Set(d.full.map((s) => s.instance || "")).size > 1;
+      d.full.slice().forEach((s) => {
+        const days = c && FILL_METRICS.includes(s.name) ? mval(c, "forecast.days", s.instance || "") : null, v = last(s);
+        if (!isNum(days) || !isNum(v) || days <= 0 || v >= 100) return;
+        const ext = Math.min(days * 86400, (to - from) / 2), rate = (100 - v) / (days * 86400);
+        d.full.push({ label: multi && s.instance ? `Prognose ${s.instance}` : "Prognose", inst: s.instance || "", trend: true, dash: true, points: [[to, v], [to + ext, Math.min(100, v + rate * ext)]] });
+        d.to = Math.max(d.to, to + ext);
+      });
+    });
     charts.innerHTML = defs.map((d, i) => {
-      const legend = d.full.length > 1 ? `<div class="legend">${d.full.map((x, j) => `<span><i class="sw ${chartCls(d.full, j)}${x.dash ? " dash" : ""}"></i>${esc(x.label)} <b>${esc(fmtVal(last(x), d.unit))}</b></span>`).join("")}</div>`
+      const legend = d.full.length > 1 ? `<div class="legend">${d.full.map((x, j) => `<span><i class="sw ${chartCls(d.full, j)}${x.dash ? " dash" : ""}"></i>${esc(x.label)} <b>${esc(x.trend ? fullIn({ metrics: (c.metrics || []).filter((m) => (m.i || "") === x.inst) }) : fmtVal(last(x), d.unit))}</b></span>`).join("")}</div>`
         : `<div class="legend"><span>zuletzt <b>${esc(fmtVal(last(d.full[0]), d.unit))}</b></span></div>`;
       return `<div class="panel chart-panel"><div class="panel-head"><div class="panel-title">${esc(d.title)}</div><span class="muted small mono">${esc(d.names.join(" · "))}</span></div>${legend}
         <div class="chart-box" tabindex="0" role="img" aria-label="${esc(`Diagramm ${d.title}, ${d.full.length} ${d.full.length === 1 ? "Reihe" : "Reihen"} – mit den Pfeiltasten durch die Werte gehen`)}" data-chart="${i}"></div></div>`;
     }).join("");
-    qsa("[data-chart]", charts).forEach((cb) => { const d = defs[+cb.dataset.chart]; drawChart(cb, d.full, d.unit, from, to, step); });
+    qsa("[data-chart]", charts).forEach((cb) => { const d = defs[+cb.dataset.chart]; drawChart(cb, d.full, d.unit, from, d.to, step, to); });
   };
   const loadCharts = async () => {
     const my = ++seq;

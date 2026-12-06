@@ -157,7 +157,7 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
 | veeam | `veeam:job:<id>` | job name | Jobs: last result (Failed crit, Warning warn, Success/None ok), facts Typ, Ziel, Objekte, Letzter/Nächster Lauf, Ergebnis; a scheduled run more than 2 h overdue (not running) = warn "Geplanter Lauf … nicht gestartet"; disabled = ok without metrics; metric `job.age` (h, instance job name, no threshold); `runs`: the newest 10 finished sessions of the job of the last 35 days (`GET /api/v1/sessions`, read every 10 min, child sessions left out; Success ok, Warning warn, Failed crit, None unknown; with the result message) |
 | veeam | `veeam:repo:<id>` | "Repository <name>" | Repositories: `storage.usage/used/total` (instance name); capacity 0 (object storage) = ok without metrics |
 | pbs | `pbs:server` | Backup-Server | version (`GET /version`) |
-| pbs | `pbs:ds:<store>` | "Datastore <store>" | `storage.usage/used/total` (instance store); `estimated-full-date` < 30 days = warn; facts Voll voraussichtlich, Sicherungsgruppen, Sicherungen; `error` or total 0 = unknown |
+| pbs | `pbs:ds:<store>` | "Datastore <store>" | `storage.usage/used/total` (instance store; forecast by the core like every storage, PBS's own `estimated-full-date` is not used – it lies in the past when the usage is flat or shrinking); facts Sicherungsgruppen, Sicherungen; `error` or total 0 = unknown |
 | pbs | `pbs:verify:<store>` | "Verifizierung <store>" | newest snapshot of a group with verification `failed` = crit (lists the groups); facts Gruppen, Nicht verifiziert, Fehlgeschlagen |
 | pbs | `pbs:group:<store>:<ns>/<type>/<id>` | "[ns: ]type/id comment" | newest snapshot per group: `backup.age` (h) for `host` groups (threshold 30/54), `group.age` (h, display only) for vm/ct, `backup.size`; instance `<store>:[ns: ]type/id`; facts Datastore, Namespace, Sicherungen, Letzte Sicherung, Größe, Verifiziert, Ziel |
 | redfish | `rf:system` | Server | System: manufacturer, model, serial, SKU, BIOS, controller firmware, Redfish version, Gesamtzustand; PowerState Off = crit; a HealthRollup Warning/Critical worse than every other check decides ("Gesamtzustand laut Controller") |
@@ -566,9 +566,13 @@ than 3 percentage points; at least 24 points spanning 2 days; least squares slop
 no forecast. The rates are kept in `Core.growth` (memory only, guarded by `mu`). `evaluate` calls `withForecast`
 first: for every fill level metric with a rate, `forecast.days` = (100 − current value) / rate (≤ 365, rounded to
 0.1, same instance, unit d) is added to the check status (not stored as samples) with the facts "Voll voraussichtlich"
-(date) and "Zuwachs" ("1,2 % pro Tag"; prefixed with the instance when a check has several fill levels). Checks that
-already have the fact "Voll voraussichtlich" (PBS datastores) are left alone. Default threshold: below 30 warn,
-below 7 crit (label "Voll in"). The demo disk E: of fs01 grows 1.1 points per day from the demo start.
+(date) and "Zuwachs" ("1,2 % pro Tag"; prefixed with the instance when a check has several fill levels). PBS
+datastores get the same forecast. Default threshold: below 30 warn, below 7 crit (label "Voll in"). The demo disk
+E: of fs01 grows 1.1 points per day from the demo start; the demo PBS datastores are back-filled with the growth
+that fills them in `fakepbs.Store.FullInDays` (`Server.Growth`). Check page: a fill level chart of a check with
+`forecast.days` gets an amber dashed trend series (`trend: true`, label "Prognose", legend "voll in N Tagen") from
+the last value with the same rate, up to half the range into the future (`drawChart` widens the time axis and marks
+now with a dotted line; the tooltip interpolates the line).
 
 ## Status page (`core/statuspage.go`)
 
@@ -1118,6 +1122,7 @@ gets a new VM 108 "build01" and loses CT 203 "proxy", so the discovery sections 
   Reasons leave out a "node/device" instance the check name already holds ("Platte sdc (pve3)").
 - Check page `/devices/<id>/checks/<key>`: every card and table row (incl. each switch port) opens it. Header
   with back link (attached agent: parent `#agent-<id>`), mode menu and "Jetzt prüfen"; current value; one chart
-  per metric of the check (pairs like rx/tx and used/total share one) for 1 h … 1 y via `/series` + `/metrics`;
+  per metric of the check (pairs like rx/tx and used/total share one) for 1 h … 1 y via `/series` + `/metrics`
+  (fill levels with a forecast continue as a dashed line, see "Storage forecast");
   values and facts; effective thresholds; alert history (`/api/alerts?device=<id>&state=all`, filtered by key).
 - Device types in the UI: Proxmox VE, Agent, SNMP, Netzwerk, "USV (NUT)".

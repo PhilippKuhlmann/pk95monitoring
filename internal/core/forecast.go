@@ -128,10 +128,10 @@ func growthRate(pts []store.Point) (float64, bool) {
 }
 
 // withForecast adds forecast.days to the fill level metrics of a check that has a growth rate
-// (from its current value) and the facts "Voll voraussichtlich" and "Zuwachs". Checks with an
-// own estimate (Proxmox Backup Server datastores) are left alone. c.mu must be held.
+// (from its current value) and the facts "Voll voraussichtlich" and "Zuwachs" – also for Proxmox
+// Backup Server datastores, whose own estimate is not used. c.mu must be held.
 func (c *Core) withForecast(deviceID string, ch model.Check, now int64) model.Check {
-	if len(c.growth) == 0 || ch.Facts[factFull] != "" {
+	if len(c.growth) == 0 {
 		return ch
 	}
 	var add []model.Metric

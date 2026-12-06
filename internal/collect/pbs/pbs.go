@@ -34,7 +34,6 @@ const (
 	requestTimeout = 30 * time.Second
 	snapshotTTL    = 30 * time.Minute // snapshot lists can be long: read twice an hour
 	taskWindow     = 7 * 24 * time.Hour
-	fullWarnDays   = 30 // a datastore estimated full within this many days is a warning
 	maxNamespaces  = 20
 )
 
@@ -197,12 +196,11 @@ type version struct {
 }
 
 type dsUsage struct {
-	Store    string `json:"store"`
-	Total    num    `json:"total"`
-	Used     num    `json:"used"`
-	Avail    num    `json:"avail"`
-	FullDate num    `json:"estimated-full-date"`
-	Error    string `json:"error"`
+	Store string `json:"store"`
+	Total num    `json:"total"`
+	Used  num    `json:"used"`
+	Avail num    `json:"avail"`
+	Error string `json:"error"`
 }
 
 type snapshot struct {
@@ -251,7 +249,7 @@ func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check,
 	snaps := c.snapshots(ctx, d.ID, st, usage, now)
 	for _, u := range usage {
 		list, ok := snaps[u.Store]
-		checks = append(checks, datastoreCheck(u, list, now))
+		checks = append(checks, datastoreCheck(u, list))
 		if ok {
 			checks = append(checks, verifyCheck(u.Store, list))
 			checks = append(checks, groupChecks(u.Store, list, now)...)
@@ -367,8 +365,9 @@ func fmtAge(d time.Duration) string {
 
 func round2(v float64) float64 { return float64(int(v*100+0.5)) / 100 }
 
-// datastoreCheck is "pbs:ds:<store>": fill level (storage.*) and the estimate when it is full.
-func datastoreCheck(u dsUsage, snaps []snapshot, now time.Time) model.Check {
+// datastoreCheck is "pbs:ds:<store>": fill level (storage.*). PBS's own "estimated-full-date" is
+// not used: the core forecasts storage.usage from its history like every storage (forecast.days).
+func datastoreCheck(u dsUsage, snaps []snapshot) model.Check {
 	ch := model.Check{Key: "pbs:ds:" + u.Store, Name: "Datastore " + u.Store, Group: "Datastores", State: model.StateOK, Facts: map[string]string{}}
 	if u.Error != "" {
 		ch.State, ch.Message = model.StateUnknown, "Datastore nicht lesbar: "+u.Error
@@ -389,16 +388,6 @@ func datastoreCheck(u dsUsage, snaps []snapshot, now time.Time) model.Check {
 		}
 		ch.Facts["Sicherungsgruppen"] = strconv.Itoa(len(groups))
 		ch.Facts["Sicherungen"] = strconv.Itoa(len(snaps))
-	}
-	// PBS fits a line through the last month; a date in the past means the usage is flat or
-	// shrinking (e.g. after prune and garbage collection), not that the datastore is full.
-	if full := time.Unix(int64(u.FullDate), 0); u.FullDate > 0 && full.After(now) {
-		days := int(full.Sub(now).Hours() / 24)
-		ch.Facts["Voll voraussichtlich"] = full.Local().Format("02.01.2006")
-		if days < fullWarnDays {
-			ch.State = model.StateWarn
-			ch.Message += fmt.Sprintf(" · voll voraussichtlich in %d Tagen (%s)", max(0, days), full.Local().Format("02.01.2006"))
-		}
 	}
 	return ch
 }
