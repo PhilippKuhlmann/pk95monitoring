@@ -651,7 +651,9 @@ Sicherungen haben einen eigenen Menüpunkt und stehen nicht bei den Geräten: Di
 zusammen. Oben stehen die **Jobs** – die Sicherungsjobs von Proxmox VE (Rechenzentrum → Backup), die Veeam-Jobs und
 die Sync-, Prune-, Verify- und Garbage-Collection-Jobs der Proxmox Backup Server – mit dem Ergebnis des letzten
 Laufs und den letzten 10 Läufen als Balken wie bei einem Uptime-Monitor (grün erfolgreich, gelb mit Warnungen, rot
-fehlgeschlagen; die Maus zeigt Zeit, Dauer und Ergebnis). Proxmox ordnet die vzdump-Aufgaben der letzten 35 Tage
+fehlgeschlagen; die Maus zeigt Zeit, Dauer und Ergebnis). Ein Klick auf einen Balken öffnet den Lauf: Beginn, Ende,
+Dauer und Ergebnis, bei Proxmox dazu jeder gesicherte Gast mit Knoten, Dauer und – wenn er fehlschlug – der
+Fehlermeldung aus dem Aufgabenprotokoll (fehlgeschlagene zuerst). Proxmox ordnet die vzdump-Aufgaben der letzten 35 Tage
 ihrem Job zu (ab PVE 8.2 über die Job-ID im Protokoll, sonst über Speicher und Gästeauswahl); ein Lauf über mehrere
 Knoten zählt einmal, „Jetzt sichern“ eines einzelnen Gasts zählt nicht. Darunter stehen die letzte Sicherung jedes
 Proxmox-Gasts, die vzdump-Aufgaben,

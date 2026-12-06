@@ -1323,6 +1323,9 @@ tr.row-link, .toner.row-link { cursor: pointer; }
 .jr.warn { background: var(--bar-warn); } .jr.crit { background: var(--bar-bad); }
 .jr.unknown { background: var(--faint); } .jr.none { background: var(--bar-track); }
 .job-runs .jr:hover { opacity: 0.7; }
+.job-runs button.jr { padding: 0; border: 0; cursor: pointer; }
+.job-runs button.jr:focus-visible { outline: 2px solid var(--c500); outline-offset: 1px; }
+.run-items { max-height: 50dvh; overflow: auto; }
 .job-legend { display: flex; gap: 12px; flex-wrap: wrap; }
 .job-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .job-legend .jr { height: 10px; width: 6px; }

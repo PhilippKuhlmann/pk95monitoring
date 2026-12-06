@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"pk95monitoring/internal/model"
 )
 
 // version is GET /version.
@@ -202,15 +204,24 @@ func (c *client) onboot(ctx context.Context, node, kind, vmid string) (bool, err
 }
 
 var (
-	failedBackupRe   = regexp.MustCompile(`Backup of VM (\d+) failed`)
-	finishedBackupRe = regexp.MustCompile(`Finished Backup of VM (\d+)\b`)
+	failedBackupRe   = regexp.MustCompile(`Backup of VM (\d+) failed(?: - (.*))?`)
+	finishedBackupRe = regexp.MustCompile(`Finished Backup of VM (\d+)\b(?: \((\d+):(\d\d):(\d\d)\))?`)
+	startedBackupRe  = regexp.MustCompile(`Starting Backup of VM (\d+)\b`)
 )
 
 // taskInfo is what the log of a vzdump task tells.
 type taskInfo struct {
-	job      string   // vzdump command line of the job ("" = unknown); identifies the job
-	failed   []string // VMIDs whose backup failed
-	finished []string // VMIDs backed up successfully
+	job      string        // vzdump command line of the job ("" = unknown); identifies the job
+	failed   []string      // VMIDs whose backup failed
+	finished []string      // VMIDs backed up successfully
+	guests   []guestResult // every guest of the log in order of its start
+}
+
+// guestResult is the outcome of one guest in a vzdump log: state ok (finished), crit
+// (failed, msg = error) or unknown (started, no result: the task was aborted).
+type guestResult struct {
+	vmid, state, msg string
+	secs             int64
 }
 
 // parseTaskLog reads the job command line and the failed and finished guests of a vzdump log.
@@ -223,7 +234,20 @@ func parseTaskLog(lines []taskLine) taskInfo {
 			*list = append(*list, id)
 		}
 	}
+	at := map[string]int{} // vmid → index in ti.guests
+	guest := func(id string) *guestResult {
+		i, ok := at[id]
+		if !ok {
+			i = len(ti.guests)
+			at[id] = i
+			ti.guests = append(ti.guests, guestResult{vmid: id, state: model.StateUnknown})
+		}
+		return &ti.guests[i]
+	}
 	for _, l := range lines {
+		if m := startedBackupRe.FindStringSubmatch(l.T); m != nil {
+			guest(m[1])
+		}
 		if ti.job == "" {
 			if _, cmd, ok := strings.Cut(l.T, "starting new backup job: "); ok {
 				ti.job = strings.TrimSpace(cmd)
@@ -231,9 +255,20 @@ func parseTaskLog(lines []taskLine) taskInfo {
 		}
 		if m := failedBackupRe.FindStringSubmatch(l.T); m != nil && strings.Contains(l.T, "ERROR") {
 			add(&ti.failed, "f", m[1])
+			g := guest(m[1])
+			g.state, g.msg = model.StateCrit, strings.TrimSpace(m[2])
 		}
 		if m := finishedBackupRe.FindStringSubmatch(l.T); m != nil {
 			add(&ti.finished, "o", m[1])
+			if g := guest(m[1]); g.state != model.StateCrit {
+				g.state = model.StateOK
+				if m[2] != "" {
+					h, _ := strconv.ParseInt(m[2], 10, 64)
+					mi, _ := strconv.ParseInt(m[3], 10, 64)
+					sec, _ := strconv.ParseInt(m[4], 10, 64)
+					g.secs = h*3600 + mi*60 + sec
+				}
+			}
 		}
 	}
 	return ti

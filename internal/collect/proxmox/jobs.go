@@ -55,6 +55,7 @@ type jobHistory struct {
 type jobLog struct {
 	cmd    vzdumpCmd
 	failed []string
+	guests []guestResult
 }
 
 func (c *client) backupJobs(ctx context.Context) ([]backupJobConf, error) {
@@ -171,7 +172,7 @@ func (c *Collector) jobLogs(ctx context.Context, cl *client, devID string, ts []
 			continue
 		}
 		ti := parseTaskLog(lines)
-		l := jobLog{cmd: parseVzdump(ti.job), failed: ti.failed}
+		l := jobLog{cmd: parseVzdump(ti.job), failed: ti.failed, guests: ti.guests}
 		out[t.UPID] = l
 		c.mu.Lock()
 		c.dev(devID).jobLogs[t.UPID] = l
@@ -181,7 +182,8 @@ func (c *Collector) jobLogs(ctx context.Context, cl *client, devID string, ts []
 }
 
 // jobRuns groups the tasks of one job into runs: tasks starting within runGap of a run's
-// first task are one run (one task per node). The newest MaxJobRuns, oldest first.
+// first task are one run (one task per node). The newest MaxJobRuns, oldest first, each with
+// its guests from the task logs (a guest without a result failed with the task's status).
 func jobRuns(ts []task, logs map[string]jobLog, names map[string]string) []model.JobRun {
 	sorted := slices.Clone(ts)
 	slices.SortFunc(sorted, func(a, b task) int { return cmp.Compare(a.StartTime, b.StartTime) })
@@ -200,6 +202,19 @@ func jobRuns(ts []task, logs map[string]jobLog, names map[string]string) []model
 			runs = append(runs, cur)
 		}
 		cur.run.End = max(cur.run.End, int64(t.EndTime))
+		for _, g := range logs[t.UPID].guests {
+			if len(cur.run.Items) >= model.MaxRunItems {
+				break
+			}
+			it := model.RunItem{Name: guestLabel(g.vmid, names), Node: t.Node, State: g.state, Message: g.msg, Seconds: g.secs}
+			if it.State == model.StateUnknown {
+				it.State, it.Message = model.StateCrit, "Kein Ergebnis im Protokoll: "+t.Status
+				if t.Status == "OK" {
+					it.State, it.Message = model.StateOK, ""
+				}
+			}
+			cur.run.Items = append(cur.run.Items, it)
+		}
 		st := model.StateOK
 		switch {
 		case t.Status == "OK":

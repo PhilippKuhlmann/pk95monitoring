@@ -12,9 +12,12 @@ func TestParseTaskLog(t *testing.T) {
 		{T: "INFO: Finished Backup of VM 102 (00:01:02)"},
 		{T: "ERROR: Backup of VM 103 failed - job failed with err -5"},
 		{T: "INFO: Finished Backup of VM 1020 (00:00:10)"},
-		{T: "TASK ERROR: job errors"},
+		{T: "INFO: Starting Backup of VM 104 (lxc)"},
+		{T: "TASK ERROR: interrupted by signal"},
 	})
-	want := taskInfo{job: "vzdump --all 1 --storage pbs --node pve2", failed: []string{"103"}, finished: []string{"102", "1020"}}
+	want := taskInfo{job: "vzdump --all 1 --storage pbs --node pve2", failed: []string{"103"}, finished: []string{"102", "1020"},
+		guests: []guestResult{{vmid: "102", state: "ok", secs: 62}, {vmid: "103", state: "crit", msg: "job failed with err -5"},
+			{vmid: "1020", state: "ok", secs: 10}, {vmid: "104", state: "unknown"}}}
 	if !reflect.DeepEqual(ti, want) {
 		t.Errorf("parseTaskLog = %+v, want %+v", ti, want)
 	}

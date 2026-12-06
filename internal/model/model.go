@@ -569,12 +569,25 @@ type Check struct {
 // MaxJobRuns is how many runs a backup job reports (the dots on the page "Sicherungen").
 const MaxJobRuns = 10
 
+// MaxRunItems bounds the guests listed per run of a backup job.
+const MaxRunItems = 100
+
 // JobRun is one run of a backup job.
 type JobRun struct {
-	Start   int64  `json:"start"`
-	End     int64  `json:"end,omitempty"` // 0 = still running
-	State   string `json:"state"`         // ok, warn, crit; unknown while running
-	Message string `json:"msg,omitempty"` // result in German, e.g. "Fehlgeschlagen: 103 nextcloud"
+	Start   int64     `json:"start"`
+	End     int64     `json:"end,omitempty"`   // 0 = still running
+	State   string    `json:"state"`           // ok, warn, crit; unknown while running
+	Message string    `json:"msg,omitempty"`   // result in German, e.g. "Fehlgeschlagen: 103 nextcloud"
+	Items   []RunItem `json:"items,omitempty"` // what the run backed up (Proxmox: guests from the task logs)
+}
+
+// RunItem is the result of one guest in a run of a backup job.
+type RunItem struct {
+	Name    string `json:"name"`           // e.g. "103 nextcloud"
+	Node    string `json:"node,omitempty"` // Proxmox node that ran it
+	State   string `json:"state"`          // ok, crit (also when the log ends without a result)
+	Message string `json:"msg,omitempty"`  // error of a failed guest
+	Seconds int64  `json:"secs,omitempty"` // duration of a finished guest
 }
 
 // BackupJob is a scheduled backup job of a Proxmox VE cluster (/cluster/backup) with its

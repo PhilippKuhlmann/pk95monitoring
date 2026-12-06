@@ -1,6 +1,7 @@
 package proxmox
 
 import (
+	"reflect"
 	"testing"
 
 	"pk95monitoring/internal/model"
@@ -100,5 +101,21 @@ func TestJobRuns(t *testing.T) {
 	runs := jobRuns(ts, map[string]jobLog{}, names)
 	if len(runs) != 2 || runs[0].Message != "Fehlgeschlagen: 105 sql01" || runs[0].End != 1060 || runs[1].Message != "Fehlgeschlagen (job errors)" {
 		t.Errorf("runs %+v", runs)
+	}
+
+	// guests from the logs of both nodes' tasks of one run; one without a result failed with the task
+	ts = []task{
+		{UPID: "c", Node: "pve1", Status: "OK", StartTime: 5000, EndTime: 5100},
+		{UPID: "d", Node: "pve2", Status: "interrupted by signal", StartTime: 5010, EndTime: 5200},
+	}
+	logs := map[string]jobLog{
+		"c": {guests: []guestResult{{vmid: "105", state: "ok", secs: 95}}},
+		"d": {guests: []guestResult{{vmid: "106", state: "crit", msg: "job failed with err -5"}, {vmid: "107", state: "unknown"}}},
+	}
+	runs = jobRuns(ts, logs, names)
+	want := []model.RunItem{{Name: "105 sql01", Node: "pve1", State: "ok", Seconds: 95}, {Name: "106", Node: "pve2", State: "crit", Message: "job failed with err -5"},
+		{Name: "107", Node: "pve2", State: "crit", Message: "Kein Ergebnis im Protokoll: interrupted by signal"}}
+	if len(runs) != 1 || !reflect.DeepEqual(runs[0].Items, want) || runs[0].End != 5200 {
+		t.Errorf("items %+v", runs)
 	}
 }

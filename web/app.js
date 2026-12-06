@@ -4577,14 +4577,36 @@ const BAK_SERVER_TYPES = ["veeam", "pbs"];
 const BAK_JOB_KINDS = ["job", "pbsjob"]; // shown in the jobs table, not with the backups
 const JOB_RUNS = 10;
 const RUN_WORDS = { ok: "erfolgreich", warn: "mit Warnungen", crit: "fehlgeschlagen" };
-// jobRunBars: the latest runs of a backup job as bars like an uptime monitor – oldest left,
-// empty slots while a job has fewer runs; time, duration and result as tooltip.
-function jobRunBars(runs) {
+// jobRunBars: the latest runs of a backup job (index ji in the jobs list) as bars like an uptime
+// monitor – oldest left, empty slots while a job has fewer runs; time, duration and result as
+// tooltip; a click opens the run (runDialog).
+function jobRunBars(runs, ji) {
   const list = (runs || []).slice(-JOB_RUNS);
   const tip = (r) => [fmtTime(r.start, true), r.end > r.start ? fmtUptime(r.end - r.start) : "", r.msg].filter(Boolean).join(" · ");
   const counts = Object.keys(RUN_WORDS).map((k) => [list.filter((r) => r.state === k).length, RUN_WORDS[k]]).filter(([n]) => n);
   const label = list.length ? `Letzte ${list.length} ${list.length === 1 ? "Lauf" : "Läufe"}: ${counts.map(([n, w]) => `${n} ${w}`).join(", ")}` : "Noch keine Läufe";
-  return `<div class="job-runs" role="img" aria-label="${esc(label)}">${'<span class="jr none"></span>'.repeat(JOB_RUNS - list.length)}${list.map((r) => `<span class="jr ${RUN_WORDS[r.state] ? r.state : "unknown"}" title="${esc(tip(r))}"></span>`).join("")}</div>`;
+  return `<div class="job-runs" role="group" aria-label="${esc(label)}">${'<span class="jr none"></span>'.repeat(JOB_RUNS - list.length)}${list.map((r, i) => `<button type="button" class="jr ${RUN_WORDS[r.state] ? r.state : "unknown"}" data-run="${ji}:${i}" title="${esc(tip(r))}" aria-label="${esc(`Lauf ${tip(r)} – Details`)}"></button>`).join("")}</div>`;
+}
+
+// runDialog shows one run of a backup job: times, result and – Proxmox – every guest with its
+// result from the task logs, failed ones first.
+const RUN_ITEM_RANK = { crit: 0, warn: 1, unknown: 2, ok: 3 };
+function runDialog(j, r) {
+  const items = (r.items || []).map((x, i) => ({ ...x, i })).sort((a, b) => (RUN_ITEM_RANK[a.state] ?? 2) - (RUN_ITEM_RANK[b.state] ?? 2) || a.i - b.i);
+  const bad = items.filter((x) => x.state !== "ok").length, nodes = new Set(items.map((x) => x.node || "")).size > 1;
+  const kv = [["Beginn", fmtTime(r.start, true)], ["Ende", r.end ? fmtTime(r.end, true) : "läuft noch"], ["Dauer", r.end > r.start ? fmtUptime(r.end - r.start) : "—"],
+    ["Ergebnis", r.msg || RUN_WORDS[r.state] || "unbekannt"], ...(items.length ? [["Gäste", `${items.length}${bad ? `, davon ${bad} fehlgeschlagen` : ", alle erfolgreich"}`]] : [])];
+  const table = items.length ? `<div class="table-wrap run-items"><table class="resp"><thead><tr><th>Zustand</th><th>Gast</th>${nodes ? "<th>Knoten</th>" : ""}<th class="num">Dauer</th></tr></thead><tbody>
+      ${items.map((x) => `<tr><td data-l="Zustand">${statePill(x.state)}</td><td data-l="Gast"><b>${esc(x.name)}</b>${x.msg ? `<div class="small bak-msg">${esc(x.msg)}</div>` : ""}</td>${nodes ? `<td data-l="Knoten" class="small">${esc(x.node || "—")}</td>` : ""}<td data-l="Dauer" class="num nowrap small">${x.secs ? esc(fmtUptime(x.secs)) : "—"}</td></tr>`).join("")}
+    </tbody></table></div>`
+    : j.type === "proxmox" ? `<p class="muted small">Für diesen Lauf liegen die Aufgabenprotokolle noch nicht vor – sie werden nach und nach gelesen.</p>` : "";
+  const d = openDialog(`<div class="dlg-head"><span class="dlg-ic ${r.state === "crit" ? "red" : ""}">${icon("archive")}</span>
+      <div class="grow"><div class="dlg-title">${esc(j.name)}</div><p class="dlg-text">Lauf vom ${esc(fmtTime(r.start, true))} · ${esc(j.device)}${j.target ? ` → ${esc(j.target)}` : ""}</p></div>${statePill(r.state)}</div>
+    <div class="dlg-body"><table class="kv ckd-kv">${kv.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>${table}</div>
+    <div class="dlg-foot"><a class="btn gray" href="${checkPath(j.device_id, j.check_key)}" data-go>Zum Check</a><button class="btn" type="button" data-close>Schließen</button></div>`, "wide");
+  qs("[data-close]", d).onclick = () => d.close();
+  qs("[data-go]", d).addEventListener("click", () => d.close());
+  qs("[data-close]", d).focus();
 }
 
 PAGES["/backups"] = async (el, token) => {
@@ -4623,7 +4645,7 @@ PAGES["/backups"] = async (el, token) => {
         <td data-l="Nächster Lauf" class="small nowrap">${esc(r.next || "—")}</td></tr>`;
     }).join("");
     const jobPill = (j) => (!j.enabled ? pill("Deaktiviert") : j.acked ? pill("Quittiert", "green", true) : j.mode === "quiet" ? pill("Nur Anzeige") : statePill(j.state));
-    const jobBody = jobs.map((j) => {
+    const jobBody = jobs.map((j, ji) => {
       const path = checkPath(j.device_id, j.check_key);
       const sub = [j.type === "proxmox" ? "Proxmox-Sicherungsjob" : j.type === "veeam" ? j.job_type : "", j.selection && j.selection !== j.name ? j.selection : "", j.schedule ? `Zeitplan ${j.schedule}` : ""].filter(Boolean);
       return `<tr class="dt-row" data-href="${path}">
@@ -4631,7 +4653,7 @@ PAGES["/backups"] = async (el, token) => {
         <td data-l="Job"><a class="t-main" href="${path}" data-go>${esc(j.name)}</a>${sub.length ? `<div class="t-sub">${esc(sub.join(" · "))}</div>` : ""}${j.enabled && j.state !== "ok" && j.message ? `<div class="small bak-msg">${esc(j.message)}</div>` : ""}</td>
         <td data-l="Quelle">${source(j)}</td>
         <td data-l="Letzter Lauf" class="nowrap">${j.last ? `${esc(fmtTime(j.last))}<div class="t-sub">${esc(fmtAgo(j.last))}</div>` : '<span class="muted">—</span>'}</td>
-        <td data-l="Letzte ${JOB_RUNS} Läufe">${jobRunBars(j.runs)}</td>
+        <td data-l="Letzte ${JOB_RUNS} Läufe">${jobRunBars(j.runs, ji)}</td>
         <td data-l="Ziel" class="small">${esc(j.target || "—")}</td>
         <td data-l="Nächster Lauf" class="small nowrap">${esc(j.next_ts ? fmtTime(j.next_ts, true) : j.next || "—")}</td></tr>`;
     }).join("");
@@ -4665,6 +4687,10 @@ PAGES["/backups"] = async (el, token) => {
             <td class="actions-cell"><div class="flex nowrap"><button class="ib" type="button" data-vbr-poll="${esc(v.id)}" title="Jetzt abfragen" aria-label="${esc(v.name)} jetzt abfragen">${icon("refresh")}</button><button class="ib" type="button" data-vbr-edit="${esc(v.id)}" title="Bearbeiten" aria-label="${esc(v.name)} bearbeiten">${icon("pencil")}</button><button class="ib" type="button" data-vbr-del="${esc(v.id)}" title="Löschen" aria-label="${esc(v.name)} löschen">${icon("trash")}</button></div></td></tr>`).join("")}
           </tbody></table></div>` : `<div style="padding:0 16px 16px">${empty("Kein Backup-Server", "Proxmox Backup Server über einen API-Token (Port 8007) – Datastores, Sicherungsgruppen, Verifizierung und Jobs. Veeam Backup & Replication ab Version 12 über die REST-API (Port 9419) – Jobs und Repositories.", "", "archive")}</div>`}</div>`;
     bindRowLinks(el);
+    qsa("[data-run]", el).forEach((b) => b.onclick = () => {
+      const [ji, ri] = b.dataset.run.split(":").map(Number), j = jobs[ji], r = j && (j.runs || []).slice(-JOB_RUNS)[ri];
+      if (r) runDialog(j, r);
+    });
     qsa("[data-bf]", el).forEach((b) => b.onclick = () => { filter = b.dataset.bf; lsSet(BF_KEY, filter); draw(); });
     qsa("[data-bs-add]", el).forEach((b) => b.onclick = () => deviceForm(null, b.dataset.bsAdd, reload));
     qsa("[data-vbr-edit]", el).forEach((b) => b.onclick = () => run(b, async () => { const dv = (await GET(`/api/devices/${enc(b.dataset.vbrEdit)}`)).device; deviceForm(dv, dv.type, reload); }));
