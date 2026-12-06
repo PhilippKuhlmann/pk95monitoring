@@ -456,6 +456,17 @@ func TestEndToEnd(t *testing.T) {
 	if code := ui.do("GET", fmt.Sprintf("/api/devices/%s/metrics?series=%d&range=2h", reg.DeviceID, cpuID), nil, nil); code != 400 {
 		t.Errorf("bad range: %d", code)
 	}
+	// A window of the user's own (zoomed in a chart): to is capped at now, the step follows the span.
+	now := time.Now().Unix()
+	ui.must("GET", fmt.Sprintf("/api/devices/%s/metrics?series=%d&from=%d&to=%d", reg.DeviceID, cpuID, now-1800, now+600), nil, &met)
+	if met.From != now-1800 || met.To < now || met.To > now+5 || met.Step != 60 || len(met.Series) != 1 || len(met.Series[0].Points) == 0 {
+		t.Errorf("window metrics %+v", met)
+	}
+	for _, q := range []string{fmt.Sprintf("from=%d&to=%d", now-30, now), fmt.Sprintf("from=%d&to=%d", now, now-3600), "from=x&to=1", fmt.Sprintf("from=%d&to=%d", now-500*86400, now)} {
+		if code := ui.do("GET", fmt.Sprintf("/api/devices/%s/metrics?series=%d&%s", reg.DeviceID, cpuID, q), nil, nil); code != 400 {
+			t.Errorf("bad window %s: %d", q, code)
+		}
+	}
 	// A series of another device is not returned.
 	ui.must("GET", fmt.Sprintf("/api/devices/%s/metrics?series=%d&range=1h", netDev.ID, cpuID), nil, &met)
 	if len(met.Series) != 0 {

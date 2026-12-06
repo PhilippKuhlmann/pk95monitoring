@@ -725,6 +725,13 @@ details.sp > .flex { padding: 0 16px 16px; }
 .chart .dt { fill: var(--sc); }
 .chart .pt { fill: var(--sc); stroke: var(--panel); stroke-width: 1.5; }
 .chart .xh { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+.chart.zoomable { cursor: crosshair; user-select: none; -webkit-user-select: none; }
+.chart .zsel { fill: var(--c500); fill-opacity: 0.12; stroke: var(--c500); stroke-opacity: 0.55; stroke-width: 1; }
+.chart-tip .tt-hint { color: var(--muted); font-size: 11px; }
+.zoom-ctl { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.zoom-ctl .ib { width: 30px; height: 30px; }
+.zoom-ctl .ib .icon { width: 16px; height: 16px; }
+.chart-bar .btn.gray[data-win-pick][aria-pressed="true"] { border-color: var(--accent); color: var(--nav-on-ink); background: var(--nav-on-bg); }
 .s0 { --sc: var(--c600); } .s1 { --sc: var(--green-dot); } .s2 { --sc: var(--amber-dot); } .s3 { --sc: var(--rose-dot); } .s4 { --sc: var(--c400); } .s5 { --sc: var(--c800); }
 :root[data-theme="dark"] .s0 { --sc: var(--c400); } :root[data-theme="dark"] .s5 { --sc: var(--c200); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .s0 { --sc: var(--c400); } :root:not([data-theme="light"]) .s5 { --sc: var(--c200); } }

@@ -839,7 +839,10 @@ Authenticated:
   ignored; only new keys are accepted, only vanished keys removed). `status.checks[].mode` "new" marks new
   checks, `status.vanished: [{key, name, group, last}]` the vanished ones; Device has `auto_accept`.
 - `GET /api/devices/{id}/series` → `{series:[{id, device_id, name, instance, unit, check_key, last_value, last_ts}]}`
-- `GET /api/devices/{id}/metrics?series=1,2&range=1h|6h|24h|7d|30d|1y` (default 24h, at most 16 series; step ≥ poll interval) → `{from, to, step, series:[{id, name, instance, unit, points:[[ts, avg, min, max], …]}]}`
+- `GET /api/devices/{id}/metrics?series=1,2&range=1h|6h|24h|7d|30d|1y` (default 24h, at most 16 series; step ≥ poll interval) → `{from, to, step, series:[{id, name, instance, unit, points:[[ts, avg, min, max], …]}]}`;
+  instead of `range` a window of the user's own `from=<unix>&to=<unix>` (chart zoom; 1 min … 400 days, `to`
+  capped at now; step: the smallest of 1 min … 1 day giving ≤ 400 points, at least the poll interval and the
+  resolution still kept at `from` – 5 min / 1 h once raw samples / 5-minute rollups are pruned)
 - `GET /api/devices/{id}/sparks?range=1h|6h|24h` (default 6h; other ranges 400) → `{from, to, step, capped,
   series:[{id, check_key, name, instance, unit, last, last_ts, values:[number|null, …]}]}`: every series of the device
   (ordered by name, instance) for the check overview of the device page. `values` are bucket averages, oldest first;
@@ -1126,6 +1129,10 @@ gets a new VM 108 "build01" and loses CT 203 "proxy", so the discovery sections 
 - Check page `/devices/<id>/checks/<key>`: every card and table row (incl. each switch port) opens it. Header
   with back link (attached agent: parent `#agent-<id>`), mode menu and "Jetzt prüfen"; current value; one chart
   per metric of the check (pairs like rx/tx and used/total share one) for 1 h … 1 y via `/series` + `/metrics`
-  (fill levels with a forecast continue as a dashed line, see "Storage forecast");
+  (fill levels with a forecast continue as a dashed line, see "Storage forecast"; not in a zoomed window);
+  charts here and on the device's chart tab zoom by dragging over them (mouse/pen, not touch), "+"/"−" or a
+  double click; while zoomed the bar offers earlier/later (half a window), zoom out (double span), "Zurück"
+  (zoom history, back to the preset) and "Zeitraum …" (from/to as dates); zoomed windows are not persisted
+  and not refreshed;
   values and facts; effective thresholds; alert history (`/api/alerts?device=<id>&state=all`, filtered by key).
 - Device types in the UI: Proxmox VE, Agent, SNMP, Netzwerk, "USV (NUT)".

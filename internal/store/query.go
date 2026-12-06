@@ -72,6 +72,21 @@ func sourceRes(span int64) int64 {
 	return Res1h
 }
 
+// Resolution is the finest resolution still kept for data at ts: 0 (raw samples), Res5m or
+// Res1h (older data is pruned to coarser rollups by the retention).
+func (s *Store) Resolution(ts int64) int64 {
+	s.rmu.Lock()
+	done := s.done
+	s.rmu.Unlock()
+	switch {
+	case ts < done.FiveCut:
+		return Res1h
+	case ts < done.RawCut:
+		return Res5m
+	}
+	return 0
+}
+
 // Query returns the values of the series between from and to (unix seconds, inclusive),
 // aggregated into buckets of step seconds (aligned to multiples of step) with average, minimum
 // and maximum. Spans up to 48 h are read from raw samples, up to 35 days from 5-minute rollups,

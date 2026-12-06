@@ -38,6 +38,9 @@ const ICONS = {
 "info": "M11.25 11.25l.041-.02a.75.75 0 011.063.852l-.708 2.836a.75.75 0 001.063.853l.041-.021M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-9-3.75h.008v.008H12V8.25z",
 "shield": "M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z",
 "chevron-down": "M19.5 8.25l-7.5 7.5-7.5-7.5",
+"chevron-left": "M15.75 19.5L8.25 12l7.5-7.5",
+"chevron-right": "M8.25 4.5l7.5 7.5-7.5 7.5",
+"zoom-out": "M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607zM13.5 10.5h-6",
 "arrow-right": "M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3",
 "terminal": "M6.75 7.5l3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0021 18V6a2.25 2.25 0 00-2.25-2.25H5.25A2.25 2.25 0 003 6v12a2.25 2.25 0 002.25 2.25z",
 "database": "M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 0v3.75m-16.5-3.75v3.75m16.5 0v3.75C20.25 16.153 16.556 18 12 18s-8.25-1.847-8.25-4.125v-3.75m16.5 0c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125",
@@ -3569,8 +3572,10 @@ const chartCls = (list, i) => (list[i] && list[i].trend ? "st" : list[i] && list
 // drawChart renders one chart (several series of one metric) into box and binds the hover crosshair.
 // Series points: [ts, avg, min, max]; null avg or a jump in time is drawn as a gap. A trend series
 // (trend: true, dash: true) is one straight line into the future: to is then later than now, and
-// nowAt marks the present with a vertical line.
-function drawChart(box, list, unit, from, to, step, nowAt) {
+// nowAt marks the present with a vertical line. win (a chartWindow) makes the chart zoomable:
+// dragging over it with the mouse zooms into the marked span, a double click or "−" zooms out,
+// "+" zooms in around the selected point.
+function drawChart(box, list, unit, from, to, step, nowAt, win) {
   const W = Math.max(280, Math.round(box.clientWidth || 600)), H = W < 520 ? 190 : 230;
   const PL = 62, PR = 12, PT = 10, PB = 24;
   const iw = W - PL - PR, ih = H - PT - PB;
@@ -3623,10 +3628,18 @@ function drawChart(box, list, unit, from, to, step, nowAt) {
       else s += `<path class="ln ${c}${dash ? " dash" : ""}" d="M${g.map((p) => `${f1(X(p[0]))} ${f1(Y(p[1]))}`).join("L")}"/>`;
     });
   });
-  s += `<line class="xh" data-xh x1="-10" x2="-10" y1="${PT}" y2="${PT + ih}" visibility="hidden"/><g data-dots></g></svg><div class="chart-tip" hidden></div>`;
+  s += `<rect class="zsel" data-zsel x="0" y="${PT}" width="0" height="${ih}" visibility="hidden"/><line class="xh" data-xh x1="-10" x2="-10" y1="${PT}" y2="${PT + ih}" visibility="hidden"/><g data-dots></g></svg><div class="chart-tip" hidden></div>`;
   box.innerHTML = s;
-  const svg = qs("svg", box), tip = qs(".chart-tip", box), xh = qs("[data-xh]", box), dots = qs("[data-dots]", box);
-  let cur = null;
+  const svg = qs("svg", box), tip = qs(".chart-tip", box), xh = qs("[data-xh]", box), dots = qs("[data-dots]", box), zsel = qs("[data-zsel]", box);
+  let cur = null, drag = null;
+  const tLast = isNum(nowAt) ? Math.min(to, nowAt) : to; // no zooming into a forecast
+  const svgX = (e) => { const r = svg.getBoundingClientRect(); return ((e.clientX - r.left) * W) / r.width; };
+  const tOf = (x) => from + ((Math.max(PL, Math.min(W - PR, x)) - PL) / iw) * (to - from);
+  const placeTip = (x) => {
+    const scale = svg.getBoundingClientRect().width / W || 1, px = x * scale, bw = box.clientWidth, tw = tip.offsetWidth;
+    tip.style.left = (px + 14 + tw > bw ? Math.max(0, px - 14 - tw) : px + 14) + "px";
+    tip.style.top = Math.round(PT * scale) + "px";
+  };
   const hide = () => { tip.hidden = true; xh.setAttribute("visibility", "hidden"); dots.innerHTML = ""; };
   const show = (t) => {
     t = Math.max(from, Math.min(to, t));
@@ -3649,26 +3662,119 @@ function drawChart(box, list, unit, from, to, step, nowAt) {
       return `<div class="tt-row"><i class="sw ${chartCls(list, r.i)}"></i><span class="tt-l">${esc(sr.label || sr.instance || metricLabel(sr.name))}</span><span class="v">${esc(fmtVal(r.p[1], unit))}</span></div>${mm ? `<div class="tt-sub">${esc(fmtVal(r.p[2], unit))} … ${esc(fmtVal(r.p[3], unit))}</div>` : ""}`;
     }).join("") + (shown.length > 12 ? `<div class="tt-sub">und ${shown.length - 12} weitere</div>` : "");
     tip.hidden = false;
-    const scale = svg.getBoundingClientRect().width / W || 1, px = x * scale, bw = box.clientWidth, tw = tip.offsetWidth;
-    tip.style.left = (px + 14 + tw > bw ? Math.max(0, px - 14 - tw) : px + 14) + "px";
-    tip.style.top = Math.round(PT * scale) + "px";
+    placeTip(x);
   };
+  // the marked span while dragging: a shaded band and its times in the tooltip
+  const markSpan = (e) => {
+    drag.t1 = Math.min(tOf(svgX(e)), tLast);
+    const a = Math.min(drag.t0, drag.t1), b = Math.max(drag.t0, drag.t1);
+    zsel.setAttribute("x", f1(X(a))); zsel.setAttribute("width", f1(X(b) - X(a))); zsel.setAttribute("visibility", "visible");
+    xh.setAttribute("visibility", "hidden"); dots.innerHTML = "";
+    tip.innerHTML = `<div class="tt-time">${esc(fmtTime(a, true))} bis ${esc(fmtTime(b, true))}</div><div class="tt-hint">Loslassen zum Vergrößern</div>`;
+    tip.hidden = false;
+    placeTip(X(drag.t1));
+  };
+  const endDrag = () => { drag = null; zsel.setAttribute("visibility", "hidden"); hide(); };
   svg.addEventListener("pointermove", (e) => {
-    const r = svg.getBoundingClientRect();
-    const x = ((e.clientX - r.left) * W) / r.width;
+    if (drag) { markSpan(e); return; }
+    const x = svgX(e);
     if (x < PL || x > W - PR) { hide(); return; }
-    show(from + ((x - PL) / iw) * (to - from));
+    show(tOf(x));
   });
-  svg.addEventListener("pointerleave", hide);
+  svg.addEventListener("pointerleave", () => { if (!drag) hide(); });
+  if (win) {
+    svg.classList.add("zoomable");
+    svg.addEventListener("pointerdown", (e) => {
+      const x = svgX(e);
+      if (e.button !== 0 || e.pointerType === "touch" || x < PL || x > W - PR) return; // touch scrolls the page
+      e.preventDefault(); // no text selection
+      drag = { t0: Math.min(tOf(x), tLast), px: e.clientX };
+      svg.setPointerCapture(e.pointerId);
+    });
+    svg.addEventListener("pointerup", (e) => {
+      if (!drag) return;
+      const d = drag, moved = Math.abs(e.clientX - d.px) >= 6;
+      endDrag();
+      if (moved && isNum(d.t1)) win.zoom(Math.min(d.t0, d.t1), Math.max(d.t0, d.t1));
+    });
+    svg.addEventListener("pointercancel", endDrag);
+    svg.addEventListener("dblclick", (e) => { e.preventDefault(); win.out(); });
+  }
   box.onkeydown = (e) => {
     const st = step || (to - from) / 100;
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); show((cur ?? to) + (e.key === "ArrowRight" ? st : -st)); }
     else if (e.key === "Home") { e.preventDefault(); show(from); }
     else if (e.key === "End") { e.preventDefault(); show(to); }
-    else if (e.key === "Escape") hide();
+    else if (e.key === "Escape") { if (drag) endDrag(); else hide(); }
+    else if (win && e.key === "+") { e.preventDefault(); const c = Math.min(cur ?? tLast, tLast), q = (to - from) / 4; win.zoom(c - q, c + q); }
+    else if (win && e.key === "-") { e.preventDefault(); win.out(); }
   };
   box.onfocus = () => show(cur ?? to);
   box.onblur = hide;
+}
+
+// ---------- chart time window: a preset range ending now, or a window of the user's own ----------
+// MIN_WIN/MAX_WIN bound a window of the user's own (the API takes 1 min … 400 days, see
+// metricWindow in internal/api/devices.go).
+const MIN_WIN = 600, MAX_WIN = 400 * 86400;
+// rangeBarHTML: the preset ranges, "Zeitraum …" and – while zoomed – earlier, later, zoom out, back.
+const rangeBarHTML = (range) => `<div class="seg" role="group" aria-label="Zeitraum">${RANGES.map(([k, l]) => `<button type="button" data-range="${k}" aria-pressed="${k === range}">${l}</button>`).join("")}</div>
+  <button class="btn gray sm" type="button" data-win-pick aria-pressed="false" title="Von und bis selbst wählen – oder im Diagramm mit der Maus einen Ausschnitt markieren">${icon("calendar")} Zeitraum …</button>
+  <span class="zoom-ctl" data-zoom hidden><button class="ib" type="button" data-win-move="-1" title="Früher" aria-label="Früher">${icon("chevron-left")}</button><button class="ib" type="button" data-win-move="1" title="Später" aria-label="Später">${icon("chevron-right")}</button><button class="btn gray sm" type="button" data-win-out title="Doppelter Zeitraum (oder Doppelklick ins Diagramm)">${icon("zoom-out")} Herauszoomen</button><button class="btn gray sm" type="button" data-win-back>${icon("back")} Zurück</button></span>`;
+
+// chartWindow binds the controls of rangeBarHTML in bar and keeps the time window of a chart page:
+// a preset range (w.win null, the charts follow now) or a window of the user's own {from, to} –
+// marked in a chart, moved, zoomed out or picked as dates. hist is the zoom history of "Zurück".
+// changed() reloads the charts; onPreset(range) remembers a picked preset.
+function chartWindow(bar, range, changed, onPreset) {
+  const w = { range, win: null, hist: [] };
+  const sync = () => {
+    qsa("[data-range]", bar).forEach((x) => x.setAttribute("aria-pressed", !w.win && x.dataset.range === w.range));
+    qs("[data-win-pick]", bar).setAttribute("aria-pressed", !!w.win);
+    qs("[data-zoom]", bar).hidden = !w.win;
+    if (w.win) qs('[data-win-move="1"]', bar).disabled = w.win.to >= nowSec() - 60;
+    qs("[data-win-back]", bar).disabled = !w.hist.length;
+  };
+  // fit keeps the span between MIN_WIN and MAX_WIN around its middle and not past now
+  const fit = (from, to) => {
+    const span = Math.round(Math.min(MAX_WIN, Math.max(MIN_WIN, to - from)));
+    const end = Math.min(nowSec(), Math.round((from + to) / 2 + span / 2));
+    return { from: end - span, to: end };
+  };
+  const go = (win, push) => {
+    if (push) { w.hist.push(w.win ? w.win : { range: w.range }); if (w.hist.length > 30) w.hist.shift(); }
+    w.win = win; sync(); changed();
+  };
+  w.cur = () => w.win || { from: nowSec() - RANGE_SECS[w.range], to: nowSec() };
+  w.query = () => (w.win ? `from=${w.win.from}&to=${w.win.to}` : `range=${enc(w.range)}`);
+  w.zoom = (from, to) => go(fit(from, to), true);
+  w.out = () => { const c = w.cur(), h = (c.to - c.from) / 2; go(fit(c.from - h, c.to + h), true); };
+  const move = (dir) => { const c = w.cur(), h = (dir * (c.to - c.from)) / 2; go(fit(c.from + h, c.to + h), false); };
+  const back = () => { const p = w.hist.pop(); if (!p) return; if (p.range) { w.range = p.range; go(null, false); } else go(p, false); };
+  qsa("[data-range]", bar).forEach((b) => b.onclick = () => { w.range = b.dataset.range; w.hist = []; onPreset(w.range); go(null, false); });
+  qsa("[data-win-move]", bar).forEach((b) => b.onclick = () => move(+b.dataset.winMove));
+  qs("[data-win-out]", bar).onclick = w.out;
+  qs("[data-win-back]", bar).onclick = back;
+  qs("[data-win-pick]", bar).onclick = () => {
+    const c = w.cur();
+    formDialog({
+      title: "Zeitraum wählen", ic: "calendar", button: "Anzeigen", cls: "",
+      text: "Von wann bis wann die Diagramme reichen. Einen Ausschnitt kannst du auch direkt im Diagramm mit der Maus markieren.",
+      fields: [{ name: "from", label: "Von", type: "datetime-local", value: localInput(c.from) }, { name: "to", label: "Bis", type: "datetime-local", value: localInput(c.to) }],
+      submit: (v) => {
+        const f = Math.floor(new Date(v.from).getTime() / 1000), t = Math.floor(new Date(v.to).getTime() / 1000);
+        const bad = (k, m) => Object.assign(new Error(m), { fields: { [k]: m } });
+        if (!f) throw bad("from", "Bitte Datum und Uhrzeit angeben.");
+        if (!t) throw bad("to", "Bitte Datum und Uhrzeit angeben.");
+        if (f >= nowSec()) throw bad("from", "Liegt in der Zukunft.");
+        if (t <= f) throw bad("to", "Muss nach dem Beginn liegen.");
+        if (t - f > MAX_WIN) throw bad("to", "Höchstens 400 Tage.");
+        w.zoom(f, t);
+      },
+    });
+  };
+  sync();
+  return w;
 }
 
 // chartsTab: series picker and charts; att = attached agents [{device, status}] whose series a
@@ -3696,9 +3802,9 @@ async function chartsTab(box, dv, st, alive, att = []) {
   let sel;
   try { const saved = JSON.parse(lsGet(selKey) || "null"); if (Array.isArray(saved)) sel = new Set(series.filter((x) => saved.includes(skey(x))).map((x) => x.uid)); } catch (e) { /* ignore */ }
   if (!sel || !sel.size) sel = defaultSelection(series);
-  let range = RANGES.some(([k]) => k === lsGet("pk95mon-range")) ? lsGet("pk95mon-range") : "24h";
+  const range = RANGES.some(([k]) => k === lsGet("pk95mon-range")) ? lsGet("pk95mon-range") : "24h";
   const groups = groupBy(series, (x) => x.gk);
-  box.innerHTML = `<div class="chart-bar"><div class="seg" role="group" aria-label="Zeitraum">${RANGES.map(([k, l]) => `<button type="button" data-range="${k}" aria-pressed="${k === range}">${l}</button>`).join("")}</div>
+  box.innerHTML = `<div class="chart-bar">${rangeBarHTML(range)}
       <span class="muted small" data-ch-info></span></div>
     <details class="panel sp" data-sp><summary><span class="sp-title">${icon("list")} Werte auswählen</span><span class="muted small" data-sp-count></span>${icon("chevron-down", "sp-chev")}</summary>
       <div class="sp-groups">${groups.map(([k, list]) => `<div class="sp-group"><b>${esc(names[k] || "Weitere")}</b>${list.map((x) => `<label class="check"><input type="checkbox" data-sid="${esc(x.uid)}" ${sel.has(x.uid) ? "checked" : ""}><span>${esc(metricLabel(x.name))}${x.instance ? ` <span class="muted">${esc(x.instance)}</span>` : ""}</span></label>`).join("")}</div>`).join("")}</div>
@@ -3706,6 +3812,7 @@ async function chartsTab(box, dv, st, alive, att = []) {
     <div class="charts" data-charts></div>`;
   const charts = qs("[data-charts]", box);
   let cache = null, loadTimer = null, loadSeq = 0;
+  const win = chartWindow(qs(".chart-bar", box), range, () => load().catch(toastErr), (k) => lsSet("pk95mon-range", k));
   const count = () => { qs("[data-sp-count]", box).textContent = `${sel.size} von ${series.length}`; };
   const save = () => { lsSet(selKey, JSON.stringify(series.filter((x) => sel.has(x.uid)).map(skey))); };
   const drawCharts = () => {
@@ -3713,7 +3820,7 @@ async function chartsTab(box, dv, st, alive, att = []) {
     const by = groupBy(cache.series || [], (x) => x.name + "|" + (x.unit || metricUnitOf(x.name)));
     const di = (n) => { const i = DEFAULT_SERIES.indexOf(n); return i < 0 ? 99 : i; };
     by.sort(([a], [b]) => di(a.split("|")[0]) - di(b.split("|")[0]) || metricLabel(a.split("|")[0]).localeCompare(metricLabel(b.split("|")[0]), "de"));
-    const from = cache.from || nowSec() - RANGE_SECS[range], to = cache.to || nowSec();
+    const from = cache.from || win.cur().from, to = cache.to || win.cur().to;
     qs("[data-ch-info]", box).textContent = `${fmtTime(from, true)} bis ${fmtTime(to, true)}${cache.step ? ` · ein Punkt je ${fmtUptime(cache.step)}` : ""}`;
     if (!by.length) { charts.innerHTML = empty("Keine Daten im Zeitraum", "", "", "chart"); return; }
     const lbl = (x) => x.label || x.instance || metricLabel(x.name);
@@ -3723,9 +3830,9 @@ async function chartsTab(box, dv, st, alive, att = []) {
       const last = (x) => { for (let i = (x.points || []).length - 1; i >= 0; i--) if (isNum(x.points[i][1])) return x.points[i][1]; return null; };
       const legend = list.length > 1 || list[0].instance || list[0].label ? `<div class="legend">${list.map((x, i) => `<span><i class="sw s${i % N_COLORS}"></i>${esc(lbl(x))} <b>${esc(fmtVal(last(x), unit))}</b></span>`).join("")}</div>` : `<div class="legend"><span>zuletzt <b>${esc(fmtVal(last(list[0]), unit))}</b></span></div>`;
       return `<div class="panel chart-panel"><div class="panel-head"><div class="panel-title">${esc(metricLabel(n))}</div><span class="muted small mono">${esc(n)}</span></div>${legend}
-        <div class="chart-box" tabindex="0" role="img" aria-label="${esc(`Diagramm ${metricLabel(n)}, ${list.length} ${list.length === 1 ? "Reihe" : "Reihen"} – mit den Pfeiltasten durch die Werte gehen`)}" data-chart="${gi}"></div></div>`;
+        <div class="chart-box" tabindex="0" role="img" aria-label="${esc(`Diagramm ${metricLabel(n)}, ${list.length} ${list.length === 1 ? "Reihe" : "Reihen"} – mit den Pfeiltasten durch die Werte gehen, mit + und − zoomen`)}" data-chart="${gi}"></div></div>`;
     }).join("");
-    qsa("[data-chart]", charts).forEach((cb) => { const [k, list] = by[+cb.dataset.chart]; drawChart(cb, list, k.split("|")[1], from, to, cache.step); });
+    qsa("[data-chart]", charts).forEach((cb) => { const [k, list] = by[+cb.dataset.chart]; drawChart(cb, list, k.split("|")[1], from, to, cache.step, undefined, win); });
   };
   const load = async () => {
     const chosen = series.filter((x) => sel.has(x.uid));
@@ -3738,7 +3845,7 @@ async function chartsTab(box, dv, st, alive, att = []) {
       for (const [dev, list] of groupBy(chosen, (x) => x.dev)) {
         for (let i = 0; i < list.length; i += MAX_CHART_SERIES) reqs.push([dev, list.slice(i, i + MAX_CHART_SERIES)]);
       }
-      const parts = await Promise.all(reqs.map(([dev, list]) => GET(`/api/devices/${enc(dev)}/metrics?series=${list.map((x) => enc(x.id)).join(",")}&range=${range}`)
+      const parts = await Promise.all(reqs.map(([dev, list]) => GET(`/api/devices/${enc(dev)}/metrics?series=${list.map((x) => enc(x.id)).join(",")}&${win.query()}`)
         .then((r) => ({ ...r, series: (r.series || []).map((m) => { const x = byUid.get(`${dev}:${m.id}`); return x && x.prefix ? { ...m, label: `${x.prefix} · ${m.instance || metricLabel(m.name)}` } : m; }) }))));
       if (!alive() || seq !== loadSeq) return; // a newer load (range or selection change) wins
       const own = parts.find((p, i) => reqs[i][0] === dv.id) || parts[0];
@@ -3746,11 +3853,6 @@ async function chartsTab(box, dv, st, alive, att = []) {
       drawCharts();
     } finally { if (seq === loadSeq) charts.classList.remove("loading"); }
   };
-  qsa("[data-range]", box).forEach((b) => b.onclick = () => {
-    range = b.dataset.range; lsSet("pk95mon-range", range);
-    qsa("[data-range]", box).forEach((x) => x.setAttribute("aria-pressed", x === b));
-    load().catch(toastErr);
-  });
   const changed = () => { count(); save(); clearTimeout(loadTimer); loadTimer = setTimeout(() => load().catch(toastErr), 350); };
   qsa("[data-sid]", box).forEach((x) => x.onchange = () => { if (x.checked) sel.add(x.dataset.sid); else sel.delete(x.dataset.sid); changed(); });
   const setAll = (n) => { sel = n; qsa("[data-sid]", box).forEach((x) => { x.checked = sel.has(x.dataset.sid); }); changed(); };
@@ -4018,7 +4120,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
   if (token !== pageToken) return;
   const alive = () => token === pageToken;
   const rk = "pk95mon-check-range:" + (state.user || "");
-  let range = RANGES.some(([k]) => k === lsGet(rk)) ? lsGet(rk) : "24h";
+  const range = RANGES.some(([k]) => k === lsGet(rk)) ? lsGet(rk) : "24h";
   let series = null, cache = null, seq = 0, settings, alertName = "", busy = 0;
   const view = () => projectStatus(data.status || {}, data.device.rules);
   // check: {c, hidden} of the current status; c is null when the device does not report the check
@@ -4029,13 +4131,14 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     return h ? { c: null, hidden: true, name: h.name, group: h.group, pending: h.pending } : { c: null, hidden: false };
   };
   el.innerHTML = `<div data-head></div><div data-explain></div><div data-events></div>
-    <div class="chart-bar ckd-bar"><h2 class="ckd-h">Verlauf</h2><div class="seg" role="group" aria-label="Zeitraum">${RANGES.map(([k, l]) => `<button type="button" data-range="${k}" aria-pressed="${k === range}">${l}</button>`).join("")}</div>
+    <div class="chart-bar ckd-bar"><h2 class="ckd-h">Verlauf</h2>${rangeBarHTML(range)}
       <span class="muted small" data-ch-info></span><a class="ckd-all small" href="/devices/${enc(id)}#charts" data-go>Alle Diagramme des Geräts</a></div>
     <div class="charts" data-charts>${loadingPanel()}</div>
     <div class="ckd-cols"><section class="panel" data-facts aria-label="Werte und Details"></section><section class="panel" data-thr aria-label="Schwellwerte"></section></div>
     <div class="chart-bar ckd-bar"><h2 class="ckd-h">Alarmverlauf</h2><span class="muted small">Wann dieser Check auffällig war</span></div>
     <div data-hist>${loadingPanel()}</div>`;
   const head = qs("[data-head]", el), charts = qs("[data-charts]", el), info = qs("[data-ch-info]", el);
+  const win = chartWindow(qs(".chart-bar", el), range, () => loadCharts(), (k) => lsSet(rk, k));
   const factsBox = qs("[data-facts]", el), thrBox = qs("[data-thr]", el), hist = qs("[data-hist]", el), explBox = qs("[data-explain]", el);
   // drawExplain: "Was bedeutet das?" – needs the thresholds (settings) to know which value is bad.
   const drawExplain = () => {
@@ -4194,8 +4297,9 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     const last = (x) => { for (let i = (x.points || []).length - 1; i >= 0; i--) if (isNum(x.points[i][1])) return x.points[i][1]; return null; };
     defs.forEach((d) => { d.full = d.list.map((s) => ({ ...s, points: (cache.byId.get(s.id) || {}).points || [] })); d.to = to; });
     // fill levels with a forecast: a dashed line from the current level towards 100 %, at most
-    // half the range into the future (the history keeps two thirds of the width)
-    defs.forEach((d) => {
+    // half the range into the future (the history keeps two thirds of the width); not in a
+    // window of the past
+    if (!win.win) defs.forEach((d) => {
       const multi = new Set(d.full.map((s) => s.instance || "")).size > 1;
       d.full.slice().forEach((s) => {
         const days = c && FILL_METRICS.includes(s.name) ? mval(c, "forecast.days", s.instance || "") : null, v = last(s);
@@ -4209,9 +4313,9 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
       const legend = d.full.length > 1 ? `<div class="legend">${d.full.map((x, j) => `<span><i class="sw ${chartCls(d.full, j)}${x.dash ? " dash" : ""}"></i>${esc(x.label)} <b>${esc(x.trend ? fullIn({ metrics: (c.metrics || []).filter((m) => (m.i || "") === x.inst) }) : fmtVal(last(x), d.unit))}</b></span>`).join("")}</div>`
         : `<div class="legend"><span>zuletzt <b>${esc(fmtVal(last(d.full[0]), d.unit))}</b></span></div>`;
       return `<div class="panel chart-panel"><div class="panel-head"><div class="panel-title">${esc(d.title)}</div><span class="muted small mono">${esc(d.names.join(" · "))}</span></div>${legend}
-        <div class="chart-box" tabindex="0" role="img" aria-label="${esc(`Diagramm ${d.title}, ${d.full.length} ${d.full.length === 1 ? "Reihe" : "Reihen"} – mit den Pfeiltasten durch die Werte gehen`)}" data-chart="${i}"></div></div>`;
+        <div class="chart-box" tabindex="0" role="img" aria-label="${esc(`Diagramm ${d.title}, ${d.full.length} ${d.full.length === 1 ? "Reihe" : "Reihen"} – mit den Pfeiltasten durch die Werte gehen, mit + und − zoomen`)}" data-chart="${i}"></div></div>`;
     }).join("");
-    qsa("[data-chart]", charts).forEach((cb) => { const d = defs[+cb.dataset.chart]; drawChart(cb, d.full, d.unit, from, d.to, step, to); });
+    qsa("[data-chart]", charts).forEach((cb) => { const d = defs[+cb.dataset.chart]; drawChart(cb, d.full, d.unit, from, d.to, step, to, win); });
   };
   const loadCharts = async () => {
     const my = ++seq;
@@ -4229,10 +4333,10 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
       charts.classList.add("loading");
       const reqs = [];
       for (let i = 0; i < series.length; i += MAX_CHART_SERIES) reqs.push(series.slice(i, i + MAX_CHART_SERIES));
-      const parts = await Promise.all(reqs.map((l) => GET(`/api/devices/${enc(id)}/metrics?series=${l.map((x) => enc(x.id)).join(",")}&range=${enc(range)}`)));
+      const parts = await Promise.all(reqs.map((l) => GET(`/api/devices/${enc(id)}/metrics?series=${l.map((x) => enc(x.id)).join(",")}&${win.query()}`)));
       if (!alive() || my !== seq) return;
       const p0 = parts[0] || {};
-      cache = { from: p0.from || nowSec() - RANGE_SECS[range], to: p0.to || nowSec(), step: Math.max(0, ...parts.map((p) => p.step || 0)), byId: new Map(parts.flatMap((p) => p.series || []).map((s) => [s.id, s])) };
+      cache = { from: p0.from || win.cur().from, to: p0.to || win.cur().to, step: Math.max(0, ...parts.map((p) => p.step || 0)), byId: new Map(parts.flatMap((p) => p.series || []).map((s) => [s.id, s])) };
       drawCharts();
     } catch (e) {
       if (alive() && my === seq && !cache) charts.innerHTML = callout("red", "Die Messwerte konnten nicht geladen werden", esc(e.message));
@@ -4250,11 +4354,6 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     if (nm && !alertName) { alertName = nm; if (!check().c) drawHead(); }
   };
 
-  qsa("[data-range]", el).forEach((b) => b.onclick = () => {
-    range = b.dataset.range; lsSet(rk, range);
-    qsa("[data-range]", el).forEach((x) => x.setAttribute("aria-pressed", x === b));
-    loadCharts();
-  });
   drawHead(); drawFacts(); drawThr();
   GET("/api/settings").then((r) => { settings = r; }, () => { settings = null; }).then(() => { if (alive()) drawThr(); });
   loadHist().catch((e) => { if (alive()) hist.innerHTML = callout("red", "Die Alarme konnten nicht geladen werden", esc(e.message)); });
@@ -4265,7 +4364,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     const r = await GET(`/api/devices/${enc(id)}`);
     if (!alive()) return;
     data = r; drawHead(); drawFacts(); drawThr();
-    if (["1h", "6h", "24h"].includes(range)) await loadCharts();
+    if (!win.win && ["1h", "6h", "24h"].includes(win.range)) await loadCharts();
     await loadHist();
   });
 };

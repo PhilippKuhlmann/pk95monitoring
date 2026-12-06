@@ -408,6 +408,12 @@ func TestPruneMetrics(t *testing.T) {
 		count(t, s, "SELECT COUNT(*) FROM rollups WHERE series_id = ?", old); n != 0 {
 		t.Fatal("data of stale series not removed")
 	}
+	// Windows zoomed into pruned data get the step of the coarser rollups left there.
+	for _, c := range []struct{ ts, want int64 }{{now - 3600, 0}, {now - 10*86400, Res5m}, {now - 100*86400, Res1h}} {
+		if got := s.Resolution(c.ts); got != c.want {
+			t.Errorf("Resolution(now-%d) = %d, want %d", now-c.ts, got, c.want)
+		}
+	}
 	// The cached ID of the pruned series must not be reused.
 	if again := writeOne(t, s, "d2", "cpu.usage", now, 4); again == old {
 		t.Fatal("pruned series id reused")

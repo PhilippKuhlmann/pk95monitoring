@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -248,6 +249,55 @@ var metricRanges = map[string]struct{ span, step int64 }{
 	"1y":  {365 * 86400, 86400},
 }
 
+// Bounds of a window of the user's own (zoomed in a chart or picked as dates).
+const (
+	minMetricWindow = 60
+	maxMetricWindow = 400 * 86400
+)
+
+// windowSteps are the bucket sizes of a window of the user's own; windowStep picks the smallest
+// one that yields at most 400 points.
+var windowSteps = []int64{60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400}
+
+func windowStep(span int64) int64 {
+	for _, st := range windowSteps {
+		if span/st <= 400 {
+			return st
+		}
+	}
+	return windowSteps[len(windowSteps)-1]
+}
+
+// metricWindow is the time window of a /metrics request: a preset range ending now (range=,
+// default 24h) or a window of the user's own (from= and to=, unix seconds; to is capped at now).
+// msg is the German error text of an invalid request.
+func metricWindow(q url.Values, now int64) (from, to, step int64, msg string) {
+	if q.Has("from") || q.Has("to") {
+		f, err1 := strconv.ParseInt(q.Get("from"), 10, 64)
+		t, err2 := strconv.ParseInt(q.Get("to"), 10, 64)
+		if err1 != nil || err2 != nil || f <= 0 || t <= f {
+			return 0, 0, 0, "Ungültiger Zeitraum."
+		}
+		t = min(t, now)
+		switch {
+		case t-f < minMetricWindow:
+			return 0, 0, 0, "Der Zeitraum ist zu kurz (mindestens eine Minute, nicht in der Zukunft)."
+		case t-f > maxMetricWindow:
+			return 0, 0, 0, "Der Zeitraum ist zu lang (höchstens 400 Tage)."
+		}
+		return f, t, windowStep(t - f), ""
+	}
+	key := q.Get("range")
+	if key == "" {
+		key = "24h"
+	}
+	rg, ok := metricRanges[key]
+	if !ok {
+		return 0, 0, 0, "Unbekannter Zeitraum."
+	}
+	return now - rg.span, now, rg.step, ""
+}
+
 // metricStep is the bucket size for a range: at least the poll interval of the device
 // (rounded up to whole minutes), so a device polled every 5 minutes does not show a gap
 // between every two points of a short range.
@@ -274,12 +324,9 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	rg, okRange := metricRanges[q.Get("range")]
-	if q.Get("range") == "" {
-		rg, okRange = metricRanges["24h"], true
-	}
-	if !okRange {
-		writeErr(w, http.StatusBadRequest, "Unbekannter Zeitraum.")
+	from, to, rangeStep, msg := metricWindow(q, time.Now().Unix())
+	if msg != "" {
+		writeErr(w, http.StatusBadRequest, msg)
 		return
 	}
 	ids, err := parseIDs(q.Get("series"))
@@ -306,9 +353,8 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 			want = append(want, sid)
 		}
 	}
-	step := metricStep(rg.step, d.PollInterval())
-	to := time.Now().Unix()
-	from := to - rg.span
+	// Old data is kept only as 5-minute or hourly rollups: a window zoomed into it gets their step.
+	step := max(metricStep(rangeStep, d.PollInterval()), s.C.St.Resolution(from))
 	out := []seriesPoints{}
 	if len(want) > 0 {
 		pts, err := s.C.St.Query(want, from, to, step)

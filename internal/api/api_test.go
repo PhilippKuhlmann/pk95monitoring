@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -612,4 +613,38 @@ func (f *infinite) Read(p []byte) (int, error) {
 		p[0], f.started = '"', true
 	}
 	return len(p), nil
+}
+
+func TestMetricWindow(t *testing.T) {
+	const now = 1_800_000_000
+	cases := []struct {
+		q              string
+		from, to, step int64
+		bad            bool
+	}{
+		{q: "", from: now - 86400, to: now, step: 300},
+		{q: "range=7d", from: now - 7*86400, to: now, step: 1800},
+		{q: "range=2h", bad: true},
+		{q: "from=1799996400&to=1800000000", from: now - 3600, to: now, step: 60},
+		{q: "from=1799996400&to=1800003600", from: now - 3600, to: now, step: 60}, // capped at now
+		{q: "from=1799913600&to=1800000000", from: now - 86400, to: now, step: 300},
+		{q: "from=1797408000&to=1800000000", from: now - 30*86400, to: now, step: 7200},
+		{q: "from=1799999970&to=1800000000", bad: true}, // shorter than a minute
+		{q: "from=1800000000&to=1799990000", bad: true},
+		{q: "from=1800000600&to=1800003600", bad: true}, // in the future
+		{q: "from=1765353600&to=1800000000", bad: true}, // more than 400 days
+		{q: "from=abc&to=1800000000", bad: true},
+		{q: "to=1800000000", bad: true},
+	}
+	for _, c := range cases {
+		v, _ := url.ParseQuery(c.q)
+		from, to, step, msg := metricWindow(v, now)
+		if (msg != "") != c.bad {
+			t.Errorf("%q: msg %q, bad %v", c.q, msg, c.bad)
+			continue
+		}
+		if !c.bad && (from != c.from || to != c.to || step != c.step) {
+			t.Errorf("%q = %d, %d, %d; want %d, %d, %d", c.q, from, to, step, c.from, c.to, c.step)
+		}
+	}
 }

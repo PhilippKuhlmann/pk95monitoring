@@ -58,6 +58,10 @@ Go-Programm mit SQLite und eigener Weboberfläche (dieselbe Optik wie PK95 ProxB
 - **Statusseite für Kunden:** öffentliche Seite hinter einem geheimen Link – Zustand der Dienste, Verlauf der
   letzten 30 Tage, angekündigte Wartung und ein Hinweis bei Störungen, ohne Gerätenamen oder Details.
 - **Verlauf:** Diagramme bis zu einem Jahr (Rohwerte 2 Tage, 5-Minuten-Werte 35 Tage, Stundenwerte 400 Tage).
+  Zum Hineinzoomen im Diagramm mit der Maus einen Ausschnitt markieren (Doppelklick oder „Herauszoomen“
+  vergrößert wieder, „Zurück“ geht Schritt für Schritt zurück, die Pfeile blättern früher/später);
+  „Zeitraum …“ zeigt ein Fenster mit selbst gewählter Uhrzeit von–bis. Auf der Tastatur: `+` und `−`
+  im Diagramm. Ein Fenster in der Vergangenheit zeigt keine Prognose und lädt nicht automatisch neu.
 - **Externe API** (nur lesend, API-Token) und optional Push der Zusammenfassung an eine **Zentrale**, die alle
   Kunden-Container zusammenführt.
 
