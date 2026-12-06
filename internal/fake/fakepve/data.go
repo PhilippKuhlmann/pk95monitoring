@@ -33,6 +33,13 @@ type guest struct {
 	net, io          float64 // average B/s (in/out, read/write)
 	startedAt        time.Time
 	phase            float64
+	snaps            []snap // oldest first
+}
+
+// snap is a snapshot of a guest, taken ago before now.
+type snap struct {
+	name, desc string
+	ago        time.Duration
 }
 
 type storage struct {
@@ -114,6 +121,10 @@ func (s *Server) seed(now time.Time) {
 			x.status = "stopped"
 		case 9000:
 			x.status, x.onboot, x.template = "stopped", false, true
+		case 102: // forgotten snapshot before an update (warning) and a recent one
+			x.snaps = []snap{{"vor-update", "vor Exchange-CU", 12 * day}, {"test-regeln", "", 3 * day}}
+		case 105: // taken yesterday before a change
+			x.snaps = []snap{{"vor-migration", "SQL-Migration", 26 * time.Hour}}
 		}
 	}
 	for i, n := range s.nodes {

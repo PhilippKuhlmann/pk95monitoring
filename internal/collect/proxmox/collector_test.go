@@ -23,6 +23,7 @@ var units = map[string]string{
 	"cpu.iowait": "%", "zfs.usage": "%", "zfs.frag": "%", "zfs.errors": "", "zfs.scrub_age": "d",
 	"disk.temp": "°C", "disk.wearout": "%", "disk.spare": "%", "disk.reallocated": "", "disk.pending": "",
 	"disk.uncorrectable": "", "disk.media_errors": "", "disk.crc_errors": "", "repl.age": "min", "cert.days": "d",
+	"snapshot.age": "d",
 }
 
 func setup(t *testing.T) (*fakepve.Server, *Collector, model.Device) {

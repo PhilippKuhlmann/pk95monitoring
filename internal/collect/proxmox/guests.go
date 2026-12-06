@@ -27,6 +27,7 @@ func guestKind(typ string) (kind, label, group, stopped string) {
 func (c *Collector) guestChecks(ctx context.Context, cl *client, d model.Device, inv inventory, now time.Time) []model.Check {
 	checks := make([]model.Check, 0, len(inv.guests))
 	seen := map[string]bool{}
+	snapReads := 0
 	for _, g := range inv.guests {
 		id := g.vmid()
 		kind, label, group, stoppedMsg := guestKind(g.Type)
@@ -73,6 +74,11 @@ func (c *Collector) guestChecks(ctx context.Context, cl *client, d model.Device,
 				if state != "stopped" && state != "" {
 					ch.Message = "Status " + state
 				}
+			}
+		}
+		if inv.online[g.Node] {
+			if list, ok := c.guestSnapshots(ctx, cl, d.ID, g, now, &snapReads); ok {
+				addSnapshots(&ch, inst, list, now)
 			}
 		}
 		checks = append(checks, ch)

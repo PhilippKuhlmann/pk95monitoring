@@ -247,6 +247,7 @@ const METRIC_LABELS = {
   "job.age": ["Letzter Lauf vor", "h"],
   "group.age": ["Alter der neuesten Sicherung (PBS)", "h"],
   "checkpoint.age": ["Ältester Prüfpunkt", "d"],
+  "snapshot.age": ["Ältester Snapshot", "d"],
   "docker.restarts": ["Container-Neustarts (letzte Stunde)", ""],
   "updates.security": ["Sicherheitsupdates", ""],
   "eventlog.errors": ["Fehler im Ereignisprotokoll (24 Std.)", ""],
@@ -2831,9 +2832,10 @@ const KIND_VIEWS = {
   })),
   guest: (list, dv) => tableOf(["Zustand", "Gast", "Status", "CPU", "Arbeitsspeicher", "#Netz ein/aus", "~CPU · 6 Std."], [...list].sort((a, b) => RANK[b.state] - RANK[a.state] || (parseInt(a.key.split(":")[2], 10) || 0) - (parseInt(b.key.split(":")[2], 10) || 0) || String(a.name).localeCompare(String(b.name), "de", { numeric: true })).map((c) => {
     const kind = c.key.startsWith("pve:ct:") ? "CT" : c.key.startsWith("docker:ct:") ? "Docker" : "VM";
-    const mu = mval(c, "guest.mem_used");
+    const mu = mval(c, "guest.mem_used"), sa = mval(c, "snapshot.age"), sn = +((c.facts || {}).Snapshots || 0);
+    const snap = isNum(sa) ? `<div class="t-sub ${sa >= 7 ? "warn-ink" : ""}">${sn > 1 ? `${sn} Snapshots, ältester` : "Snapshot"}${sa < 1 ? " von heute" : sa < 2 ? " von gestern" : `${sn > 1 ? " " : ", "}${Math.floor(sa)} Tage alt`}</div>` : "";
     return `<tr class="row-link" ${rowLink(dv.id, c)}>${td("Zustand", ckPill(c))}
-      ${td("Gast", `<span class="tag mono">${kind}</span> ${ckLink(dv.id, c, `<b>${esc(c.name.replace(/^(VM|CT|Container)\s+/, ""))}</b>`)}${pendingTag(c)}`)}
+      ${td("Gast", `<span class="tag mono">${kind}</span> ${ckLink(dv.id, c, `<b>${esc(c.name.replace(/^(VM|CT|Container)\s+/, ""))}</b>`)}${pendingTag(c)}${snap}`)}
       ${td("Status", `<span class="small">${reasonHTML(c, "—")}</span>`)}
       ${td("CPU", isNum(mval(c, "guest.cpu")) ? pctBar(mval(c, "guest.cpu")) : '<span class="muted">—</span>', "bar-cell")}
       ${td("Arbeitsspeicher", isNum(mval(c, "guest.mem")) ? pctBar(mval(c, "guest.mem")) + (mu ? `<div class="t-sub">${fmtBytes(mu)}</div>` : "") : '<span class="muted">—</span>', "bar-cell")}
@@ -3890,6 +3892,7 @@ const EXPLAIN = {
   "if.errors": { what: "Fehlerhafte Pakete auf dem Port.", why: "Meist ein Kabel-, Stecker- oder Duplex-Problem; die Verbindung wird langsam oder bricht ab.", todo: ["Kabel tauschen, Port-Geschwindigkeit und Duplex prüfen."] },
   "repl.age": { what: "Wie lange die letzte erfolgreiche Replikation her ist.", why: "Fällt der Quellknoten aus, fehlen auf dem Ziel alle Änderungen seit dieser Zeit.", todo: ["Proxmox: Replikationsprotokoll prüfen (Rechenzentrum → Replikation).", "Hyper-V: im Hyper-V-Manager Rechtsklick auf die VM → Replikation → Replikationsintegrität anzeigen; angehaltene Replikation dort fortsetzen."] },
   "docker.restarts": { what: "Wie oft Docker den Container in der letzten Stunde von selbst neu gestartet hat (Neustart-Richtlinie) – ein „docker restart“ von Hand zählt nicht.", why: "Ein automatischer Neustart heißt: Der Prozess im Container ist abgestürzt oder wurde wegen vollem Arbeitsspeicher beendet. Mehrere in Folge sind eine Neustartschleife – der Dienst ist zwischendurch immer wieder weg.", todo: ["Mit „docker logs --tail 100 <Container>“ die letzten Meldungen vor dem Absturz lesen.", "Mit „docker inspect <Container>“ unter State nachsehen: OOMKilled true heißt Arbeitsspeicher voll – Limit erhöhen oder Speicherverbrauch prüfen.", "Nach einem Image-Update auf die vorige Version zurückgehen, wenn der Fehler seitdem auftritt."] },
+  "snapshot.age": { what: "Wie viele Tage der älteste Snapshot der Proxmox-VM bzw. des Containers alt ist.", why: "Snapshots sind keine Sicherung: Solange einer existiert, hält der Speicher jede Änderung seitdem fest. Auf LVM-Thin, ZFS und Ceph wächst die Belegung dadurch stetig, bis der Speicher voll ist – dann bleiben VMs stehen. Liegengebliebene Snapshots stammen oft von einem Test oder Update, das längst erledigt ist.", todo: ["In Proxmox unter VM bzw. CT → Snapshots nachsehen, ob der Snapshot noch gebraucht wird.", "Nicht mehr benötigte Snapshots dort löschen (bei laufender VM möglich).", "Wird ein Snapshot bewusst länger behalten, die Grenzen am Gerät unter Schwellwerte (Messwert snapshot.age) anpassen."] },
   "checkpoint.age": { what: "Wie viele Tage der älteste Prüfpunkt (Snapshot) der Hyper-V-VM alt ist.", why: "Prüfpunkte sind keine Sicherung: Solange einer existiert, schreibt Hyper-V jede Änderung in eine wachsende .avhdx-Differenzdatei. Die VM wird langsamer, der Datenträger läuft voll – und ist er voll, hält Hyper-V die VM an. Liegengebliebene Prüfpunkte stammen oft von einer abgebrochenen Sicherung.", todo: ["Im Hyper-V-Manager unter „Prüfpunkte“ nachsehen, ob der Prüfpunkt noch gebraucht wird.", "Nicht mehr benötigte Prüfpunkte löschen – Hyper-V führt die Differenzdatei dann im Hintergrund zusammen (bei laufender VM möglich).", "Stammt der Prüfpunkt von der Sicherungssoftware, deren letzten Job prüfen."] },
   "guest.cpu": { what: "Die CPU-Auslastung der VM bzw. des Containers.", why: "Dauerhaft volle CPUs machen den Gast langsam.", todo: ["Im Gast prüfen, was die Last erzeugt, oder mehr Kerne zuweisen."] },
   "guest.mem": { what: "Der Speicherverbrauch der VM bzw. des Containers.", why: "Ist der Speicher voll, lagert der Gast aus oder beendet Prozesse.", todo: ["Im Gast prüfen oder mehr Speicher zuweisen."] },

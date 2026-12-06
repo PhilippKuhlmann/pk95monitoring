@@ -715,6 +715,7 @@ func DefaultThresholds() []Threshold {
 		{Metric: "backup.age", Warn: f(30), Crit: f(54)},
 		// a Hyper-V checkpoint grows a differencing disk: a week is suspicious, a month harmful
 		{Metric: "checkpoint.age", Warn: f(7), Crit: f(30)},
+		{Metric: "snapshot.age", Warn: f(7), Crit: f(30)},
 		// Docker: any automatic restart within the last hour is a crash; five are a restart loop
 		{Metric: "docker.restarts", Warn: f(1), Crit: f(5)},
 		// storage forecast: full within a month (warn) or a week (crit)

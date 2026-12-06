@@ -32,6 +32,7 @@ type Collector struct {
 type devState struct {
 	counters map[string]counterSample // guest instance (vm/100) -> last counters
 	onboot   map[string]onbootEntry   // qemu/100 -> onboot
+	snaps    map[string]snapEntry     // qemu/100 -> snapshots
 	apt      map[string]aptEntry      // node -> update counts
 	taskLogs map[string]taskInfo      // logKey -> parsed vzdump log
 	smart    map[string]smartEntry    // node \x00 /dev/… -> SMART data
@@ -94,7 +95,7 @@ func (c *Collector) clientFor(d model.Device) *client {
 func (c *Collector) dev(id string) *devState {
 	st := c.devs[id]
 	if st == nil {
-		st = &devState{counters: map[string]counterSample{}, onboot: map[string]onbootEntry{}, apt: map[string]aptEntry{}, taskLogs: map[string]taskInfo{},
+		st = &devState{counters: map[string]counterSample{}, onboot: map[string]onbootEntry{}, snaps: map[string]snapEntry{}, apt: map[string]aptEntry{}, taskLogs: map[string]taskInfo{},
 			smart: map[string]smartEntry{}, certs: map[string]certEntry{}, jobLogs: map[string]jobLog{}}
 		c.devs[id] = st
 	}
@@ -224,7 +225,7 @@ func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check,
 	return checks, nil
 }
 
-// prune drops cached guest configs and apt counts of guests and nodes that are gone.
+// prune drops cached guest configs, snapshot lists and apt counts of guests and nodes that are gone.
 func (c *Collector) prune(devID string, inv inventory) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -236,6 +237,11 @@ func (c *Collector) prune(devID string, inv inventory) {
 	for k := range st.onboot {
 		if !guests[k] {
 			delete(st.onboot, k)
+		}
+	}
+	for k := range st.snaps {
+		if !guests[k] {
+			delete(st.snaps, k)
 		}
 	}
 	for node := range st.apt {

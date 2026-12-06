@@ -339,7 +339,15 @@ func (s *Server) nodeRoute(n *node, p []string, q url.Values, now time.Time) (an
 	if len(p) == 3 && p[0] == "disks" && p[1] == "zfs" {
 		return s.zfsDetail(n, p[2], now)
 	}
-	// qemu/<id>/config, lxc/<id>/config, tasks/<upid>/log
+	// qemu/<id>/config, lxc/<id>/config, qemu/<id>/snapshot, lxc/<id>/snapshot, tasks/<upid>/log
+	if len(p) == 3 && (p[0] == "qemu" || p[0] == "lxc") && p[2] == "snapshot" {
+		for _, g := range s.guests {
+			if strconv.Itoa(g.vmid) == p[1] && g.typ == p[0] && g.node == n.name {
+				return g.snapshots(now), 200, ""
+			}
+		}
+		return nil, 500, "Configuration file 'nodes/" + n.name + "/" + p[0] + "/" + p[1] + ".conf' does not exist"
+	}
 	if len(p) == 3 && (p[0] == "qemu" || p[0] == "lxc") && p[2] == "config" {
 		for _, g := range s.guests {
 			if strconv.Itoa(g.vmid) == p[1] && g.typ == p[0] && g.node == n.name {
@@ -474,6 +482,25 @@ func (s *Server) resources(now time.Time, typ string) []map[string]any {
 		out = append(out, r)
 	}
 	return out
+}
+
+// snapshots is GET …/snapshot: the snapshots and the entry "current" (the running state).
+func (g *guest) snapshots(now time.Time) []map[string]any {
+	out := []map[string]any{}
+	parent := ""
+	for _, sn := range g.snaps {
+		e := map[string]any{"name": sn.name, "snaptime": now.Add(-sn.ago).Unix(), "description": sn.desc}
+		if parent != "" {
+			e["parent"] = parent
+		}
+		out = append(out, e)
+		parent = sn.name
+	}
+	cur := map[string]any{"name": "current", "description": "You are here!", "running": b2i(g.status == "running")}
+	if parent != "" {
+		cur["parent"] = parent
+	}
+	return append(out, cur)
 }
 
 func (g *guest) config() map[string]any {

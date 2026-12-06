@@ -233,6 +233,10 @@ Ohne dieses Recht entfallen die Update-Checks; der Knoten zeigt dann einen Hinwe
 Welche Gäste laufen müssen, steht im Gerät: „Beim Booten starten“ (Standard), alle oder keine; einzelne VMIDs
 (Vorlagen, Testmaschinen) lassen sich ausnehmen.
 
+**Snapshots:** Jeder Gast zeigt, wie viele Snapshots er hat und wie alt der älteste ist (Messwert `snapshot.age`,
+Warnung ab 7, kritisch ab 30 Tagen) – vergessene Snapshots lassen LVM-Thin, ZFS und Ceph stetig volllaufen. Die
+Listen werden je Gast alle 30 Minuten gelesen; `PVEAuditor` genügt.
+
 **Sicherungen:** Neben fehlgeschlagenen vzdump-Aufgaben zeigt jeder Gast seine letzte Sicherung („Sicherung VM 100
 …“, Gruppe Sicherungen): Zeit, Alter, Ziel und Größe aus allen Speichern mit Inhalt „backup“ (NFS, CIFS, PBS …,
 alle 15 Minuten gelesen). Warnung ab 30, kritisch ab 54 Stunden (Messwert `backup.age`; bei wöchentlichen

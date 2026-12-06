@@ -142,7 +142,7 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
 | agent | `docker:ct:<name>` | Container <name> | Docker: running = ok (health unhealthy = crit with the last failing healthcheck output) with `guest.cpu` (% of the host's CPUs, or of `NanoCpus`), `guest.mem_used` (usage − inactive_file), `guest.mem` (% of the limit, the host's RAM without one), `guest.netin`/`guest.netout` (B/s from two readings), `docker.restarts` (automatic restarts within the last hour, from `RestartCount` deltas of the same container ID; threshold 1/5); restarting = crit; paused = warn; exited/dead = crit when the restart policy is always/unless-stopped, or the exit code ≠ 0 with on-failure or in a Compose project (not one-off), or OOM-killed with a restart policy; else ok ("beendet mit Code n vor …"); created = ok. Keyed by name (Compose re-creates containers with new IDs); part of the inventory |
 | proxmox | `pve:cluster` | Cluster | Cluster (quorum, nodes online) |
 | proxmox | `pve:node:<node>` | Knoten <node> | Knoten |
-| proxmox | `pve:vm:<vmid>` / `pve:ct:<vmid>` | VM <vmid> <name> / CT … | VMs / Container |
+| proxmox | `pve:vm:<vmid>` / `pve:ct:<vmid>` | VM <vmid> <name> / CT … | VMs / Container (snapshots: `GET /nodes/<n>/<qemu\|lxc>/<vmid>/snapshot` of guests on online nodes, without "current"; read every 30 min, at most 25 lists per poll; `snapshot.age` of the oldest, facts Snapshots, Ältester Snapshot ("<name> vom <date>"), message "· 2 Snapshots, ältester 12 Tage alt"; demo: VM 102 has one 12 days old, VM 105 one from yesterday) |
 | proxmox | `pve:storage:<node>:<storage>` | Speicher <storage> (<node>) | Speicher (shared storage once, under one node) |
 | proxmox | `pve:zfs:<node>:<pool>` | ZFS <pool> (<node>) | Speicher (health from `/disks/zfs`; `/disks/zfs/<pool>` adds vdevs not ONLINE, read/write/checksum errors, data errors = crit, resilver = warn, scrub progress/age/errors) |
 | proxmox | `pve:disk:<node>:<dev>` | Platte <dev> (<node>) | Platten (SMART health from `/disks/list`; `/disks/smart`, cached 30 min since smartctl may wake disks: ATA attributes 194/190 temp, 5 reallocated, 197 pending, 198+187 uncorrectable, 199 CRC, 9 hours, 12 cycles, FAILING_NOW = crit; NVMe health log: temp, spare, percentage used, media errors, critical warning bits = crit; warn/crit of the counters by the `disk.*` thresholds) |
@@ -246,6 +246,7 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
 | `guest.cpu` | % | `vm/<id>` / `ct/<id>`, VM / container name | pve (100 % = all assigned cores), Hyper-V, Docker (100 % = all host cores or the CPU limit) |
 | `guest.mem` | % | ditto | pve |
 | `guest.mem_used` | B | ditto | pve |
+| `snapshot.age` | d | ditto | pve: age of the oldest snapshot of the guest (default threshold warn 7, crit 30) |
 | `guest.netin`, `guest.netout`, `guest.diskread`, `guest.diskwrite` | B/s | ditto | pve |
 | `storage.usage` | % | `<node>/<storage>`, `ceph` | pve |
 | `cpu.iowait` | % | `<node>` | pve (IO delay of `/nodes/<n>/status` `wait`) |
@@ -313,7 +314,7 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
    Proxmox health defaults: `cpu.iowait` 10/25 % (5×), `disk.temp` 60/70 °C (2×), `disk.wearout` 90/98 %,
    `disk.spare` below 20/10 %, `disk.pending` 1/10, `disk.reallocated`, `disk.uncorrectable`, `disk.media_errors`
    warn from 1, `zfs.usage` 80/90 %, `zfs.errors` warn from 1, `zfs.scrub_age` warn from 35 days.
-   Hyper-V: `checkpoint.age` 7/30 days. Docker: `docker.restarts` 1/5. Storage forecast: `forecast.days` below 30/7 days.
+   Hyper-V: `checkpoint.age` 7/30 days. Proxmox snapshots: `snapshot.age` 7/30 days. Docker: `docker.restarts` 1/5. Storage forecast: `forecast.days` below 30/7 days.
    Active Directory: `ad.repl_age` 12/24 h, `ad.time_offset` 60/240 s.
 3. Threshold state needs `Count` consecutive bad values (`CheckStatus.Pending`), going back to ok
    is immediate. Native states (service stopped …) are immediate.
