@@ -87,9 +87,9 @@ func addSnapshots(ch *model.Check, inst string, list []snapshotInfo, now time.Ti
 	}
 	oldest := slices.MinFunc(dated, func(a, b snapshotInfo) int { return int(a.SnapTime - b.SnapTime) })
 	at := time.Unix(int64(oldest.SnapTime), 0)
-	days := max(0, now.Sub(at).Hours()/24)
+	days := round2(max(0, now.Sub(at).Hours()/24)) // the message counts whole days of the metric value
 	ch.Facts["Ältester Snapshot"] = oldest.Name + " vom " + at.Local().Format("02.01.2006")
-	ch.Metrics = append(ch.Metrics, model.Metric{Name: "snapshot.age", Instance: inst, Value: round2(days), Unit: "d"})
+	ch.Metrics = append(ch.Metrics, model.Metric{Name: "snapshot.age", Instance: inst, Value: days, Unit: "d"})
 	n := "1 Snapshot" // "1 Snapshot von gestern", "3 Snapshots, ältester 12 Tage alt"
 	if len(list) > 1 {
 		n = strconv.Itoa(len(list)) + " Snapshots, ältester"

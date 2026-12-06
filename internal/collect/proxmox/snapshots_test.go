@@ -41,6 +41,12 @@ func TestAddSnapshots(t *testing.T) {
 	if ch.Message != "gestoppt · 1 Snapshot von heute" || len(ch.Metrics) != 1 || ch.Metrics[0].Value > 0.1 {
 		t.Errorf("today %+v", ch)
 	}
+	// a hair under 12 days: message and metric agree (no "11 Tage" next to 12)
+	ch = model.Check{Facts: map[string]string{}}
+	addSnapshots(&ch, "vm/1", []snapshotInfo{{Name: "a", SnapTime: num(now.Add(-12*24*time.Hour + time.Second).Unix())}}, now)
+	if ch.Message != " · 1 Snapshot, 12 Tage alt" || ch.Metrics[0].Value != 12 {
+		t.Errorf("boundary %+v", ch)
+	}
 	ch = model.Check{Facts: map[string]string{}}
 	addSnapshots(&ch, "vm/1", nil, now)
 	if len(ch.Metrics) != 0 || len(ch.Facts) != 0 {
