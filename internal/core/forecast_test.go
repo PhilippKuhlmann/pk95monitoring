@@ -47,6 +47,42 @@ func TestGrowthRate(t *testing.T) {
 	if _, ok := growthRate(append(before, shift(levels(1, 50, 0.5), len(before))...)); ok {
 		t.Error("too little history after the cleanup")
 	}
+	// regular cleanups (garbage collection of a backup datastore): rising 1.5 points a day, every
+	// week back by 10.5 (net flat) or by 7 (net +0.5 a day) – the last rising edge is no growth
+	if _, ok := growthRate(sawtooth(28, 55, 1.5, 10.5)); ok {
+		t.Error("sawtooth without net growth has a forecast")
+	}
+	if r, ok := growthRate(sawtooth(28, 40, 1.5, 7)); !ok || math.Abs(r-0.5) > 0.2 {
+		t.Errorf("sawtooth with net growth: %v %v", r, ok)
+	}
+	// a removable datastore: some days reported every hour, others once – each day counts alike
+	var usb []store.Point
+	for d := 0; d < 14; d++ {
+		n := 1
+		if d%4 == 0 {
+			n = 18
+		}
+		for h := range n {
+			usb = append(usb, store.Point{TS: int64(1_700_000_000 + d*86400 + h*3600), Avg: 60 + 0.5*float64(d)})
+		}
+	}
+	if r, ok := growthRate(usb); !ok || math.Abs(r-0.5) > 0.05 {
+		t.Errorf("uneven days: %v %v", r, ok)
+	}
+}
+
+// sawtooth: hourly fill levels over days rising perDay, every 7 days back by drop.
+func sawtooth(days int, start, perDay, drop float64) []store.Point {
+	var pts []store.Point
+	v := start
+	for h := 0; h <= days*24; h++ {
+		if h > 0 && h%(7*24) == 0 {
+			v -= drop
+		}
+		pts = append(pts, store.Point{TS: int64(1_700_000_000 + h*3600), Avg: v})
+		v += perDay / 24
+	}
+	return pts
 }
 
 // End to end: stored history → growth → forecast.days with the default threshold.
@@ -124,5 +160,32 @@ func TestForecastPBSDatastore(t *testing.T) {
 	}
 	if rows := e.c.Expiry(); len(rows) != 1 || rows[0].CheckKey != "pbs:ds:offsite" || rows[0].Kind != "storage" {
 		t.Fatalf("expiry %+v", rows)
+	}
+}
+
+// The USB datastore of a PBS (garbage collection every few days, offline for hours): the last
+// rising edge (54 → 59 % in four days) gave "voll in 21 Tagen"; before each cleanup it was at 63 %.
+func TestGrowthRateGarbageCollection(t *testing.T) {
+	var pts []store.Point
+	at := func(day, hour int, v float64, hours int) {
+		for h := range hours {
+			pts = append(pts, store.Point{TS: int64(1_763_740_800 + day*86400 + (hour+h)*3600), Avg: v})
+		}
+	}
+	at(0, 19, 57.38, 18) // 21.11. 19:00 … 22.11. 12:00
+	at(1, 13, 59.36, 1)
+	at(2, 13, 63.05, 1)
+	at(3, 13, 57.44, 1)
+	at(4, 13, 59.19, 1)
+	at(5, 13, 61.1, 1)
+	at(9, 12, 61.6, 1)
+	at(9, 13, 62.97, 1)
+	at(12, 17, 53.85, 20) // 03.12. 17:00 … 04.12. 12:00
+	at(13, 13, 55.37, 1)
+	at(13, 19, 57.63, 18)
+	at(14, 13, 58.3, 1)
+	at(16, 17, 59.05, 2)
+	if r, ok := growthRate(pts); ok {
+		t.Errorf("forecast %v %% a day from the rising edge after garbage collection", r)
 	}
 }

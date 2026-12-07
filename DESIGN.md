@@ -566,9 +566,12 @@ certificate, port 8007). Changing or deleting the device drops the cached client
 
 `forecastTick` (Run loop, every hour, first run at the first silence tick) reads the series `disk.usage`,
 `storage.usage` and `zfs.usage` with a check key and a sample in the last day (`store.LatestSeries`) and their hourly
-averages of the last 14 days (`store.Query`, chunks of 200 series). `growthRate`: points after the last drop of more
-than 3 percentage points; at least 24 points spanning 2 days; least squares slope in points per day; below 0.05 =
-no forecast. The rates are kept in `Core.growth` (memory only, guarded by `mu`). `evaluate` calls `withForecast`
+averages of the last 28 days (`store.Query`, chunks of 200 series). `growthRate` looks for drops of more than 3
+percentage points (consecutive ones are one cleanup): none – the last 14 days; one (a one-time cleanup or resize) –
+the points after it within the 14 days; at least 24 points spanning 2 days, least squares slope with every day
+weighted alike (removable datastores report some days hourly, some once). Two or more (regular cleanups: garbage
+collection, prune, rotation – a sawtooth whose rising edges are no growth) – the slope of the line through the
+levels just before each cleanup. In points per day; below 0.05 = no forecast. The rates are kept in `Core.growth` (memory only, guarded by `mu`). `evaluate` calls `withForecast`
 first: for every fill level metric with a rate, `forecast.days` = (100 − current value) / rate (≤ 365, rounded to
 0.1, same instance, unit d) is added to the check status (not stored as samples) with the facts "Voll voraussichtlich"
 (date) and "Zuwachs" ("1,2 % pro Tag"; prefixed with the instance when a check has several fill levels). PBS

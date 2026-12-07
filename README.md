@@ -711,8 +711,11 @@ Für jede Festplatte (Agent), jeden Proxmox-Speicher, ZFS-Pool, jedes Veeam-Repo
 Proxmox-Backup-Server-Datastore berechnet der Server
 stündlich aus dem Verlauf der letzten 14 Tage, wie schnell der Speicher wächst, und daraus, **in wie vielen Tagen er
 voll ist** (Messwert `forecast.days`). Unter 30 Tagen gibt es eine Warnung, unter 7 Tagen einen kritischen Alarm –
-lange bevor die 85-%-Grenze greift. Eine Bereinigung (Belegung fällt um mehr als 3 Prozentpunkte) startet den Trend
-neu; gebraucht werden mindestens zwei Tage Verlauf danach. Stabiler oder schrumpfender Speicher und Prognosen über
+lange bevor die 85-%-Grenze greift. Eine einmalige Bereinigung (Belegung fällt um mehr als 3 Prozentpunkte) startet den
+Trend neu; gebraucht werden mindestens zwei Tage Verlauf danach. Wird regelmäßig aufgeräumt (mindestens zweimal in
+28 Tagen, z. B. Garbage Collection und Prune eines Backup-Datastores: die Belegung steigt und fällt im Sägezahn), zählt
+nicht der letzte Anstieg, sondern ob der Stand vor jedem Aufräumen steigt. Jeder Tag zählt gleich viel, auch wenn ein
+Wechseldatenträger an manchen Tagen nur einmal Werte liefert. Stabiler oder schrumpfender Speicher und Prognosen über
 ein Jahr erscheinen nicht. Die Karte zeigt „voll in N Tagen“, die Fakten „Voll voraussichtlich“ und „Zuwachs“, die
 Seite **Ablaufdaten** listet allen Speicher, der in den nächsten 90 Tagen voll ist. Auf der Seite des Checks setzt
 eine gestrichelte Linie die Belegung als Prognose fort (bis zur Hälfte des gewählten Zeitraums in die Zukunft).
