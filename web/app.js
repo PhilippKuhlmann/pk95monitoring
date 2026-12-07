@@ -196,8 +196,13 @@ const TYPE_ICONS = { proxmox: "server", agent: "desktop", snmp: "signal", nut: "
 const STATES = { ok: ["OK", "green"], warn: ["Warnung", "amber"], crit: ["Kritisch", "rose"], unknown: ["Unbekannt", ""], maintenance: ["Wartung", "blue"], disabled: ["Deaktiviert", ""] };
 const SDOT = { ok: "ok", warn: "warning", crit: "error", unknown: "", maintenance: "blue", disabled: "" };
 const RANK = { ok: 0, disabled: 0, maintenance: 0, unknown: 1, warn: 2, crit: 3 };
-// attTag: badge of a device with attached agents (DeviceRow.attached) in lists.
-const attTag = (d) => (int(d.attached) > 0 ? ` <span class="tag att-tag" title="Angehängte Agents oder Geräte ergänzen dieses Gerät">+${int(d.attached)} angehängt</span>` : "");
+// srcText says where the data of a device with attached devices comes from ("API + Agent" for a
+// Proxmox host with the agent on it); attTag is its badge in lists (DeviceRow.attached_types)
+// and next to the name on the device page.
+const SRC_LABELS = { agent: "Agent", snmp: "SNMP", net: "Netzwerk-Checks", nut: "NUT", redfish: "Redfish" };
+const srcLabel = (typ) => SRC_LABELS[typ] || "API";
+const srcText = (typ, types) => [...new Set([typ, ...types].map(srcLabel))].join(" + ");
+const attTag = (d, types = d.attached_types || []) => (int(d.attached) > 0 || types.length ? ` <span class="tag att-tag" title="Ein Gerät, die Daten kommen über ${esc(srcText(d.type, types).replace(/ \+ /g, " und "))}">${esc(srcText(d.type, types))}</span>` : "");
 const statePill = (s, dot = true) => { const [l, t] = STATES[s] || STATES.unknown; return pill(l, t, dot); };
 const sevPill = (s) => (s === "crit" ? pill("Kritisch", "rose") : pill("Warnung", "amber"));
 const OS_LABELS = { linux: "Linux", windows: "Windows", darwin: "macOS" };
@@ -1762,10 +1767,8 @@ PAGES["/devices/:id"] = async (el, token) => {
     return;
   }
   if (token !== pageToken) return;
-  // #agent-<id> (back link of an attached agent's check page) opens the overview at that agent
   const hash = location.hash.slice(1);
   let tab = DTABS.some(([k]) => k === hash) ? hash : "overview";
-  let scrollAgent = hash.startsWith("agent-") ? decodeURIComponent(hash.slice("agent-".length)) : "";
   let seq = 0;
   el.innerHTML = `<div data-head></div><div class="tabs" role="tablist" aria-label="Ansicht">${DTABS.map(([k, l, ic]) => `<button type="button" role="tab" id="tab-${k}" aria-controls="tabpanel" data-tab="${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}">${icon(ic)}${l}</button>`).join("")}</div><div data-body id="tabpanel" role="tabpanel"></div>`;
   const head = qs("[data-head]", el), body = qs("[data-body]", el);
@@ -1776,31 +1779,60 @@ PAGES["/devices/:id"] = async (el, token) => {
   const view = () => deviceView(projectStatus(data.status || {}, data.device.rules, data.device.type), data.device.type);
   // attachedViews: the agents attached to this device, each with its own rules applied.
   const attachedViews = () => (data.attached || []).filter((a) => a && a.device).map((a) => ({ device: a.device, status: deviceView(projectStatus(a.status || {}, a.device.rules, a.device.type), a.device.type) }));
-  // saveDevice changes the stored device: fresh GET, mutate, PUT (empty secrets keep the stored ones).
-  // Saves run one after another, so quick clicks do not overwrite each other.
+  // fullView: the overview's checks – the device's own and those of its enabled attached devices
+  // as one list (they carry dev, see ckUid); rules, alerts and check pages stay each device's.
+  // In a cluster an agent's checks are named after its node ("pve1 · CPU"), on a host named like
+  // the node they look like the host's own; the reachability checks say which way they test.
+  const fullView = () => {
+    const st = view(), on = attachedViews().filter((a) => a.device.enabled !== false);
+    if (!on.length) return st;
+    const reach = (c, typ) => (c.key === REACH_KEY ? { ...c, name: `${c.name || c.key} (${srcLabel(typ)})` } : c);
+    const all = (f) => [...(st[f] || []).map((c) => reach(c, data.device.type)), ...on.flatMap((a) => {
+      const lab = attLabel(a.device, data.device);
+      return (a.status[f] || []).map((c) => reach({ ...c, dev: a.device.id, name: lab ? `${lab} · ${c.name || c.key}` : c.name }, a.device.type));
+    })];
+    return { ...st, checks: all("checks"), hidden: all("hidden"), vanished: all("vanished") };
+  };
+  // devOf: this device or one attached to it, by id.
+  const devOf = (d) => (d === id ? data.device : ((data.attached || []).find((a) => a && a.device && a.device.id === d) || {}).device);
+  const rulesOf = (d) => (devOf(d) || {}).rules || [];
+  // saveDevice changes a stored device (this one or an attached one): fresh GET, mutate, PUT (empty
+  // secrets keep the stored ones). Saves run one after another, so quick clicks do not overwrite each other.
   let saveQ = Promise.resolve(), busy = 0, wantFocus = null;
-  const saveDevice = (mutate) => {
+  const saveDevice = (mutate, devId = id) => {
     busy++;
     const p = saveQ.then(async () => {
-      const cur = (await GET(`/api/devices/${enc(id)}`)).device;
+      const cur = (await GET(`/api/devices/${enc(devId)}`)).device;
       mutate(cur);
-      return PUT(`/api/devices/${enc(id)}`, cur);
+      return PUT(`/api/devices/${enc(devId)}`, cur);
     });
     saveQ = p.catch(() => {});
     return p.finally(() => { busy--; });
   };
-  // acceptKeys takes new checks into monitoring (their rules decide the mode).
-  const acceptKeys = (keys) => POST(`/api/devices/${enc(id)}/discovery`, { accept: keys });
-  // saveRules changes the rules with fn(rules); done runs after a successful save, before the redraw.
-  const saveRules = (btn, fn, done, okText = "Gespeichert.") => {
+  // acceptKeys takes new checks of a device into monitoring (their rules decide the mode).
+  const acceptKeys = (keys, devId = id) => POST(`/api/devices/${enc(devId)}/discovery`, { accept: keys });
+  // saveRules changes the rules with fns: fn(rules) for this device, or a Map device id → fn for
+  // several (attached checks keep their rules on their own device); done runs after a successful
+  // save, before the redraw.
+  const saveRules = (btn, fns, done, okText = "Gespeichert.") => {
     wantFocus = btn && btn.dataset.fk ? btn.dataset.fk : null;
+    const plan = typeof fns === "function" ? new Map([[id, fns]]) : fns;
     return run(btn, async () => {
-      let rules = null;
-      const r = await saveDevice((cur) => { cur.rules = rules = fn(cur.rules || []); });
-      data.device.rules = (r && Array.isArray(r.rules)) ? r.rules : rules;
+      for (const [d, fn] of plan) {
+        let rules = null;
+        const r = await saveDevice((cur) => { cur.rules = rules = fn(cur.rules || []); }, d);
+        const dv = devOf(d);
+        if (dv) dv.rules = (r && Array.isArray(r.rules)) ? r.rules : rules;
+      }
       if (done) await done();
       await reload();
     }, okText);
+  };
+  // byDevice groups check uids by device: Map id → keys.
+  const byDevice = (uids) => {
+    const out = new Map();
+    for (const u of uids) { const { dev, key } = parseUid(u, id); if (!out.has(dev)) out.set(dev, []); out.get(dev).push(key); }
+    return out;
   };
 
   const drawHead = () => {
@@ -1809,23 +1841,25 @@ PAGES["/devices/:id"] = async (el, token) => {
     // a parent shows the worst state of itself and its attached agents (as in the device list)
     if (s !== "disabled" && s !== "maintenance") for (const a of att) { const x = devState({ ...a.device, state: a.status.state }); if (RANK[x] > RANK[s] && STATES[x]) s = x; }
     const ag = dv.agent || {};
+    // attached devices: one device – the sources next to the name, each with a link to its settings
+    const srcs = att.map((a) => `${esc(SRC_LABELS[a.device.type] || TYPE_LABELS[a.device.type] || a.device.type)} <a href="/devices/${enc(a.device.id)}" data-go title="Details und Einstellungen">${esc(a.device.name)}</a>${a.device.agent && a.device.agent.version ? ` <span class="mono">${esc(a.device.agent.version)}</span>` : ""}`);
     const sub = [
       `<span class="flex" style="gap:6px;display:inline-flex">${icon(TYPE_ICONS[dv.type] || "box", "sm")}${esc(TYPE_LABELS[dv.type] || dv.type)}</span>`,
       dv.host ? `<span class="mono">${esc(dv.host)}</span>` : "",
       dv.group ? esc(dv.group) : "",
       dv.type === "agent" && ag.platform ? esc([ag.platform, ag.platform_version].filter(Boolean).join(" ")) : "",
       `letzter Kontakt <span title="${esc(fmtTime(st.last_poll, true))}">${esc(fmtAgo(st.last_poll))}</span>`,
-      att.length ? `${att.length} angehängt` : "",
+      ...srcs,
       (data.windows || []).length ? `<a href="/maintenance" data-go title="${esc(data.windows.map((w) => w.name + ": " + w.schedule).join("\n"))}">${icon("wrench", "ic-inline")}${data.windows.length === 1 ? esc(data.windows[0].name) : `${data.windows.length} Wartungsfenster`}${data.windows[0].next ? `, nächstes ${esc(fmtTime(data.windows[0].next))}` : ""}</a>` : "",
     ].filter(Boolean).join(" · ");
     const mt = dv.maintenance && dv.maintenance.until > nowSec();
     let notes = "";
-    if (par) notes += callout("", `Gehört zu ${par.name}`, `${dv.type === "agent" ? "Dieser Agent" : "Dieses Gerät"} ergänzt <a href="/devices/${enc(par.id)}" data-go>${esc(par.name)}</a>${dv.node ? ` als Host <b>${esc(dv.node)}</b>` : ""} und wird dort mit angezeigt. Checks, Werte, Schwellwerte und Alarme bleiben die eigenen; Alarme heißen „${esc(par.name)} / ${esc(attLabel(dv))}“.`,
+    if (par) notes += callout("", `Gehört zu ${par.name}`, `${dv.type === "agent" ? "Dieser Agent" : "Dieses Gerät"} ergänzt <a href="/devices/${enc(par.id)}" data-go>${esc(par.name)}</a>${dv.node ? ` als Host <b>${esc(dv.node)}</b>` : ""}. Seine Checks stehen dort in der Liste wie die eigenen von ${esc(par.name)}; Werte, Schwellwerte und Regeln bleiben hier, Alarme heißen „${esc(attLabel(dv, par) ? `${par.name} / ${attLabel(dv, par)}` : par.name)}“.`,
       `<a class="btn gray sm" href="/devices/${enc(par.id)}" data-go>${icon("back")} Zu ${esc(par.name)}</a><button class="btn gray sm" type="button" data-detach>${icon("eject")} Lösen</button>`);
     else (data.suggest || []).slice(0, 3).forEach((g, i) => {
       const agent = dv.type === "agent";
       notes += callout("", `Gehört ${agent ? "dieser Server" : "dieses Gerät"} zu ${g.name}${g.node ? ` (Knoten ${g.node})` : ""}?`,
-        `${agent ? "Hostname oder IP-Adressen passen" : "Die Adresse passt"} zu <b>${esc(g.name)}</b> (${esc(TYPE_LABELS[g.type] || g.type)}). Zugeordnet erscheint ${agent ? "der Agent" : "dieses Gerät"} dort als Teil des Geräts – mit eigenen Checks, Werten und Alarmen; in den Listen steht nur noch ${esc(g.name)}.`,
+        `${agent ? "Hostname oder IP-Adressen passen" : "Die Adresse passt"} zu <b>${esc(g.name)}</b> (${esc(TYPE_LABELS[g.type] || g.type)}). Zugeordnet ist es ein Gerät: Die Checks ${agent ? "des Agents" : "dieses Geräts"} stehen dort in der Liste wie die eigenen, in den Listen steht nur noch ${esc(g.name)}.`,
         `<button class="btn sm" type="button" data-suggest="${i}">${icon("link")} Zuordnen</button>`);
     });
     if (mt) notes += callout("", `Wartung bis ${fmtTime(dv.maintenance.until, true)}`, (dv.maintenance.note ? esc(dv.maintenance.note) + " – " : "") + "Alarme und Benachrichtigungen sind bis dahin stumm, die Werte werden weiter aufgezeichnet.", `<button class="btn gray sm" type="button" data-maint-end>${icon("stop")} Wartung beenden</button>`);
@@ -1833,7 +1867,7 @@ PAGES["/devices/:id"] = async (el, token) => {
     if (st.error && dv.enabled !== false) notes += callout("red", "Nicht erreichbar", esc(st.error) + (st.last_ok ? ` · zuletzt erreichbar ${esc(fmtAgo(st.last_ok))} (${esc(fmtTime(st.last_ok, true))})` : ""));
     if (dv.no_alerts) notes += callout("", "Keine Alarme", "Für dieses Gerät gibt es keine Alarme und Benachrichtigungen – die Zustände werden nur angezeigt.");
     if (dv.type === "agent" && !st.last_poll) notes += callout("", "Wartet auf den Agent", "Der Agent hat noch keinen Bericht geschickt. Läuft der Dienst <code>pk95agent</code> auf dem Server?");
-    head.innerHTML = pageHead(`${esc(dv.name)} ${statePill(s)}`, sub,
+    head.innerHTML = pageHead(`${esc(dv.name)} ${statePill(s)}${att.length ? attTag(dv, att.map((a) => a.device.type)) : ""}`, sub,
       `<button class="btn gray" type="button" data-poll ${dv.enabled === false ? "disabled" : ""}>${icon("refresh")} Jetzt prüfen</button>
        ${dv.type !== "agent" && dv.type !== "m365" && !par ? `<button class="btn gray" type="button" data-attach>${icon("link")} Anhängen</button>` : ""}
        <button class="btn gray" type="button" data-maint>${icon("wrench")} Wartung</button>
@@ -1884,11 +1918,11 @@ PAGES["/devices/:id"] = async (el, token) => {
     wantFocus = null;
     const scroll = Object.fromEntries(qsa("[data-keep-scroll]", body).map((x) => [x.dataset.keepScroll, x.scrollTop]));
     const open = Object.fromEntries(qsa("details[data-keep]", body).map((x) => [x.dataset.keep, x.open]));
-    const st = view();
+    const st = fullView();
     const att = attachedViews();
     const list = ckViewMode() === "list";
-    ckAlerts = new Map((data.alerts || []).filter((a) => !a.ended && !a.acked_by && a.device_id === id).map((a) => [a.check_key, a]));
-    body.innerHTML = list ? svcList(data.device, st, att, data.alerts || []) : checksView(data.device, st, att);
+    ckAlerts = new Map((data.alerts || []).filter((a) => !a.ended && !a.acked_by).map((a) => [alertUid(a, id), a]));
+    body.innerHTML = list ? svcList(data.device, st, data.alerts || []) : checksView(data.device, st);
     ckAlerts = new Map(); // only for this render: other pages show modeBtn, too
     bindCopy(body);
     qsa("[data-keep-scroll]", body).forEach((x) => { if (scroll[x.dataset.keepScroll]) x.scrollTop = scroll[x.dataset.keepScroll]; });
@@ -1902,11 +1936,6 @@ PAGES["/devices/:id"] = async (el, token) => {
         if (n.type === "search") n.setSelectionRange(n.value.length, n.value.length);
       }
     }
-    if (scrollAgent) {
-      const sec = qs(`[data-att="${CSS.escape(scrollAgent)}"]`, body);
-      scrollAgent = "";
-      if (sec) requestAnimationFrame(() => sec.scrollIntoView({ block: "start" }));
-    }
     bindOverview(st);
     // sparklines: one request per device (and attached agent) and minute, never one per card
     loadSparks([id, ...att.map((a) => a.device.id)]).then((got) => { if (got && ovAlive()) fillSparks(body); }).catch(() => {});
@@ -1914,36 +1943,41 @@ PAGES["/devices/:id"] = async (el, token) => {
   const bindOverview = (st) => {
     const dv = data.device;
     bindAck(body, reload);
-    const byKey = new Map([...(st.checks || []), ...(st.hidden || [])].map((c) => [c.key, c]));
+    // checks by uid (attached devices' checks are part of the list, see fullView)
+    const byKey = new Map([...(st.checks || []), ...(st.hidden || [])].map((c) => [ckUid(c), c]));
     // per check
     qsa("[data-mode-key]", body).forEach((b) => b.onclick = () => {
-      const key = b.dataset.modeKey, c = byKey.get(key) || { name: key };
-      const rules = dv.rules || [], r = ruleFor(rules, key), nw = isNew(c);
+      const { dev, key } = parseUid(b.dataset.modeKey, id), c = byKey.get(b.dataset.modeKey) || { name: key };
+      const rules = rulesOf(dev), r = ruleFor(rules, key), nw = isNew(c);
       const hint = nw ? "Neu gefunden – noch nicht entschieden." : !r ? "" : r.match === key ? "Eigene Einstellung für diesen Check." : `Zurzeit durch die Regel <code>${esc(r.match)}</code>.`;
       modeMenu(b, { title: c.name || key, current: nw ? "" : ruleMode(rules, key), hint,
-        onPick: (m) => saveRules(b, (rs) => setExactRule(rs, key, m), nw ? () => acceptKeys([key]) : null) });
+        onPick: (m) => saveRules(b, new Map([[dev, (rs) => setExactRule(rs, key, m)]]), nw ? () => acceptKeys([key], dev) : null) });
     });
-    // per group
+    // per group (its checks may belong to this device and attached ones: each gets its own rules)
     qsa("[data-mode-group]", body).forEach((b) => b.onclick = () => {
-      const g = b.dataset.modeGroup, { keys, outside } = groupKeys(st, g);
-      const plan = groupPlan(keys, outside), rules = dv.rules || [];
-      const modes = new Set(keys.map((k) => ruleMode(rules, k)));
-      const hint = [plan.patterns.length ? `${plan.patterns.length === 1 ? "Regel" : "Regeln"} ${plan.patterns.map((p) => `<code>${esc(p)}</code>`).join(", ")}` : "",
-        plan.exact.length ? `${plan.exact.length === 1 ? "eine Einzelregel" : `${plan.exact.length} Einzelregeln`}` : ""].filter(Boolean).join(" und ") +
+      const g = b.dataset.modeGroup, per = groupKeys(st, g, id);
+      const plans = [...per].map(([d, v]) => [d, groupPlan(v.keys, v.outside)]);
+      const patterns = plans.flatMap(([, p]) => p.patterns), exact = plans.reduce((n, [, p]) => n + p.exact.length, 0);
+      const modes = new Set([...per].flatMap(([d, v]) => v.keys.map((k) => ruleMode(rulesOf(d), k))));
+      const hint = [patterns.length ? `${patterns.length === 1 ? "Regel" : "Regeln"} ${[...new Set(patterns)].map((p) => `<code>${esc(p)}</code>`).join(", ")}` : "",
+        exact ? `${exact === 1 ? "eine Einzelregel" : `${exact} Einzelregeln`}` : ""].filter(Boolean).join(" und ") +
         ". Einzeln eingestellte Checks behalten ihre Einstellung." + (modes.size > 1 ? " Zurzeit gemischt." : "");
       modeMenu(b, { title: `Alle in dieser Gruppe: ${g}`, current: modes.size === 1 ? [...modes][0] : "", hint: hint.charAt(0).toUpperCase() + hint.slice(1),
-        onPick: (m) => saveRules(b, (rs) => applyGroupMode(rs, groupPlan(keys, outside), m)) });
+        onPick: (m) => saveRules(b, new Map(plans.map(([d, p]) => [d, (rs) => applyGroupMode(rs, p, m)]))) });
     });
     // hidden checks
-    qsa("[data-unhide]", body).forEach((b) => b.onclick = () => saveRules(b, (rs) => setExactRule(rs, b.dataset.unhide, "alert")));
+    qsa("[data-unhide]", body).forEach((b) => b.onclick = () => {
+      const { dev, key } = parseUid(b.dataset.unhide, id);
+      saveRules(b, new Map([[dev, (rs) => setExactRule(rs, key, "alert")]]));
+    });
     qsa("[data-unhide-group]", body).forEach((b) => b.onclick = () => {
-      const g = b.dataset.unhideGroup, { keys, outside } = groupKeys(st, g);
-      const hk = new Set((st.hidden || []).map((h) => h.key));
-      saveRules(b, (rs) => {
+      const g = b.dataset.unhideGroup, per = groupKeys(st, g, id);
+      const hk = new Set((st.hidden || []).map(ckUid));
+      saveRules(b, new Map([...per].map(([d, { keys, outside }]) => [d, (rs) => {
         let out = applyGroupMode(rs, groupPlan(keys, outside), "alert");
-        for (const k of keys) if (hk.has(k) && ruleMode(out, k) === "off") out = setExactRule(out, k, "alert"); // exact "off" rules of single checks
+        for (const k of keys) if (hk.has(ckUid({ key: k, dev: d === id ? "" : d })) && ruleMode(out, k) === "off") out = setExactRule(out, k, "alert"); // exact "off" rules of single checks
         return out;
-      });
+      }])));
     });
     // list or cards
     qsa("[data-ckview]", body).forEach((b) => b.onclick = () => {
@@ -1984,28 +2018,37 @@ PAGES["/devices/:id"] = async (el, token) => {
       if (clear) clear.onclick = () => { sel.clear(); syncSel(body, sel); const n = qs("[data-svq]", body); if (n) n.focus(); };
       // a mode for the checked checks: pattern rules where they cover a whole family ("snmp:if:*"),
       // exact rules for the rest, so every checked check gets the mode
+      // (per device: the checked checks of an attached device get rules on that device)
       qsa("[data-bulk]", body).forEach((b) => b.onclick = () => {
-        const mode = b.dataset.bulk, keys = [...sel];
-        if (!keys.length) return;
-        const all = [...(st.checks || []), ...(st.hidden || [])].map((c) => c.key).filter((k) => k !== REACH_KEY);
-        const outside = all.filter((k) => !sel.has(k));
-        const fresh = keys.filter((k) => isNew(byKey.get(k) || {}));
-        saveRules(b, (rs) => {
-          let out = applyGroupMode(rs, groupPlan(keys, outside), mode);
-          for (const k of keys) if (ruleMode(out, k) !== mode) out = setExactRule(out, k, mode);
-          return out;
-        }, async () => { if (fresh.length) await acceptKeys(fresh); sel.clear(); wantFocus = "svq"; }, `${keys.length} ${keys.length === 1 ? "Dienst" : "Dienste"}: ${RULE_MODE_SHORT[mode]}.`);
+        const mode = b.dataset.bulk, uids = [...sel];
+        if (!uids.length) return;
+        const all = byDevice([...byKey.keys()].filter((u) => parseUid(u, id).key !== REACH_KEY));
+        const fns = new Map(), fresh = [];
+        for (const [d, keys] of byDevice(uids)) {
+          const outside = (all.get(d) || []).filter((k) => !keys.includes(k));
+          const nw = keys.filter((k) => isNew(byKey.get(ckUid({ key: k, dev: d === id ? "" : d })) || {}));
+          if (nw.length) fresh.push([d, nw]);
+          fns.set(d, (rs) => {
+            let out = applyGroupMode(rs, groupPlan(keys, outside), mode);
+            for (const k of keys) if (ruleMode(out, k) !== mode) out = setExactRule(out, k, mode);
+            return out;
+          });
+        }
+        saveRules(b, fns, async () => { for (const [d, keys] of fresh) await acceptKeys(keys, d); sel.clear(); wantFocus = "svq"; }, `${uids.length} ${uids.length === 1 ? "Dienst" : "Dienste"}: ${RULE_MODE_SHORT[mode]}.`);
       });
-      // discovery: accept all new checks, remove vanished ones
-      const discoveryRun = (btn, body, okText) => run(btn, async () => { await POST(`/api/devices/${enc(dv.id)}/discovery`, body); wantFocus = "svq"; await reload(); }, okText);
+      // discovery: accept all new checks, remove vanished ones (per device)
+      const discoveryRun = (btn, field, uids, okText) => run(btn, async () => {
+        for (const [d, keys] of byDevice(uids)) await POST(`/api/devices/${enc(d)}/discovery`, { [field]: keys });
+        wantFocus = "svq"; await reload();
+      }, okText);
       qsa("[data-accept-all]", body).forEach((b) => b.onclick = () => {
-        const keys = (st.checks || []).filter(isNew).map((c) => c.key);
-        discoveryRun(b, { accept: keys }, `${keys.length} ${keys.length === 1 ? "Dienst wird" : "Dienste werden"} jetzt überwacht.`);
+        const uids = (st.checks || []).filter(isNew).map(ckUid);
+        discoveryRun(b, "accept", uids, `${uids.length} ${uids.length === 1 ? "Dienst wird" : "Dienste werden"} jetzt überwacht.`);
       });
-      qsa("[data-remove]", body).forEach((b) => b.onclick = () => discoveryRun(b, { remove: [b.dataset.remove] }, "Aus der Inventur entfernt."));
+      qsa("[data-remove]", body).forEach((b) => b.onclick = () => discoveryRun(b, "remove", [b.dataset.remove], "Aus der Inventur entfernt."));
       qsa("[data-remove-all]", body).forEach((b) => b.onclick = () => {
-        const keys = (st.vanished || []).map((v) => v.key);
-        discoveryRun(b, { remove: keys }, `${keys.length} ${keys.length === 1 ? "Dienst" : "Dienste"} aus der Inventur entfernt.`);
+        const uids = (st.vanished || []).map(ckUid);
+        discoveryRun(b, "remove", uids, `${uids.length} ${uids.length === 1 ? "Dienst" : "Dienste"} aus der Inventur entfernt.`);
       });
     }
     // switch ports: filter and "Alarm bei Link-Ausfall"
@@ -2481,22 +2524,33 @@ function reasonHTML(c, fallback = "") {
 // "Quittieren" button next to the mode button of such a check (cards, tables and the list).
 let ckAlerts = new Map();
 function ackBtn(c) {
-  const a = ckAlerts.get(c.key);
-  return a ? `<button class="ib sm-ib ck-ack" type="button" data-ack="${esc(a.id)}" data-ack-label="${esc(c.name)}" data-fk="a:${esc(c.key)}" title="Quittieren – bis es schlimmer wird oder für eine Zeit, mit Notiz" aria-label="${esc(c.name)} quittieren">${icon("check")}</button>` : "";
+  const a = ckAlerts.get(ckUid(c));
+  return a ? `<button class="ib sm-ib ck-ack" type="button" data-ack="${esc(a.id)}" data-ack-label="${esc(c.name)}" data-fk="a:${esc(ckUid(c))}" title="Quittieren – bis es schlimmer wird oder für eine Zeit, mit Notiz" aria-label="${esc(c.name)} quittieren">${icon("check")}</button>` : "";
 }
 function modeBtn(c) {
   if (c.key === REACH_KEY) return ackBtn(c);
   const q = isQuiet(c);
-  return ackBtn(c) + `<button class="ib sm-ib ck-mode ${q ? "quiet" : ""}" type="button" data-mode-key="${esc(c.key)}" data-fk="m:${esc(c.key)}" aria-haspopup="menu" aria-expanded="false" title="Überwachung: ${isNew(c) ? "neu, noch nicht entschieden" : q ? "nur anzeigen" : "überwachen"}" aria-label="Überwachung von ${esc(c.name)} einstellen">${icon("eye")}</button>`;
+  return ackBtn(c) + `<button class="ib sm-ib ck-mode ${q ? "quiet" : ""}" type="button" data-mode-key="${esc(ckUid(c))}" data-fk="m:${esc(ckUid(c))}" aria-haspopup="menu" aria-expanded="false" title="Überwachung: ${isNew(c) ? "neu, noch nicht entschieden" : q ? "nur anzeigen" : "überwachen"}" aria-label="Überwachung von ${esc(c.name)} einstellen">${icon("eye")}</button>`;
 }
 // cardTone: colour of a check card, its left bar and its sparkline.
 const cardTone = (c) => (isQuiet(c) ? "quiet" : c.acked ? "ok" : ["ok", "warn", "crit"].includes(c.state) ? c.state : "unknown");
 
 // checkPath is the URL of the check page; ":" stays readable, "/" is encoded.
 const checkPath = (devId, key) => `/devices/${enc(devId)}/checks/${enc(key).replace(/%3A/gi, ":")}`;
+// A device page lists the checks of its attached devices (an agent on a Proxmox host) as its own;
+// they carry dev = the attached device's id, so links, rules and alerts stay that device's.
+// ckDev is the device of a check shown on devId's page, ckUid tells the checks apart (own ones
+// by key, attached ones as "@<device id>|<key>"), parseUid splits it again.
+const ckDev = (devId, c) => c.dev || devId;
+const ckUid = (c) => (c.dev ? `@${c.dev}|${c.key}` : c.key);
+const alertUid = (a, own) => (a.device_id === own ? a.check_key : `@${a.device_id}|${a.check_key}`);
+function parseUid(u, own) {
+  const i = u.indexOf("|");
+  return u.startsWith("@") && i > 0 ? { dev: u.slice(1, i), key: u.slice(i + 1) } : { dev: own, key: u };
+}
 // ckLink: the real link in the first cell of a check row (the whole row opens the page on click, too).
-const ckLink = (devId, c, html) => `<a class="row-main" href="${checkPath(devId, c.key)}" data-go data-fk="r:${esc(c.key)}">${html}</a>`;
-const rowLink = (devId, c) => `data-href="${checkPath(devId, c.key)}"`;
+const ckLink = (devId, c, html) => `<a class="row-main" href="${checkPath(ckDev(devId, c), c.key)}" data-go data-fk="r:${esc(ckUid(c))}">${html}</a>`;
+const rowLink = (devId, c) => `data-href="${checkPath(ckDev(devId, c), c.key)}"`;
 const instOf = (c, n) => { const m = (c.metrics || []).find((x) => x.n === n); return m ? m.i || "" : undefined; };
 
 // tableOf renders a check table; the last column holds the mode button of each row.
@@ -2724,8 +2778,8 @@ function thinBar(p, tone, low) {
 }
 // svcCard: one monitored check as a card. The name is a link stretched over the card (Enter and
 // click open the check page); the mode button sits above it and stays a separate control.
-function svcCard(c, devId, { mode = true } = {}) {
-  const v = cardValue(c), tone = cardTone(c);
+function svcCard(c, own, { mode = true } = {}) {
+  const v = cardValue(c), tone = cardTone(c), devId = ckDev(own, c);
   // a card whose value is only the state word ("Kritisch") shows no extra state pill
   const pillH = isQuiet(c) || c.acked ? ckPill(c) : c.state !== "ok" && !v.stateOnly ? statePill(c.state) : "";
   const stTxt = isQuiet(c) ? quietWord(c) : c.state !== "ok" && !v.stateOnly ? (STATES[c.state] || STATES.unknown)[0] : "";
@@ -2830,7 +2884,7 @@ async function deviceSeries(id, maxAge = 60000) {
 
 const td = (label, html, cls = "") => `<td data-l="${esc(label)}"${cls ? ` class="${cls}"` : ""}>${html}</td>`;
 const stateFirst = (a, b) => RANK[b.state] - RANK[a.state] || String(a.name).localeCompare(String(b.name), "de", { numeric: true });
-const sparkTd = (devId, c, n) => `<td class="spark-cell">${isNum(mval(c, n)) ? sparkBox(devId, c.key, { names: [n], inst: instOf(c, n) }, cardTone(c), "tspark") : ""}</td>`;
+const sparkTd = (devId, c, n) => `<td class="spark-cell">${isNum(mval(c, n)) ? sparkBox(ckDev(devId, c), c.key, { names: [n], inst: instOf(c, n) }, cardTone(c), "tspark") : ""}</td>`;
 
 const KIND_VIEWS = {
   node: (list, dv) => tableOf(["Knoten", "CPU", "Arbeitsspeicher", "Root-Platte", "Laufzeit", "~CPU · 6 Std."], list.map((c) => {
@@ -2881,16 +2935,23 @@ function tonerColor(name) {
   return "";
 }
 
-// groupKeys lists the keys of a check group (shown and hidden checks) and the keys outside it.
-function groupKeys(st, g) {
-  const all = [...(st.checks || []), ...(st.hidden || [])].filter((c) => c.key !== REACH_KEY);
-  const inG = (c) => (c.group || "Weitere") === g;
-  return { keys: all.filter(inG).map((c) => c.key), outside: all.filter((c) => !inG(c)).map((c) => c.key) };
+// groupKeys lists, per device (own: the page's device; attached ones by ckDev), the keys of a
+// check group (shown and hidden checks) and that device's keys outside it: Map id → {keys, outside},
+// only devices with checks in the group.
+function groupKeys(st, g, own = "") {
+  const out = new Map();
+  for (const c of [...(st.checks || []), ...(st.hidden || [])]) {
+    if (c.key === REACH_KEY) continue;
+    const d = ckDev(own, c);
+    if (!out.has(d)) out.set(d, { keys: [], outside: [] });
+    out.get(d)[(c.group || "Weitere") === g ? "keys" : "outside"].push(c.key);
+  }
+  for (const [d, v] of out) if (!v.keys.length) out.delete(d);
+  return out;
 }
 // groupModeBtn opens the mode menu for a whole check group.
 function groupModeBtn(st, g) {
-  const { keys } = groupKeys(st, g);
-  if (!keys.length) return "";
+  if (!groupKeys(st, g).size) return "";
   return `<button class="ib sm-ib ck-mode" type="button" data-mode-group="${esc(g)}" data-fk="g:${esc(g)}" aria-haspopup="menu" aria-expanded="false" title="Alle in dieser Gruppe" aria-label="Überwachung aller Checks der Gruppe ${esc(g)} einstellen">${icon("eye")}</button>`;
 }
 
@@ -2907,59 +2968,28 @@ function hiddenPanel(st) {
       const n = list.filter((h) => !h.pending).length;
       return `<div class="row hid-head"><div class="grow"><b>${esc(g)}</b> <span class="muted small">${list.length}</span></div>${n > 1 ? `<button class="btn gray sm" type="button" data-unhide-group="${esc(g)}" data-fk="ug:${esc(g)}">${icon("eye")} Alle wieder anzeigen</button>` : ""}</div>` +
         list.map((h) => `<div class="row hid-row"><div class="grow"><div class="title"><b>${esc(h.name || h.key)}</b> <span class="muted small">· ${esc(h.group || "Weitere")}</span></div><div class="t-sub mono">${esc(h.key)}</div></div>
-          ${h.pending ? `<span class="t-sub">Erscheint mit der nächsten Abfrage wieder</span>` : `<button class="btn gray sm" type="button" data-unhide="${esc(h.key)}" data-fk="u:${esc(h.key)}" aria-label="${esc(h.name || h.key)} wieder anzeigen">${icon("eye")} Wieder anzeigen</button>`}</div>`).join("");
+          ${h.pending ? `<span class="t-sub">Erscheint mit der nächsten Abfrage wieder</span>` : `<button class="btn gray sm" type="button" data-unhide="${esc(ckUid(h))}" data-fk="u:${esc(ckUid(h))}" aria-label="${esc(h.name || h.key)} wieder anzeigen">${icon("eye")} Wieder anzeigen</button>`}</div>`).join("");
     }).join("")}</div></details>`;
 }
 
-// ---------- attached agents (Device.ParentID) inside their parent ----------
+// ---------- check groups (device overview, cards view) ----------
 const shortHost = (h) => lc(String(h || "").trim().split(".")[0]);
-// attLabel names an attached agent inside its parent: the node, else the agent's name.
-const attLabel = (dv) => dv.node || dv.name;
+// attLabel names an attached agent inside its parent: the node, else the agent's name; "" when that
+// is the parent's own name (a Proxmox host and the agent on it are one device, as core.labelIn).
+const attLabel = (dv, par) => { const l = dv.node || dv.name; return par && shortHost(l) === shortHost(par.name) ? "" : l; };
 const groupIndex = (g) => { const i = GROUP_ORDER.indexOf(g); return i < 0 ? 99 : i; };
-// attSection: one attached agent with its checks as cards (they open the agent's own check pages;
-// rules are changed on the agent's page, so the cards have no mode button).
-function attSection(a) {
-  const dv = a.device, st = a.status || {}, ag = dv.agent || {};
-  const s = devState({ ...dv, state: st.state });
-  const checks = st.checks || [];
-  const groups = groupBy(checks, (c) => c.group || "Weitere").sort(([x], [y]) => groupIndex(x) - groupIndex(y) || x.localeCompare(y, "de"));
-  const sub = [
-    dv.node && dv.name !== dv.node ? `<b>${esc(dv.name)}</b>` : "",
-    ag.platform ? esc([ag.platform, ag.platform_version].filter(Boolean).join(" ")) : "",
-    ag.version ? `Agent <span class="mono">${esc(ag.version)}</span>` : "",
-    `letzter Kontakt <span title="${esc(fmtTime(st.last_poll, true))}">${esc(fmtAgo(st.last_poll))}</span>`,
-  ].filter(Boolean).join(" · ");
-  const body = !checks.length ? `<div class="att-empty muted small">${dv.enabled === false ? "Der Agent ist deaktiviert." : "Noch kein Bericht vom Agent – läuft der Dienst pk95agent auf dem Server?"}</div>` :
-    `<div class="att-groups">${groups.map(([g, list]) => {
-      const bad = list.filter((c) => c.state === "crit" || c.state === "warn").length;
-      return `<div class="att-g"><div class="att-gh"><b>${esc(g)}</b><span class="muted small">${list.length}</span>${bad ? pill(`${bad} auffällig`, list.some((c) => c.state === "crit") ? "rose" : "amber") : ""}</div>
-        ${cardsGrid(list, dv.id, { mode: false }, `att:${dv.id}:${g}`)}</div>`;
-    }).join("")}</div>`;
-  return `<section class="panel flush ck-group wide att-group st-${s}" data-att="${esc(dv.id)}" aria-label="${esc(`Agent auf ${attLabel(dv)}`)}">
-    <div class="panel-head"><div class="panel-title att-title">${icon("desktop")}<span>Host ${esc(attLabel(dv))} · Agent</span>${statePill(s)}</div>
-      <div class="actions"><a class="btn gray sm" href="/devices/${enc(dv.id)}" data-go aria-label="${esc(`Details des Agents ${dv.name}`)}">Details ${icon("arrow-right")}</a></div></div>
-    <div class="att-meta t-sub">${sub}</div>
-    ${st.message && s !== "ok" ? `<div class="att-msg">${esc(st.message)}</div>` : ""}
-    ${body}</section>`;
-}
 
-// checksView renders the check groups of a device: cards, and tables for large groups;
-// att = attached agents [{device, status}], shown after the node group when their node is known
-// (Proxmox), else after the own checks.
-function checksView(dv, st, att = []) {
+// checksView renders the check groups of a device: cards, and tables for large groups. st holds
+// the checks of its attached devices, too (fullView).
+function checksView(dv, st) {
   const checks = st.checks || [];
-  const nodeGroup = (checks.find((c) => c.key.startsWith("pve:node:")) || {}).group;
-  const nodes = new Set(checks.filter((c) => c.key.startsWith("pve:node:")).map((c) => c.key.slice("pve:node:".length)));
-  const underNode = nodeGroup ? att.filter((a) => a.device.node && nodes.has(a.device.node)) : [];
-  const rest = att.filter((a) => !underNode.includes(a));
   if (!checks.length) {
-    const base = (st.hidden || []).length ? empty("Alle Checks ausgeblendet", "Unter „Ausgeblendet“ holst du sie zurück.", "", "eye-off") + hiddenPanel(st) :
+    return (st.hidden || []).length ? empty("Alle Checks ausgeblendet", "Unter „Ausgeblendet“ holst du sie zurück.", "", "eye-off") + hiddenPanel(st) :
       empty("Noch keine Werte", dv.enabled === false ? "Das Gerät ist deaktiviert." : dv.type === "agent" ? "Sobald der Agent seinen ersten Bericht schickt, erscheinen hier die Checks." : "Die erste Abfrage läuft gleich. „Jetzt prüfen“ startet sie sofort.", "", "clock");
-    return att.length ? base + `<div class="ck-groups">${att.map(attSection).join("")}</div>` : base;
   }
   const groups = groupBy(checks, (c) => c.group || "Weitere");
   groups.sort(([a], [b]) => groupIndex(a) - groupIndex(b) || a.localeCompare(b, "de"));
-  const summary = ckSummary(st, att, "cards");
+  const summary = ckSummary(st, "cards");
   const notes = dvNotes(dv);
   const order = ["node", "storage", "guest", "port", "card", "toner"];
   return summary + notes + `<div class="ck-groups">` + groups.map(([g, list]) => {
@@ -2971,20 +3001,19 @@ function checksView(dv, st, att = []) {
     const cards = parts.reduce((n, [k, cs]) => n + (k === "card" ? cs.length : 0), 0);
     const wide = parts.some(([k]) => ["node", "guest", "port", "storage"].includes(k)) || cards > 4;
     const gb = groupModeBtn(st, g);
-    return `<section class="panel flush ck-group ${wide ? "wide" : ""}" data-group="${esc(g)}"><div class="panel-head"><div class="panel-title">${esc(g)} <span class="muted small">${list.length}</span></div>${bad || gb ? `<div class="actions">${bad ? pill(`${bad} auffällig`, list.some((c) => c.state === "crit") ? "rose" : "amber") : ""}${gb}</div>` : ""}</div>${inner}</section>` +
-      (g === nodeGroup ? underNode.map(attSection).join("") : "");
-  }).join("") + rest.map(attSection).join("") + `</div>` + hiddenPanel(st);
+    return `<section class="panel flush ck-group ${wide ? "wide" : ""}" data-group="${esc(g)}"><div class="panel-head"><div class="panel-title">${esc(g)} <span class="muted small">${list.length}</span></div>${bad || gb ? `<div class="actions">${bad ? pill(`${bad} auffällig`, list.some((c) => c.state === "crit") ? "rose" : "amber") : ""}${gb}</div>` : ""}</div>${inner}</section>`;
+  }).join("") + `</div>` + hiddenPanel(st);
 }
 
 // ckSummary: the counts line above the checks with the switch between list and cards.
-function ckSummary(st, att, view) {
+function ckSummary(st, view) {
   const checks = st.checks || [];
   const counts = { ok: 0, warn: 0, crit: 0, unknown: 0 };
   checks.forEach((c) => { const s = c.acked ? "ok" : c.state; counts[s in counts ? s : "unknown"]++; });
   const acked = checks.filter((c) => c.acked).length;
   const quiet = checks.filter((c) => c.mode === "quiet").length, fresh = checks.filter(isNew).length, gone = (st.vanished || []).length;
   const hidden = (st.hidden || []).filter((h) => !h.pending).length;
-  return `<div class="ck-summary">${Object.entries(counts).filter(([, n]) => n).map(([k, n]) => `<span class="flex" style="gap:6px"><span class="sdot ${SDOT[k]}"></span>${n} ${esc(k === "warn" && n !== 1 ? "Warnungen" : STATES[k][0])}</span>`).join("")}<span class="muted">· ${checks.length} ${checks.length === 1 ? "Check" : "Checks"}${acked ? ` · ${acked} quittiert` : ""}${fresh ? ` · ${fresh} neu` : ""}${gone ? ` · ${gone} verschwunden` : ""}${quiet ? ` · ${quiet} nur Anzeige` : ""}${hidden ? ` · ${hidden} ausgeblendet` : ""}${att.length ? ` · ${att.length} angehängt` : ""}</span>${view === "cards" ? `<span class="muted ck-hint">Für den Verlauf einen Check anklicken.</span>` : ""}${viewSeg(view)}</div>`;
+  return `<div class="ck-summary">${Object.entries(counts).filter(([, n]) => n).map(([k, n]) => `<span class="flex" style="gap:6px"><span class="sdot ${SDOT[k]}"></span>${n} ${esc(k === "warn" && n !== 1 ? "Warnungen" : STATES[k][0])}</span>`).join("")}<span class="muted">· ${checks.length} ${checks.length === 1 ? "Check" : "Checks"}${acked ? ` · ${acked} quittiert` : ""}${fresh ? ` · ${fresh} neu` : ""}${gone ? ` · ${gone} verschwunden` : ""}${quiet ? ` · ${quiet} nur Anzeige` : ""}${hidden ? ` · ${hidden} ausgeblendet` : ""}</span>${view === "cards" ? `<span class="muted ck-hint">Für den Verlauf einen Check anklicken.</span>` : ""}${viewSeg(view)}</div>`;
 }
 const dvNotes = (dv) => (dv.notes ? `<div class="panel tight dv-notes"><span class="muted small">Notizen</span><div>${esc(dv.notes)}</div></div>` : "");
 
@@ -3064,13 +3093,14 @@ const selBox = (attrs, label) => `<label class="sv-cb"><input type="checkbox" ${
 // svcRow: one check; sel = the checked keys (null: no checkbox), mode: with the mode button.
 // ackTag marks a check whose open alert is acknowledged.
 const ackTag = (a) => (a && a.acked_by ? `<span class="tag ack-tag" title="${esc(ackSummary(a))}">${icon("check")}quittiert${a.ack_note ? ` ${icon("pencil", "sm")}` : ""}</span>` : "");
-function svcRow(c, devId, sel, mode, alert) {
-  const tone = cardTone(c), s = svcSummary(c), cv = cardValue(c), on = !!sel && sel.has(c.key);
+function svcRow(c, own, sel, mode, alert) {
+  const devId = ckDev(own, c), uid = ckUid(c);
+  const tone = cardTone(c), s = svcSummary(c), cv = cardValue(c), on = !!sel && sel.has(uid);
   const ackable = alert && !alert.ended && !alert.acked_by ? ` data-ack-id="${esc(alert.id)}"` : "";
-  const box = sel && c.key !== REACH_KEY ? selBox(`data-sel="${esc(c.key)}" data-fk="s:${esc(devId)}|${esc(c.key)}" ${on ? "checked" : ""}`, `${c.name} auswählen`) : "";
+  const box = sel && c.key !== REACH_KEY ? selBox(`data-sel="${esc(uid)}" data-fk="s:${esc(devId)}|${esc(c.key)}" ${on ? "checked" : ""}`, `${c.name} auswählen`) : "";
   return `<tr class="row-link sv-row st-${tone}${on ? " sel" : ""}" ${rowLink(devId, c)}${ackable} data-bad="${svcBad(c) ? 1 : ""}" data-q="${esc(lc([c.name, c.key, c.group, s.text].join(" ")))}">
     <td class="sv-sel">${box}</td><td class="sv-st">${ckPill(c)}${c.acked ? "" : ackTag(alert)}</td>
-    <td class="sv-name">${ckLink(devId, c, esc(c.name))}${pendingTag(c)}</td>
+    <td class="sv-name">${ckLink(own, c, esc(c.name))}${pendingTag(c)}</td>
     <td class="sv-sum">${s.html}</td>
     <td class="spark-cell">${cv.spark ? sparkBox(devId, c.key, cv.spark, tone, "tspark") : ""}</td>
     <td class="sv-since">${sinceCell(c)}</td>
@@ -3078,23 +3108,24 @@ function svcRow(c, devId, sel, mode, alert) {
 }
 // svcHiddenRow: a check switched off by a rule (no values, so no link).
 function svcHiddenRow(h, sel) {
-  const on = !h.pending && sel.has(h.key);
+  const uid = ckUid(h), on = !h.pending && sel.has(uid);
   return `<tr class="sv-row st-quiet sv-hid${on ? " sel" : ""}" data-bad="" data-q="${esc(lc([h.name, h.key, h.group].join(" ")))}">
-    <td class="sv-sel">${h.pending ? "" : selBox(`data-sel="${esc(h.key)}" data-fk="s:|${esc(h.key)}" ${on ? "checked" : ""}`, `${h.name || h.key} auswählen`)}</td>
+    <td class="sv-sel">${h.pending ? "" : selBox(`data-sel="${esc(uid)}" data-fk="s:|${esc(uid)}" ${on ? "checked" : ""}`, `${h.name || h.key} auswählen`)}</td>
     <td class="sv-st">${pill("Ausgeblendet")}</td>
     <td class="sv-name">${esc(h.name || h.key)}</td>
     <td class="sv-sum"><span class="mono t-sub">${esc(h.key)}</span>${h.pending ? `<span class="sv-dot"> · </span><span>Erscheint mit der nächsten Abfrage wieder</span>` : ""}</td>
     <td class="spark-cell"></td><td class="sv-since"></td>
-    <td class="act">${h.pending ? "" : `<button class="btn gray sm" type="button" data-unhide="${esc(h.key)}" data-fk="u:${esc(h.key)}" aria-label="${esc(h.name || h.key)} wieder anzeigen">${icon("eye")} Wieder anzeigen</button>`}</td></tr>`;
+    <td class="act">${h.pending ? "" : `<button class="btn gray sm" type="button" data-unhide="${esc(uid)}" data-fk="u:${esc(uid)}" aria-label="${esc(h.name || h.key)} wieder anzeigen">${icon("eye")} Wieder anzeigen</button>`}</td></tr>`;
 }
 // svcVanishedRow: a check of the inventory the device no longer reports (its history stays).
-function svcVanishedRow(v, devId) {
+function svcVanishedRow(v, own) {
+  const devId = ckDev(own, v), uid = ckUid(v);
   return `<tr class="row-link sv-row st-unknown sv-gone" data-href="${checkPath(devId, v.key)}" data-bad="1" data-q="${esc(lc([v.name, v.key, v.group].join(" ")))}">
     <td class="sv-sel"></td><td class="sv-st">${pill("Verschwunden", "amber")}</td>
-    <td class="sv-name"><a class="row-main" href="${checkPath(devId, v.key)}" data-go data-fk="r:${esc(v.key)}">${esc(v.name || v.key)}</a></td>
+    <td class="sv-name"><a class="row-main" href="${checkPath(devId, v.key)}" data-go data-fk="r:${esc(uid)}">${esc(v.name || v.key)}</a></td>
     <td class="sv-sum"><span>zuletzt gesehen <span title="${esc(fmtTime(v.last, true))}">${esc(fmtAgo(v.last))}</span></span><span class="sv-dot"> · </span><span class="mono t-sub">${esc(v.key)}</span></td>
     <td class="spark-cell"></td><td class="sv-since"></td>
-    <td class="act"><button class="btn gray sm" type="button" data-remove="${esc(v.key)}" data-fk="rm:${esc(v.key)}" aria-label="${esc(v.name || v.key)} aus der Inventur entfernen">${icon("trash")} Entfernen</button></td></tr>`;
+    <td class="act"><button class="btn gray sm" type="button" data-remove="${esc(uid)}" data-fk="rm:${esc(uid)}" aria-label="${esc(v.name || v.key)} aus der Inventur entfernen">${icon("trash")} Entfernen</button></td></tr>`;
 }
 // svcRows: the rows of a section under group headings ("System 5"), each heading with a checkbox for its group.
 function svcRows(list, rowFn, selectable) {
@@ -3108,37 +3139,21 @@ function svcSection({ id, title, ic, count, sub = "", rows, open = true, selecta
     <div class="table-wrap"><table class="sv-table"><thead><tr><th class="sv-sel">${selectable ? selBox("data-sela", `Alle in ${title} auswählen`) : ""}</th><th>Zustand</th><th>Dienst</th><th>Zusammenfassung</th><th class="spark-h" title="Verlauf der letzten 6 Stunden">6 Std.</th><th>Seit</th><th><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>${rows}<tr class="sv-none" hidden><td colspan="7" class="muted small">Keine Treffer.</td></tr></tbody></table></div></details>`;
 }
-// svcAgentSection: an attached agent with its checks (they open the agent's own check pages; its
-// rules are changed on the agent's page, so the rows have no checkbox and no mode button).
-function svcAgentSection(a) {
-  const dv = a.device, st = a.status || {}, ag = dv.agent || {}, checks = st.checks || [];
-  const s = devState({ ...dv, state: st.state });
-  const meta = [
-    dv.node && dv.name !== dv.node ? `<b>${esc(dv.name)}</b>` : "",
-    ag.platform ? esc([ag.platform, ag.platform_version].filter(Boolean).join(" ")) : "",
-    ag.version ? `Agent <span class="mono">${esc(ag.version)}</span>` : "",
-    `letzter Kontakt <span title="${esc(fmtTime(st.last_poll, true))}">${esc(fmtAgo(st.last_poll))}</span>`,
-    `<a href="/devices/${enc(dv.id)}" data-go>Details und Einstellungen</a>`,
-  ].filter(Boolean).join(" · ");
-  const extra = `<div class="att-meta t-sub">${meta}</div>${st.message && s !== "ok" ? `<div class="att-msg">${esc(st.message)}</div>` : ""}` +
-    (checks.length ? "" : `<div class="att-empty muted small">${dv.enabled === false ? "Der Agent ist deaktiviert." : "Noch kein Bericht vom Agent – läuft der Dienst pk95agent auf dem Server?"}</div>`);
-  return svcSection({ id: "att:" + dv.id, title: `Host ${esc(attLabel(dv))} · Agent ${statePill(s)}`, ic: "desktop", count: checks.length, rows: svcRows(checks, (c) => svcRow(c, dv.id, null, false), false),
-    selectable: false, extra, cls: `att-group st-${s}`, attrs: `data-att="${esc(dv.id)}"` });
-}
-// svcList renders the device overview as a service list.
-function svcList(dv, st, att = [], alerts = []) {
+// svcList renders the device overview as a service list; st holds the checks of its attached
+// devices, too (fullView), alerts their alerts.
+function svcList(dv, st, alerts = []) {
   const checks = st.checks || [], hid = st.hidden || [];
-  if (!checks.length && !hid.length && !(st.vanished || []).length) return checksView(dv, st, att);
+  if (!checks.length && !hid.length && !(st.vanished || []).length) return checksView(dv, st);
   const sel = svcSel.get(dv.id) || new Set();
-  const known = new Set([...checks.map((c) => c.key), ...hid.filter((h) => !h.pending).map((h) => h.key)]);
+  const known = new Set([...checks.map(ckUid), ...hid.filter((h) => !h.pending).map(ckUid)]);
   for (const k of [...sel]) if (!known.has(k)) sel.delete(k);
   svcSel.set(dv.id, sel);
   const f = svcFilter.get(dv.id) || { q: "", bad: false };
   const mon = checks.filter((c) => !isQuiet(c)), qu = checks.filter((c) => c.mode === "quiet"), nw = checks.filter(isNew);
   const van = st.vanished || [], off = hid.filter((h) => !h.pending).length;
-  const nBad = checks.filter(svcBad).length + att.reduce((n, a) => n + ((a.status || {}).checks || []).filter(svcBad).length, 0);
-  const open = new Map(alerts.filter((a) => !a.ended && a.device_id === dv.id).map((a) => [a.check_key, a]));
-  const row = (c) => svcRow(c, dv.id, sel, true, open.get(c.key));
+  const nBad = checks.filter(svcBad).length;
+  const open = new Map(alerts.filter((a) => !a.ended).map((a) => [alertUid(a, dv.id), a]));
+  const row = (c) => svcRow(c, dv.id, sel, true, open.get(ckUid(c)));
   const tools = `<div class="sv-tools"><input type="search" data-svq data-fk="svq" value="${esc(f.q)}" placeholder="Dienste filtern …" aria-label="Dienste filtern" autocomplete="off">
     <div class="seg" role="group" aria-label="Nach Zustand filtern"><button type="button" data-svb="" data-fk="svb:0" aria-pressed="${!f.bad}">Alle</button><button type="button" data-svb="1" data-fk="svb:1" aria-pressed="${!!f.bad}">Auffällig${nBad ? ` (${nBad})` : ""}</button></div></div>`;
   const secs = [
@@ -3148,14 +3163,13 @@ function svcList(dv, st, att = [], alerts = []) {
       extra: `<div class="sv-sec-act"><button class="btn gray sm" type="button" data-remove-all data-fk="rm-all">${icon("trash")} Alle entfernen</button><span class="muted small">Entfernte Dienste gelten als neu, wenn sie wieder auftauchen.</span></div>` }) : "",
     mon.length ? svcSection({ id: "alert", title: "Überwachte Dienste", ic: "bell", count: mon.length, sub: "lösen bei Problemen Alarme aus", rows: svcRows(mon, row, true) }) : "",
     qu.length ? svcSection({ id: "quiet", title: "Nur Anzeige", ic: "eye", count: qu.length, sub: "werden aufgezeichnet, lösen aber keinen Alarm aus", rows: svcRows(qu, row, true) }) : "",
-    ...att.map(svcAgentSection),
     hid.length ? svcSection({ id: "off", title: "Ausgeblendet", ic: "eye-off", count: off, sub: "werden nicht angezeigt und nicht aufgezeichnet", rows: svcRows(hid, (h) => svcHiddenRow(h, sel), true), open: false }) : "",
   ].join("");
   const bulk = `<div class="sv-bulk" data-sv-bulk role="region" aria-label="Ausgewählte Dienste" hidden><span class="sv-bulk-n" data-sv-n aria-live="polite"></span>
     ${RULE_MODES.map(([m, , ic, sub]) => `<button class="btn ${m === "alert" ? "" : "gray"} sm" type="button" data-bulk="${m}" data-fk="b:${m}" title="${esc(sub)}">${icon(ic)} ${esc(RULE_MODE_SHORT[m])}</button>`).join("")}
     <button class="btn gray sm" type="button" data-bulk-ack data-fk="b:ack" title="Keine Erinnerungen mehr, bis es schlimmer wird">${icon("check")} Quittieren</button>
     <button class="btn ghost sm" type="button" data-bulk-clear data-fk="b:clear">Auswahl aufheben</button></div>`;
-  return ckSummary(st, att, "list") + dvNotes(dv) + tools + secs + bulk;
+  return ckSummary(st, "list") + dvNotes(dv) + tools + secs + bulk;
 }
 // applySvFilter shows the rows matching the search words (all of them, in name, key, group or
 // summary) and, with "Auffällig", only the checks that need a look; empty group headings hide.
@@ -3788,10 +3802,11 @@ function chartWindow(bar, range, changed, onPreset) {
 }
 
 // chartsTab: series picker and charts; att = attached agents [{device, status}] whose series a
-// parent offers too (fetched with the agent's own id, labelled "<node> · …").
+// parent offers too (fetched with the agent's own id, labelled "<node> · …" unless the node is
+// named like the parent).
 async function chartsTab(box, dv, st, alive, att = []) {
   box.innerHTML = loadingPanel();
-  const srcs = [{ dev: dv.id, prefix: "", st }, ...att.map((a) => ({ dev: a.device.id, prefix: attLabel(a.device), st: a.status || {} }))];
+  const srcs = [{ dev: dv.id, prefix: "", st }, ...att.map((a) => ({ dev: a.device.id, prefix: attLabel(a.device, dv), st: a.status || {} }))];
   const res = await Promise.all(srcs.map((x, i) => GET(`/api/devices/${enc(x.dev)}/series`).catch((e) => { if (i === 0) throw e; return { series: [] }; })));
   if (!alive()) return;
   const series = [], names = {};
@@ -4142,7 +4157,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
   };
   el.innerHTML = `<div data-head></div><div data-explain></div><div data-events></div>
     <div class="chart-bar ckd-bar"><h2 class="ckd-h">Verlauf</h2>${rangeBarHTML(range)}
-      <span class="muted small" data-ch-info></span><a class="ckd-all small" href="/devices/${enc(id)}#charts" data-go>Alle Diagramme des Geräts</a></div>
+      <span class="muted small" data-ch-info></span><a class="ckd-all small" href="/devices/${enc(data.parent ? data.parent.id : id)}#charts" data-go>Alle Diagramme des Geräts</a></div>
     <div class="charts" data-charts>${loadingPanel()}</div>
     <div class="ckd-cols"><section class="panel" data-facts aria-label="Werte und Details"></section><section class="panel" data-thr aria-label="Schwellwerte"></section></div>
     <div class="chart-bar ckd-bar"><h2 class="ckd-h">Alarmverlauf</h2><span class="muted small">Wann dieser Check auffällig war</span></div>
@@ -4186,9 +4201,10 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     // checks with their own page (updates, system logs, backups) lead back there
     const own = ownCheck(dv.type, key) ? "" : sectionHref(key);
     const back = own ? [own, { "/updates": "Updates", "/eventlog": "Systemprotokolle", "/backups": "Sicherungen" }[own]]
-      : par ? [`/devices/${enc(par.id)}#agent-${enc(dv.id)}`, `${par.name} / ${attLabel(dv)}`] : [`/devices/${enc(dv.id)}`, dv.name];
+      : par ? [`/devices/${enc(par.id)}`, par.name] : [`/devices/${enc(dv.id)}`, dv.name];
     const group = (c && c.group) || hGroup || "";
-    const sub = [par ? esc(dv.name) : "", group ? esc(group) : "", c && c.since ? `Zustand ${sinceCell(c)}` : "", `<span class="mono">${esc(key)}</span>`].filter(Boolean).join(" · ");
+    // a check of an attached device is one of its parent's: the source only says where it comes from
+    const sub = [par ? `über ${esc(SRC_LABELS[dv.type] || TYPE_LABELS[dv.type] || dv.type)} <a href="/devices/${enc(dv.id)}" data-go title="Details und Einstellungen">${esc(dv.name)}</a>` : "", group ? esc(group) : "", c && c.since ? `Zustand ${sinceCell(c)}` : "", `<span class="mono">${esc(key)}</span>`].filter(Boolean).join(" · ");
     const mode = ruleMode(dv.rules || [], key);
     const modeL = c && isNew(c) ? "Neu – entscheiden" : RULE_MODE_SHORT[mode];
     const modeB = c && key !== REACH_KEY ? `<button class="btn gray ck-mode${isQuiet(c) ? " quiet" : ""}" type="button" data-ck-mode data-fk="mode" aria-haspopup="menu" aria-expanded="false" aria-label="Überwachung: ${esc(modeL)} – ändern">${icon(c && isNew(c) ? "sparkles" : mode === "quiet" ? "eye" : "bell")} ${esc(modeL)}</button>` : "";

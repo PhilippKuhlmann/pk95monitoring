@@ -90,6 +90,8 @@ func TestAlertsQuery(t *testing.T) {
 		{"page 2", AlertQuery{Limit: 3, Before: ids[7]}, []int64{ids[6], ids[5], ids[4]}},
 		{"last page", AlertQuery{Limit: 3, Before: ids[1]}, []int64{ids[0]}},
 		{"device", AlertQuery{DeviceID: "d2", Limit: 2}, []int64{ids[9], ids[7]}},
+		{"devices", AlertQuery{DeviceID: "d2", DeviceIDs: []string{"d1"}, Limit: 3}, []int64{ids[9], ids[8], ids[7]}},
+		{"device list only", AlertQuery{DeviceIDs: []string{"d2", "", "x"}, Limit: 2}, []int64{ids[9], ids[7]}},
 		{"active only", AlertQuery{ActiveOnly: true, Before: ids[6]}, []int64{ids[5], ids[4]}},
 		{"active device", AlertQuery{ActiveOnly: true, DeviceID: "d1"}, []int64{ids[8], ids[6], ids[4]}},
 		{"default limit", AlertQuery{}, []int64{ids[9], ids[8], ids[7], ids[6], ids[5], ids[4], ids[3], ids[2], ids[1], ids[0]}},

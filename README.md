@@ -407,10 +407,13 @@ Gerätearten (Proxmox, SNMP, Netzwerk-Checks).
 - **Vorhandenen Agent zuordnen:** „Anhängen“ → „Vorhandenen Agent zuordnen“. Passt der Hostname oder eine
   IP-Adresse eines Agents zu einem Gerät oder Proxmox-Knoten, schlägt die Seite des Agents die Zuordnung vor
   („Gehört dieser Server zu …?“).
-- **Anzeige:** Listen und Übersicht zeigen nur das Gerät (mit „+1 angehängt“); sein Zustand ist der schlechteste aus
-  Gerät und Agents, die Meldung nennt den Knoten (z. B. „pve1: …“). Auf der Geräteseite steht der Agent beim
-  Knoten; der Knoten zeigt den Agent als Fakt. Der Agent behält seine eigene Seite, Checks, Schwellwerte, Regeln,
-  Alarme und Diagramme (Alarme heißen „Gerät / Knoten“, z. B. „Proxmox-Cluster / pve1“).
+- **Anzeige:** Gerät und Agent sind ein Gerät. Listen und Übersicht zeigen nur das Gerät mit der Kennzeichnung der
+  Quellen („API + Agent“); sein Zustand ist der schlechteste aus beiden. Auf der Geräteseite stehen die Checks des
+  Agents in derselben Liste wie die des Geräts – mit denselben Zählern, Filtern, Quittieren und Überwachungs-Einstellungen;
+  oben beim Namen steht „API + Agent“ mit einem Link zum Agent. Bei einem Cluster tragen die Checks des Agents den
+  Knoten im Namen („pve1 · CPU“), die Meldung nennt ihn („pve1: …“) und Alarme heißen „Proxmox-Cluster / pve1“; heißt
+  der Knoten wie das Gerät (ein einzelner Host), fällt der Zusatz weg. Einstellungen, Schwellwerte und Regeln der
+  Agent-Checks gelten weiter für den Agent; seine eigene Seite erreicht man über den Link oben.
 - **Lösen:** Auf der Seite des Agents „Lösen“ – er ist dann wieder ein eigenes Gerät. Wird das Gerät gelöscht,
   werden seine Agents ebenfalls eigenständig.
 

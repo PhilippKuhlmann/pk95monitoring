@@ -167,6 +167,21 @@ func TestAttachEndToEnd(t *testing.T) {
 	if len(alerts.Alerts) != 1 || alerts.Alerts[0].DeviceName != "Server / SRV1" {
 		t.Errorf("agent alert %+v", alerts.Alerts)
 	}
+	// The parent lists its agent's alerts as its own (device page and its alerts tab).
+	ui.must("GET", "/api/alerts?state=active&device="+parent.ID, nil, &alerts)
+	if len(alerts.Alerts) != 1 || alerts.Alerts[0].DeviceID != regA.DeviceID {
+		t.Errorf("parent alerts %+v", alerts.Alerts)
+	}
+	var pd struct {
+		Alerts []model.Alert `json:"alerts"`
+	}
+	ui.must("GET", "/api/devices/"+parent.ID, nil, &pd)
+	if len(pd.Alerts) != 1 || pd.Alerts[0].CheckKey != "disk:/" {
+		t.Errorf("parent detail alerts %+v", pd.Alerts)
+	}
+	if devs.Devices[0].AttachedTypes == nil || devs.Devices[0].AttachedTypes[0] != model.TypeAgent {
+		t.Errorf("attached types %+v", devs.Devices[0].AttachedTypes)
+	}
 
 	// Detach over the API.
 	var det struct {

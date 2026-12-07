@@ -840,22 +840,7 @@ details.sp > .flex { padding: 0 16px 16px; }
 
 /* attached agents inside their parent */
 .att-tag { margin-left: 6px; background: var(--blue-bg); color: var(--blue-ink); font-weight: 600; }
-.att-group { border-left: 3px solid var(--faint); scroll-margin-top: 76px; }
-.att-group.st-ok { border-left-color: var(--green-dot); }
-.att-group.st-warn { border-left-color: var(--amber-dot); }
-.att-group.st-crit { border-left-color: var(--rose-dot); }
-.att-group.st-maintenance { border-left-color: var(--c500); }
-.att-group .panel-head { margin-bottom: 4px; }
-.att-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 18px; min-width: 0; }
-.att-title > span:first-of-type { overflow-wrap: anywhere; }
-.att-title .icon { width: 20px; height: 20px; color: var(--c600); }
-.att-meta { padding: 0 16px 10px; }
-.att-msg { padding: 0 16px 10px; font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; }
-.att-empty { padding: 0 16px 16px; }
-.att-groups { display: grid; gap: 4px; padding: 0 16px 16px; border-top: 1px solid var(--line-soft); }
-.att-g { min-width: 0; }
-.att-gh { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 0 8px; font-size: 13px; }
-.att-gh b { font-weight: 600; }
+.page-head h1 .att-tag { vertical-align: middle; font-size: 12px; }
 .att-cmds .section-title { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; }
 .att-cmds .hint { display: block; margin-top: 8px; font-size: 12px; color: var(--muted); }
 
@@ -874,7 +859,6 @@ details.sp > .flex { padding: 0 16px 16px; }
 @media (max-width: 720px) {
   .resp.port-table td.pt-alarm { flex: 1 1 60%; }
   .resp.port-table td.pt-spark { order: 3; }
-  .att-title { font-size: 16px; }
 }
 
 /* check cards (device overview): name, big value, secondary line, usage bar, sparkline, reason */
@@ -977,7 +961,6 @@ tr.row-link, .toner.row-link { cursor: pointer; }
 .sv-sec > summary { flex-wrap: wrap; row-gap: 2px; }
 .sv-sec .sp-title { flex-wrap: wrap; }
 .sv-n { font-weight: 500; color: var(--muted); }
-.sv-sec .att-meta { padding-top: 0; }
 .sv-table { font-size: 13.5px; }
 .sv-table thead { border-top: 1px solid var(--line-soft); }
 .sv-table th { padding: 8px 10px; }

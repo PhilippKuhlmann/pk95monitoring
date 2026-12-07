@@ -118,6 +118,11 @@ func (c *Core) row(d model.Device, vals map[string]map[string]float64, kids []mo
 	if d.Maintenance != nil {
 		r.MaintenanceUntil = d.Maintenance.Until
 	}
+	for _, k := range kids {
+		if !slices.Contains(r.AttachedTypes, k.Type) {
+			r.AttachedTypes = append(r.AttachedTypes, k.Type)
+		}
+	}
 	if p, ok := c.parentOf(d); ok {
 		r.ParentID, r.ParentName = p.ID, p.Name
 	}

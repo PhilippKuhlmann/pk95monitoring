@@ -32,6 +32,17 @@ func childLabel(d model.Device) string {
 	return d.Name
 }
 
+// labelIn names the attached device d inside its parent p like childLabel, but "" when that
+// is the parent's own name: a Proxmox host and the agent on it are one device, so its alerts
+// and problems carry the plain device name. Short host names compare case-insensitively.
+func labelIn(p, d model.Device) string {
+	l := childLabel(d)
+	if strings.EqualFold(shortHost(l), shortHost(p.Name)) {
+		return ""
+	}
+	return l
+}
+
 // parentOf returns the device d is attached to (only when it exists and is not an agent).
 // Caller holds c.mu.
 func (c *Core) parentOf(d model.Device) (model.Device, bool) {
@@ -52,10 +63,14 @@ func (c *Core) attached(d model.Device) bool {
 }
 
 // displayName is the device name used in alerts and notifications:
-// "<parent> / <node or agent>" for an attached agent. Caller holds c.mu.
+// "<parent> / <node or agent>" for an attached agent, just "<parent>" when the node is named
+// like the parent (labelIn). Caller holds c.mu.
 func (c *Core) displayName(d model.Device) string {
 	if p, ok := c.parentOf(d); ok {
-		return p.Name + " / " + childLabel(d)
+		if l := labelIn(p, d); l != "" {
+			return p.Name + " / " + l
+		}
+		return p.Name
 	}
 	return d.Name
 }
@@ -436,7 +451,7 @@ type combined struct {
 
 // combine merges the status of a device with the statuses of its attached agents: the state
 // is the worst known state, the message lists the problems (an agent's prefixed with its node
-// or name), the check counts add up. Caller holds c.mu.
+// or name unless that is the parent's name, see labelIn), the check counts add up. Caller holds c.mu.
 func (c *Core) combine(d model.Device, kids []model.Device, now int64) combined {
 	own := model.DeviceStatus{State: model.StateUnknown}
 	if rt := c.rt[d.ID]; rt != nil {
@@ -463,7 +478,7 @@ func (c *Core) combine(d model.Device, kids []model.Device, now int64) combined 
 		out.checks.Unknown += n.Unknown
 		out.lastPoll = max(out.lastPoll, rt.st.LastPoll)
 		if counted(k, now) {
-			parts = append(parts, part{childLabel(k), k.Type, rt.st})
+			parts = append(parts, part{labelIn(d, k), k.Type, rt.st})
 		}
 	}
 	if len(parts) == 1 {

@@ -205,6 +205,28 @@ func TestAttachedState(t *testing.T) {
 		t.Error("fact leaked into the stored status")
 	}
 
+	if r.AttachedTypes == nil || len(r.AttachedTypes) != 1 || r.AttachedTypes[0] != model.TypeAgent {
+		t.Errorf("attached types %v", r.AttachedTypes)
+	}
+
+	// Named like the agent's node, parent and agent are one device: alerts carry the plain name,
+	// the parent's message lists the agent's problems without the node.
+	pd, _ := e.c.Device(p.ID)
+	pd.Name = "PVE1"
+	if _, errs, err := e.c.SaveDevice(pd); err != nil || len(errs) > 0 {
+		t.Fatal(errs, err)
+	}
+	agd, _ := e.c.Device(ag)
+	e.c.mu.Lock()
+	name := e.c.displayName(agd)
+	e.c.mu.Unlock()
+	if name != "PVE1" {
+		t.Errorf("display name %q", name)
+	}
+	if r, _ := rowOf(e.c.Rows(), p.ID); strings.Contains(r.Message, "pve1: ") || !strings.Contains(r.Message, "; Festplatte /: ") {
+		t.Errorf("parent message %q", r.Message)
+	}
+
 	// A disabled agent does not colour its parent.
 	d, _ := e.c.Device(ag)
 	d.Enabled = false
@@ -267,5 +289,19 @@ func TestRegisterAttach(t *testing.T) {
 	e.agentDevice(t, "ag3", func(d *model.Device) { d.Agent.Hostname = "x"; d.Agent.IPs = []string{"10.0.10.13"} })
 	if s := e.c.Suggest("ag3"); len(s) != 1 || s[0].Node != "pve3" {
 		t.Errorf("suggest by IP %+v", s)
+	}
+}
+
+func TestLabelIn(t *testing.T) {
+	p := model.Device{Name: "srv-pve02"}
+	for _, tc := range []struct{ node, name, want string }{
+		{"srv-pve02", "agent-a", ""},
+		{"", "SRV-PVE02.example.lan", ""},
+		{"pve1", "agent-a", "pve1"},
+		{"", "agent-a", "agent-a"},
+	} {
+		if got := labelIn(p, model.Device{Node: tc.node, Name: tc.name}); got != tc.want {
+			t.Errorf("labelIn(%q, %q) = %q, want %q", tc.node, tc.name, got, tc.want)
+		}
 	}
 }

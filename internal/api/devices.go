@@ -59,12 +59,18 @@ func (s *Server) getDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	// every open alert (the page acknowledges them per check) and the last 20 for the history:
 	// a device with many newer alerts (one per guest backup) must not hide an older open one
-	alerts, err := s.C.St.Alerts(r.Context(), store.AlertQuery{DeviceID: id, Limit: 20})
+	// a parent includes its attached devices: the page lists their checks as its own
+	kids := s.C.Attached(id)
+	ids := []string{id}
+	for _, a := range kids {
+		ids = append(ids, a.ID)
+	}
+	alerts, err := s.C.St.Alerts(r.Context(), store.AlertQuery{DeviceIDs: ids, Limit: 20})
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	open, err := s.C.St.Alerts(r.Context(), store.AlertQuery{DeviceID: id, ActiveOnly: true, Limit: 1000})
+	open, err := s.C.St.Alerts(r.Context(), store.AlertQuery{DeviceIDs: ids, ActiveOnly: true, Limit: 1000})
 	if err != nil {
 		fail(w, err)
 		return
@@ -74,7 +80,7 @@ func (s *Server) getDevice(w http.ResponseWriter, r *http.Request) {
 		"windows": s.C.DeviceWindows(id)}
 	if d.Type != model.TypeAgent {
 		list := []attachedOut{}
-		for _, a := range s.C.Attached(id) {
+		for _, a := range kids {
 			list = append(list, attachedOut{Device: redactDevice(a), Status: s.C.Status(a.ID)})
 		}
 		out["attached"] = list
@@ -546,6 +552,12 @@ func (s *Server) alerts(w http.ResponseWriter, r *http.Request) {
 	before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
 	// state: active (all open), open (open, not acknowledged), acked (open, acknowledged), all
 	aq := store.AlertQuery{DeviceID: q.Get("device"), Before: before, Limit: limit + 1}
+	if aq.DeviceID != "" {
+		// a parent's alerts include those of its attached devices (one device on its page)
+		for _, a := range s.C.Attached(aq.DeviceID) {
+			aq.DeviceIDs = append(aq.DeviceIDs, a.ID)
+		}
+	}
 	switch q.Get("state") {
 	case "active":
 		aq.ActiveOnly = true

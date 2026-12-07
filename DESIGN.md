@@ -392,16 +392,28 @@ angehängt/gelöst". `GET /api/devices/{id}` has `parent` for every attached dev
 unattached one.
 
 - The attached agent keeps its own id, checks, metrics, thresholds, rules, alerts and detail page
-  (`/devices/<childId>`, with a link back to the parent). `ParentID`/`Node` change only through attach/detach and
+  (`/devices/<childId>`, with a link back to the parent), but the parent's page shows both as one device: the
+  name has the badge of the sources (`srcText`, e.g. "API + Agent") and the sub line links each attached device
+  ("Agent srv-pve02 0.41.2"); the overview lists the attached checks among the parent's own (`fullView`; same
+  sections, groups, counts, filter, bulk bar, ✓ and mode buttons). They carry `dev` = the child's id: links go to
+  the child's check pages, rules are saved on the child (`saveRules` with a Map device → fn, `groupKeys` per
+  device, selection uids `"@<child id>|<key>"`), new and vanished checks go to the child's discovery. In a
+  cluster the child's checks are named after the node ("pve1 · CPU"); the reachability checks get the source
+  ("Erreichbarkeit (API)", "Erreichbarkeit (Agent)"). A child's check page leads back to the parent ("über Agent
+  <name>"). Disabled children are left out. `ParentID`/`Node` change only through attach/detach and
   agent registration; `SaveDevice` keeps the stored values (a changed `parent_id` pointing to the device itself or
   to an agent is a field error).
 - Lists: `/api/overview` and `/api/devices` show only top-level devices; `DeviceRow.attached` counts the attached
-  agents. A parent's `state`, `message`, `since`, `last_poll` and check counts include its attached agents (worst
-  state; message prefixed with the node/agent name, e.g. `"pve1: Festplatte /: …"`; several problems:
+  agents, `attached_types` lists their types (badge "API + Agent"). A parent's `state`, `message`, `since`,
+  `last_poll` and check counts include its attached agents (worst state; message prefixed with the node/agent
+  name, e.g. `"pve1: Festplatte /: …"`, unless that is the parent's name (`labelIn`, short host names); several problems:
   `"N Probleme: a; b; …"`). Overview counts and the external Summary count each top-level device once. Disabled
   agents and agents in maintenance do not colour the parent. `/api/agents` lists all agent devices (attached ones
   with `parent_name`). `GET /api/devices/{id}` `status` stays the device's own.
-- Alerts, events and notifications of an attached agent use the device name `"<parent> / <node or agent name>"`.
+- Alerts, events and notifications of an attached agent use the device name `"<parent> / <node or agent name>"`,
+  just `"<parent>"` when the node or agent is named like the parent (`labelIn`: a single host and its agent).
+  `GET /api/devices/{id}` and `GET /api/alerts?device=<parent>` include the alerts of the attached devices
+  (`AlertQuery.DeviceIDs`).
 - Proxmox: `pve:node:<node>` of the parent gets the fact "Agent" = `"<agent name> · <state word> · v<version>"`
   when an attached agent has that node.
 - Deleting a parent detaches its agents (they become standalone again; the event says so); deleting an attached
@@ -760,7 +772,7 @@ Authenticated:
   (via the open alert of device and check) and the last 12 hours of events (filter all / warnings and errors).
   Acknowledged lines count as OK there: not in the headline, tone, tiles or panel counts, but listed below the open
   ones under "Quittiert · n" with a green "Quittiert" pill, what it was (Offline/Fehler/Warnung) and who acknowledged.
-- `DeviceRow` = `{id, name, type, host, group, enabled, no_alerts, maintenance_until, state, message, since, last_poll, os, platform, agent_version, checks:{ok,warn,crit,unknown}, cpu, mem, disk, parent_id?, parent_name?, attached}` (cpu/mem/disk: latest % or null; disk = max disk.usage; a parent without own values shows the highest of its agents; `attached` = number of attached agents)
+- `DeviceRow` = `{id, name, type, host, group, enabled, no_alerts, maintenance_until, state, message, since, last_poll, os, platform, agent_version, checks:{ok,warn,crit,unknown}, cpu, mem, disk, parent_id?, parent_name?, attached, attached_types?}` (cpu/mem/disk: latest % or null; disk = max disk.usage; a parent without own values shows the highest of its agents; `attached` = number of attached agents, `attached_types` their device types)
 - `GET /api/devices` → `{devices:[DeviceRow], groups:[string]}` (overview and list: top-level devices only, see "Attached agents")
 - `POST /api/devices` (Device) → Device; `PUT /api/devices/{id}` → Device; `DELETE /api/devices/{id}` → `{ok}`
   (`rules: [{match, mode}]` round-trips, never `null`)
@@ -768,7 +780,7 @@ Authenticated:
   a poll (422 on `group` when too long; unknown ids are skipped; event "Ordner geändert"). Folders are the device `group`:
   `/` separates levels ("Server/Standort Nord"), `core.NormalizeGroup` trims the parts and drops empty ones, at
   most 60 characters. Renaming a folder in the UI moves every device of it and its subfolders.
-- `GET /api/devices/{id}` → `{device: Device (redacted), status: DeviceStatus, alerts:[every open Alert + the last 20, newest first]}` plus, for a
+- `GET /api/devices/{id}` → `{device: Device (redacted), status: DeviceStatus, alerts:[every open Alert + the last 20, newest first; with the attached devices' alerts]}` plus, for a
   non-agent device, `attached: [{device, status}]` (sorted by node, name; `[]` when none); for an attached agent
   `parent: {id, name, type}`; for an unattached agent `suggest: [{id, name, type, node}]`
 - `POST /api/devices/{id}/attach {agent_id, node}` → `{device}` (the parent; 422 with German field errors on
@@ -880,7 +892,7 @@ Authenticated:
 - `POST /api/test/nut {id?, host, nut}` → `{ok, server, ups:[{name, desc, model, status}], message}` (empty
   `nut.password` with `id` = the stored password; `status` is German text)
 - `POST /api/test/netcheck {host, check}` → `Check`
-- `GET /api/alerts?state=active|open|acked|all&before=&limit=&device=` (open = active and not acknowledged, acked = active and acknowledged; limit default 50, max 500) → `{alerts, more}`; `POST /api/alerts/{id}/ack` (optional body `{until, note}`: until unix seconds, 0 = until it gets worse, at most 366 days ahead; note at most 500 characters; 422 with `fields`) and `POST /api/alerts/{id}/unack` → `{ok}`
+- `GET /api/alerts?state=active|open|acked|all&before=&limit=&device=` (open = active and not acknowledged, acked = active and acknowledged; limit default 50, max 500; `device` includes the devices attached to it) → `{alerts, more}`; `POST /api/alerts/{id}/ack` (optional body `{until, note}`: until unix seconds, 0 = until it gets worse, at most 366 days ahead; note at most 500 characters; 422 with `fields`) and `POST /api/alerts/{id}/unack` → `{ok}`
 - `GET /api/events?severity=&before=&limit=` (limit default 50, max 500) → `{events, more}` (Event as in ProxBackup: `{id, ts, severity, source, title, body, details}`)
 - `GET /api/agents[?device=<id>&node=<node>]` → `{enroll_key, server_url, fingerprint, version, auto_update, linux_cmd, windows_cmd, binaries:[{os, arch, file, size, sha256, available}], agents:[DeviceRow]}` (`linux_cmd`/`windows_cmd` empty when the binary is missing; see Agent → one-liners; with `device` the commands include `--device <id> [--node <node>]`, 404 for an unknown device, 400 for an agent; `agents` = all agent devices incl. attached ones)
 - `POST /api/agents/key` → `{enroll_key}` (rotate)
@@ -1040,14 +1052,14 @@ gets a new VM 108 "build01" and loses CT 203 "proxy", so the discovery sections 
   accepts it. The device form has "Neue Dienste automatisch überwachen" (`auto_accept`).
 - Device page, tab "Übersicht", view "Liste" (default; the choice is kept in localStorage `pk95mon-ckview`):
   one table row per check (checkbox, state, name, one-line summary built from metrics/facts/message, 6 h
-  sparkline, since, mode button) in sections by mode – "Überwachte Dienste", "Nur Anzeige", each attached
-  agent, "Ausgeblendet" – with group headings. A search field and "Auffällig" filter rows client-side; the
+  sparkline, since, mode button) in sections by mode – "Überwachte Dienste", "Nur Anzeige", "Ausgeblendet" –
+  with group headings (the checks of attached devices among them, see "Attached agents"). A search field and "Auffällig" filter rows client-side; the
   checkboxes (row, group, section) feed a sticky bar that sets Überwachen / Nur anzeigen / Ausblenden for all
   checked checks (pattern rules where a whole key family is checked, exact rules otherwise).
 - Acknowledging ("Quittieren", `POST /api/alerts/{id}/ack`): on the check page (head button, "Quittiert von …"
   line), in the device's service list (tag "quittiert", bulk bar "Quittieren" for checked checks with an open
   unacknowledged alert), next to the mode button of every check with an open unacknowledged alert on the device
-  page (✓ button `ckAlerts`/`ackBtn`, cards, tables and list; not on attached agents' cards), on the dashboard and
+  page (✓ button `ckAlerts`/`ackBtn` keyed by check uid, cards, tables and list), on the dashboard and
   on the alerts pages. Every one opens `ackDialog`: how long ("Bis es schlimmer wird", 1 Tag, 1 Woche, 30 Tage,
   "Bis …" with date and time) and a note (`Alert.AckUntil`, `Alert.AckNote`; shown with the dashboard line, the
   tag title, the alerts table, the check page and the "Alarm quittiert" event). An acknowledged alert gets no
@@ -1134,7 +1146,7 @@ gets a new VM 108 "build01" and loses CT 203 "proxy", so the discovery sections 
   (service stopped, SMART FAILED, pool degraded, …). The other metrics' explanations are folded below.
   Reasons leave out a "node/device" instance the check name already holds ("Platte sdc (pve3)").
 - Check page `/devices/<id>/checks/<key>`: every card and table row (incl. each switch port) opens it. Header
-  with back link (attached agent: parent `#agent-<id>`), mode menu and "Jetzt prüfen"; current value; one chart
+  with back link (attached agent: the parent, sub line "über Agent <name>"), mode menu and "Jetzt prüfen"; current value; one chart
   per metric of the check (pairs like rx/tx and used/total share one) for 1 h … 1 y via `/series` + `/metrics`
   (fill levels with a forecast continue as a dashed line, see "Storage forecast"; not in a zoomed window);
   charts here and on the device's chart tab zoom by dragging over them (mouse/pen, not touch), "+"/"−" or a

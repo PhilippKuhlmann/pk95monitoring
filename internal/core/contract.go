@@ -144,8 +144,10 @@ type DeviceRow struct {
 	ParentID   string `json:"parent_id,omitempty"`
 	ParentName string `json:"parent_name,omitempty"`
 	// Attached is the number of agents attached to the device; State, Message and Checks
-	// then include them.
-	Attached int `json:"attached"`
+	// then include them. AttachedTypes are their device types (each once, in node order),
+	// for "API + Agent".
+	Attached      int      `json:"attached"`
+	AttachedTypes []string `json:"attached_types,omitempty"`
 }
 
 // Suggestion is a device an unattached agent probably belongs to (Core.Suggest).

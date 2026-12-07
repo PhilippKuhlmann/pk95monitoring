@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"pk95monitoring/internal/model"
@@ -92,7 +93,8 @@ func (s *Store) ActiveAlerts() ([]model.Alert, error) {
 
 // AlertQuery filters Alerts.
 type AlertQuery struct {
-	DeviceID   string // empty = all devices
+	DeviceID   string   // empty = all devices
+	DeviceIDs  []string // more devices besides DeviceID (a parent and its attached devices)
 	ActiveOnly bool
 	Acked      string // "yes": only acknowledged, "no": only unacknowledged, "" = both
 	Before     int64  // only alerts with a smaller id (paging), 0 = newest
@@ -103,9 +105,11 @@ type AlertQuery struct {
 func (s *Store) Alerts(ctx context.Context, q AlertQuery) ([]model.Alert, error) {
 	where := "WHERE 1=1"
 	args := []any{}
-	if q.DeviceID != "" {
-		where += " AND device_id = ?"
-		args = append(args, q.DeviceID)
+	if ids := deviceIDs(q); len(ids) > 0 {
+		where += " AND device_id IN (?" + strings.Repeat(",?", len(ids)-1) + ")"
+		for _, id := range ids {
+			args = append(args, id)
+		}
 	}
 	if q.ActiveOnly {
 		where += " AND ended = 0"
@@ -126,6 +130,17 @@ func (s *Store) Alerts(ctx context.Context, q AlertQuery) ([]model.Alert, error)
 	}
 	args = append(args, min(limit, 1000))
 	return s.queryAlerts(ctx, where+" ORDER BY id DESC LIMIT ?", args...)
+}
+
+// deviceIDs is the device filter of q: DeviceID and DeviceIDs without empty ones.
+func deviceIDs(q AlertQuery) []string {
+	var out []string
+	for _, id := range append([]string{q.DeviceID}, q.DeviceIDs...) {
+		if id != "" {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // AlertsBetween lists the alerts that overlap the period [from, to) – open ones included –
