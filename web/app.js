@@ -787,19 +787,24 @@ function navPath(path) {
   if (m) {
     let key = m[1];
     try { key = decodeURIComponent(key); } catch (e) { /* keep it */ }
-    if (separateCheck(key)) return alertHref({ check_key: key });
+    if (separateCheck(key)) return sectionHref(key);
   }
   return path;
 }
 
-// alertHref is where an alert leads: updates and system log rules have their own pages (they
-// are not shown on the device page), every other alert leads to its device.
+// alertHref is where an alert leads: its check page; updates and system log rules have their
+// own pages with all their details.
 function alertHref(a) {
   const k = String(a.check_key || "");
+  if (k === "updates" || k.startsWith("pve:updates:") || k === "eventlog" || k.startsWith("ev:")) return sectionHref(k);
+  return k ? checkPath(a.device_id, k) : `/devices/${enc(a.device_id)}`;
+}
+// sectionHref is the page a check with its own page belongs to (updates, system logs, backups).
+function sectionHref(k) {
+  k = String(k || "");
   if (k === "updates" || k.startsWith("pve:updates:")) return "/updates";
   if (k === "eventlog" || k.startsWith("ev:")) return "/eventlog";
-  if (backupCheck(k)) return "/backups";
-  return `/devices/${enc(a.device_id)}`;
+  return backupCheck(k) ? "/backups" : "";
 }
 
 function bindAck(root, after) {
@@ -1768,9 +1773,9 @@ PAGES["/devices/:id"] = async (el, token) => {
   const ovAlive = () => token === pageToken && tab === "overview";
   // view: the status with the device's current rules applied (see projectStatus), without the
   // separate checks (updates, Windows events: own pages).
-  const view = () => deviceView(projectStatus(data.status || {}, data.device.rules));
+  const view = () => deviceView(projectStatus(data.status || {}, data.device.rules, data.device.type), data.device.type);
   // attachedViews: the agents attached to this device, each with its own rules applied.
-  const attachedViews = () => (data.attached || []).filter((a) => a && a.device).map((a) => ({ device: a.device, status: deviceView(projectStatus(a.status || {}, a.device.rules)) }));
+  const attachedViews = () => (data.attached || []).filter((a) => a && a.device).map((a) => ({ device: a.device, status: deviceView(projectStatus(a.status || {}, a.device.rules, a.device.type), a.device.type) }));
   // saveDevice changes the stored device: fresh GET, mutate, PUT (empty secrets keep the stored ones).
   // Saves run one after another, so quick clicks do not overwrite each other.
   let saveQ = Promise.resolve(), busy = 0, wantFocus = null;
@@ -2325,10 +2330,14 @@ function applyGroupMode(rules, plan, mode) {
 // they alert, but neither show on the device page nor colour the device (as model.SeparateCheck).
 const backupCheck = (k) => k === "pve:backup" || String(k).startsWith("pve:bak:") || String(k).startsWith("veeam:") || String(k).startsWith("pbs:");
 const separateCheck = (k) => k === "updates" || k === "eventlog" || String(k).startsWith("pve:updates:") || String(k).startsWith("ev:") || backupCheck(k);
-// deviceView drops the separate checks from a (projected) status for the device page.
-const deviceView = (st) => ({ ...st, checks: (st.checks || []).filter((c) => !separateCheck(c.key)), hidden: (st.hidden || []).filter((h) => !separateCheck(h.key)) });
+// ownCheck: whether a check belongs to a device of type typ (shown on its page, counted, colouring
+// it) – separate checks do not, except the backups of a backup server, which are all it has
+// (model.OwnCheck).
+const ownCheck = (typ, k) => !separateCheck(k) || (BAK_SERVER_TYPES.includes(typ) && backupCheck(k));
+// deviceView drops the checks of other pages from a (projected) status for the device page.
+const deviceView = (st, typ) => ({ ...st, checks: (st.checks || []).filter((c) => ownCheck(typ, c.key)), hidden: (st.hidden || []).filter((h) => ownCheck(typ, h.key)) });
 
-function projectStatus(st, rules) {
+function projectStatus(st, rules, typ) {
   if (!st) return {};
   const out = { ...st, checks: [], hidden: (st.hidden || []).map((h) => ({ ...h })) };
   const hk = new Set(out.hidden.map((h) => h.key));
@@ -2350,7 +2359,7 @@ function projectStatus(st, rules) {
   }
   for (const h of out.hidden) h.pending = ruleMode(rules, h.key) !== "off"; // shown again with the next poll
   if (changed) {
-    const known = out.checks.filter((c) => c.state !== "unknown" && !separateCheck(c.key)).map((c) => (c.acked ? { ...c, state: "ok" } : c));
+    const known = out.checks.filter((c) => c.state !== "unknown" && ownCheck(typ, c.key)).map((c) => (c.acked ? { ...c, state: "ok" } : c));
     out.state = known.length ? known.reduce((a, c) => (RANK[c.state] > RANK[a] ? c.state : a), "ok") : out.checks.length ? "unknown" : st.state;
   }
   return out;
@@ -3199,10 +3208,10 @@ function syncSel(root, sel) {
 function alertsTable(list, opts) {
   const now = nowSec();
   return `<div class="panel flush"><div class="table-wrap"><table class="resp"><thead><tr><th>Schwere</th>${opts.device ? "<th>Gerät</th>" : ""}${opts.check !== false ? "<th>Check</th>" : ""}<th>Meldung</th><th>Beginn</th><th>Ende / Dauer</th><th>Quittiert</th><th></th></tr></thead><tbody>
-    ${list.map((a) => `<tr class="${a.ended ? "off" : ""}">
+    ${list.map((a) => `<tr class="${a.ended ? "off" : ""}${opts.check !== false ? " row-link" : ""}"${opts.check !== false ? ` data-href="${alertHref(a)}"` : ""}>
       ${td("Schwere", sevPill(a.severity))}
       ${opts.device ? td("Gerät", `<a class="t-main" href="${alertHref(a)}" data-go>${esc(a.device_name)}</a>`) : ""}
-      ${opts.check !== false ? td("Check", `<div class="t-main">${esc(a.check_name)}</div><div class="t-sub mono">${esc(a.check_key)}</div>`) : ""}
+      ${opts.check !== false ? td("Check", `<a class="t-main row-main" href="${alertHref(a)}" data-go>${esc(a.check_name || a.check_key)}</a><div class="t-sub mono">${esc(a.check_key)}</div>`) : ""}
       ${td("Meldung", `<span class="small">${esc(a.message || "")}</span>`)}
       ${td("Beginn", `<span class="nowrap">${esc(fmtTime(a.started, true))}</span><div class="t-sub">${esc(fmtAgo(a.started))}</div>`)}
       ${td("Ende / Dauer", a.ended ? `<span class="nowrap">${esc(fmtTime(a.ended, true))}</span><div class="t-sub">Dauer ${esc(fmtUptime(a.ended - a.started))}</div>` : `${pill("aktiv", a.severity === "crit" ? "rose" : "amber", true, true)}<div class="t-sub">seit ${esc(fmtUptime(now - a.started))}</div>`)}
@@ -3228,6 +3237,7 @@ async function alertsBlock(box, query, opts, alive) {
     const m = qs("[data-more]", box);
     if (m) m.onclick = () => run(m, () => load(true));
     bindAck(box, () => load(false));
+    bindRowLinks(box);
   };
   if (!box.innerHTML.trim()) box.innerHTML = loadingPanel();
   await load(false);
@@ -3787,7 +3797,7 @@ async function chartsTab(box, dv, st, alive, att = []) {
   const series = [], names = {};
   srcs.forEach((src, i) => {
     const nm = Object.fromEntries((src.st.checks || []).map((c) => [c.key, c.name]));
-    const list = (res[i].series || []).filter((x) => !separateCheck(x.check_key || "")).map((x) => ({ ...x, uid: `${src.dev}:${x.id}`, dev: src.dev, prefix: src.prefix, own: i === 0, gk: `${src.dev}|${x.check_key || ""}` }));
+    const list = (res[i].series || []).filter((x) => ownCheck(i === 0 ? dv.type : (att[i - 1].device || {}).type, x.check_key || "")).map((x) => ({ ...x, uid: `${src.dev}:${x.id}`, dev: src.dev, prefix: src.prefix, own: i === 0, gk: `${src.dev}|${x.check_key || ""}` }));
     list.forEach((x) => { names[x.gk] = (src.prefix ? src.prefix + " · " : "") + (nm[x.check_key] || x.check_key || "Weitere"); });
     list.sort((a, b) => String(names[a.gk]).localeCompare(String(names[b.gk]), "de", { numeric: true }) || metricLabel(a.name).localeCompare(metricLabel(b.name), "de") || String(a.instance).localeCompare(String(b.instance), "de", { numeric: true }));
     series.push(...list);
@@ -4122,7 +4132,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
   const rk = "pk95mon-check-range:" + (state.user || "");
   const range = RANGES.some(([k]) => k === lsGet(rk)) ? lsGet(rk) : "24h";
   let series = null, cache = null, seq = 0, settings, alertName = "", busy = 0;
-  const view = () => projectStatus(data.status || {}, data.device.rules);
+  const view = () => projectStatus(data.status || {}, data.device.rules, data.device.type);
   // check: {c, hidden} of the current status; c is null when the device does not report the check
   const check = () => {
     const st = view(), c = (st.checks || []).find((x) => x.key === key);
@@ -4174,7 +4184,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     const dv = data.device, par = data.parent || null, { c, hidden, name: hName, group: hGroup, pending } = check();
     const name = (c && c.name) || hName || alertName || key;
     // checks with their own page (updates, system logs, backups) lead back there
-    const own = separateCheck(key) ? alertHref({ check_key: key, device_id: dv.id }) : "";
+    const own = ownCheck(dv.type, key) ? "" : sectionHref(key);
     const back = own ? [own, { "/updates": "Updates", "/eventlog": "Systemprotokolle", "/backups": "Sicherungen" }[own]]
       : par ? [`/devices/${enc(par.id)}#agent-${enc(dv.id)}`, `${par.name} / ${attLabel(dv)}`] : [`/devices/${enc(dv.id)}`, dv.name];
     const group = (c && c.group) || hGroup || "";
@@ -4722,7 +4732,7 @@ PAGES["/backups"] = async (el, token) => {
   const draw = () => {
     const rows = data.rows || [], stores = data.storages || [], servers = data.servers || [], jobs = data.jobs || [];
     const backups = rows.filter((r) => !BAK_JOB_KINDS.includes(r.kind));
-    const source = (r) => (BAK_SERVER_TYPES.includes(r.type) ? esc(r.device) : `<a href="/devices/${enc(r.device_id)}" data-go>${esc(r.device)}</a>`);
+    const source = (r) => `<a href="/devices/${enc(r.device_id)}" data-go>${esc(r.device)}</a>`;
     const live = (r) => !r.acked && !r.mode;
     const failed = rows.filter((r) => r.state === "crit" && live(r)).length, warned = rows.filter((r) => r.state === "warn" && live(r)).length;
     const noJob = rows.filter((r) => /^In keinem Sicherungsjob/.test(r.message || "")).length, okN = rows.filter((r) => r.state === "ok").length;
@@ -4783,7 +4793,7 @@ PAGES["/backups"] = async (el, token) => {
       `<div class="panel flush mt"><div class="panel-head" style="padding:16px 16px 0"><div class="panel-title">Backup-Server</div><div class="actions"><button class="btn sm gray" type="button" data-bs-add="pbs">${icon("plus")} PBS</button><button class="btn sm gray" type="button" data-bs-add="veeam">${icon("plus")} Veeam</button></div></div>
         ${servers.length ? `<div class="table-wrap"><table class="resp bak-srv"><thead><tr><th>Zustand</th><th>Server</th><th>Version</th><th>Letzte Abfrage</th><th><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
           ${servers.map((v) => `<tr><td data-l="Zustand">${statePill(v.state)}</td>
-            <td data-l="Server"><b>${esc(v.name)}</b><div class="t-sub"><span class="mono">${esc(v.host)}</span> · ${esc(TYPE_LABELS[v.type] || v.type)}</div>${v.state !== "ok" && v.message ? `<div class="small bak-msg">${esc(v.message)}</div>` : ""}</td>
+            <td data-l="Server"><a class="t-main" href="/devices/${enc(v.id)}" data-go>${esc(v.name)}</a><div class="t-sub"><span class="mono">${esc(v.host)}</span> · ${esc(TYPE_LABELS[v.type] || v.type)}</div>${v.state !== "ok" && v.message ? `<div class="small bak-msg">${esc(v.message)}</div>` : ""}</td>
             <td data-l="Version" class="small">${esc(v.version || "—")}</td>
             <td data-l="Letzte Abfrage" class="small nowrap">${v.last_poll ? esc(fmtAgo(v.last_poll)) : "—"}</td>
             <td class="actions-cell"><div class="flex nowrap"><button class="ib" type="button" data-vbr-poll="${esc(v.id)}" title="Jetzt abfragen" aria-label="${esc(v.name)} jetzt abfragen">${icon("refresh")}</button><button class="ib" type="button" data-vbr-edit="${esc(v.id)}" title="Bearbeiten" aria-label="${esc(v.name)} bearbeiten">${icon("pencil")}</button><button class="ib" type="button" data-vbr-del="${esc(v.id)}" title="Löschen" aria-label="${esc(v.name)} löschen">${icon("trash")}</button></div></td></tr>`).join("")}

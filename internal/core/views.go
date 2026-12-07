@@ -27,10 +27,10 @@ func (c *Core) Status(id string) model.DeviceStatus {
 	return model.DeviceStatus{DeviceID: id, State: model.StateUnknown, Checks: []model.CheckStatus{}}
 }
 
-func countChecks(checks []model.CheckStatus) CheckCounts {
+func countChecks(typ string, checks []model.CheckStatus) CheckCounts {
 	var n CheckCounts
 	for _, cs := range checks {
-		if model.SeparateCheck(cs.Key) {
+		if !model.OwnCheck(typ, cs.Key) {
 			continue // counted on their own pages
 		}
 		if cs.Acked {
@@ -100,7 +100,7 @@ func (c *Core) rows(all bool) []DeviceRow {
 	defer c.mu.Unlock()
 	kids := c.childMap()
 	for _, d := range devs {
-		if !all && c.attached(d) || model.BackupServer(d.Type) { // backup servers are listed under Sicherungen
+		if !all && c.attached(d) {
 			continue
 		}
 		rows = append(rows, c.row(d, vals, kids[d.ID], now))

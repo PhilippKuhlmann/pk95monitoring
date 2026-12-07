@@ -91,7 +91,7 @@ func TestRuleOffDropsCheckAndMetrics(t *testing.T) {
 	if got := seriesInstances(e, id, "disk.usage"); !slices.Equal(got, []string{"/"}) {
 		t.Fatalf("series: %v", got)
 	}
-	if n := countChecks(st.Checks); n.OK != 3 || n.Warn+n.Crit+n.Unknown != 0 { // reach, disk:/, discovery
+	if n := countChecks(model.TypeAgent, st.Checks); n.OK != 3 || n.Warn+n.Crit+n.Unknown != 0 { // reach, disk:/, discovery
 		t.Fatalf("counts: %+v", n)
 	}
 

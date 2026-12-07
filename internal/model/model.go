@@ -229,6 +229,13 @@ func SeparateCheck(key string) bool {
 		BackupCheck(key)
 }
 
+// OwnCheck reports whether a check belongs to a device of type typ: shown on its page, counted
+// and colouring it. Separate checks do not – except the backups of a backup server (Veeam, PBS),
+// which are all it has.
+func OwnCheck(typ, key string) bool {
+	return !SeparateCheck(key) || BackupServer(typ) && BackupCheck(key)
+}
+
 // BackupCheck reports whether a check is about backups (page "Sicherungen").
 func BackupCheck(key string) bool {
 	return key == "pve:backup" || strings.HasPrefix(key, "pve:bak:") || strings.HasPrefix(key, "veeam:") || strings.HasPrefix(key, "pbs:")

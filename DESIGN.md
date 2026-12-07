@@ -323,10 +323,13 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
    poll error twice in a row; agent: no report for max(3×interval, 180 s)).
    Separate checks (`model.SeparateCheck`: `updates`, `pve:updates:<node>`, `ev:<rule>`, `eventlog` of agents
    before 0.16, and the backup checks `pve:backup`, `pve:bak:<vmid>`, `veeam:*`, `pbs:*` – `model.BackupCheck`) have their
-   own pages (Updates, Systemprotokolle, Sicherungen; alerts and mail links lead there): they raise alerts and notifications like
-   every check, but are left out of the device state and message, the check counts (device list, overview,
-   summary, the problem text of a parent with attached agents), the inventory and the availability report. The
-   device page and its charts do not show them; their check pages stay (linked from the own pages and alerts).
+   own pages (Updates, Systemprotokolle, Sicherungen; alerts and mail links lead to the check page, updates and
+   system log rules to their own page): they raise alerts and notifications like every check, but are left out
+   of the device state and message, the check counts (device list, overview, summary, the problem text of a
+   parent with attached agents), the inventory and the availability report. The device page and its charts do
+   not show them; their check pages stay (linked from the own pages and alerts). Exception (`model.OwnCheck`):
+   the backup checks of a backup server (Veeam, PBS) are all it has – they colour it, count and show on its
+   device page and charts (the inventory and the availability report still leave them out).
 5. Alerts: when an effective check state becomes warn/crit (and the device is enabled, not
    `NoAlerts`, not in maintenance) an alert opens (store) and a notification is sent
    (`notify.Send`, severity warning/critical). Escalation warn→crit updates the alert and notifies
@@ -534,8 +537,9 @@ messages are picked by text since their priority is unreliable):
 
 ## Veeam Backup & Replication
 
-Device type `veeam` – managed on the page Sicherungen (section "Veeam-Server": add, edit, poll, delete), left out
-of the device list (`Core.Rows`) and of "Gerät hinzufügen"; all its checks are separate (`VeeamConfig {port (9419),
+Device type `veeam` – managed on the page Sicherungen (section "Backup-Server": add, edit, poll, delete), listed
+in the device list too (its backup checks colour it, `model.OwnCheck`), left out of "Gerät hinzufügen"; all its
+checks are backup checks (`VeeamConfig {port (9419),
 username, password, fingerprint}`; the password is never sent to
 the UI, `has_password`). REST API of version 12+: `POST /api/oauth2/token` (password grant, form) with header
 `x-api-version: 1.1-rev0`, the bearer token is kept per device and renewed when expired or rejected once; then
@@ -548,7 +552,7 @@ errors make reach crit with a German message (wrong password, missing role "Rest
 ## Proxmox Backup Server
 
 Device type `pbs` – like Veeam a backup server (`model.BackupServer`): managed on the page Sicherungen (section
-"Backup-Server"), left out of the device list and of "Gerät hinzufügen"; all its checks are separate
+"Backup-Server"), listed in the device list too, left out of "Gerät hinzufügen"; all its checks are backup checks
 (`PBSConfig {port (8007), token_id, secret, fingerprint}`; the secret is never sent to the UI, `has_secret`).
 Header `Authorization: PBSAPIToken=<token_id>:<secret>`, base `https://host:port/api2/json`, answers `{"data": …}`.
 Calls: `GET /version`, `/status/datastore-usage`, per datastore `/admin/datastore/{store}/namespace` (≤ 20) and

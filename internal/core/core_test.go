@@ -269,10 +269,24 @@ func TestDeviceState(t *testing.T) {
 		{[]model.CheckStatus{cs("reach", "crit", "Timeout"), cs("b", "unknown", "")}, model.StateCrit, "Timeout"},
 	}
 	for i, tc := range cases {
-		st, msg := deviceState(tc.checks)
+		st, msg := deviceState(model.TypeAgent, tc.checks)
 		if st != tc.state || msg != tc.msgIs {
 			t.Errorf("%d: got %s %q, want %s %q", i, st, msg, tc.state, tc.msgIs)
 		}
+	}
+	// Backups colour a backup server (they are all it has), but not a Proxmox host or an agent.
+	bak := []model.CheckStatus{cs("reach", "ok", ""), cs("pbs:ds:usb", "warn", "voll in 18 Tagen"), cs("pve:bak:100", "crit", "fehlgeschlagen")}
+	if st, msg := deviceState(model.TypePBS, bak[:2]); st != model.StateWarn || msg != "PBS:DS:USB: voll in 18 Tagen" {
+		t.Errorf("pbs: %s %q", st, msg)
+	}
+	if st, _ := deviceState(model.TypeProxmox, bak); st != model.StateOK {
+		t.Errorf("proxmox with failed guest backup: %s", st)
+	}
+	if n := countChecks(model.TypePBS, bak[:2]); n.OK != 1 || n.Warn != 1 {
+		t.Errorf("pbs counts %+v", n)
+	}
+	if n := countChecks(model.TypeProxmox, bak); n.OK != 1 || n.Warn+n.Crit != 0 {
+		t.Errorf("proxmox counts %+v", n)
 	}
 }
 
@@ -295,7 +309,7 @@ func TestAlertLifecycle(t *testing.T) {
 	}
 	m := e.rec.msgs[0]
 	if m.Severity != "warning" || m.Host != "Testkunde" || m.Source != "web01" || m.Body != "Festplattenbelegung / 91 % ≥ 85 %" ||
-		m.Details == nil || m.Details.Link != "/devices/web01" {
+		m.Details == nil || m.Details.Link != "/devices/web01/checks/disk:%2F" {
 		t.Fatalf("message: %+v", m)
 	}
 	facts := map[string]string{}

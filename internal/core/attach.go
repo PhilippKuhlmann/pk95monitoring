@@ -442,28 +442,28 @@ func (c *Core) combine(d model.Device, kids []model.Device, now int64) combined 
 	if rt := c.rt[d.ID]; rt != nil {
 		own = rt.st
 	}
-	out := combined{state: own.State, message: own.Message, since: own.Since, lastPoll: own.LastPoll, checks: countChecks(own.Checks)}
+	out := combined{state: own.State, message: own.Message, since: own.Since, lastPoll: own.LastPoll, checks: countChecks(d.Type, own.Checks)}
 	if out.state == "" {
 		out.state = model.StateUnknown
 	}
 	type part struct {
-		label string
-		st    model.DeviceStatus
+		label, typ string
+		st         model.DeviceStatus
 	}
-	parts := []part{{"", own}}
+	parts := []part{{"", d.Type, own}}
 	for _, k := range kids {
 		rt := c.rt[k.ID]
 		if rt == nil {
 			continue
 		}
-		n := countChecks(rt.st.Checks)
+		n := countChecks(k.Type, rt.st.Checks)
 		out.checks.OK += n.OK
 		out.checks.Warn += n.Warn
 		out.checks.Crit += n.Crit
 		out.checks.Unknown += n.Unknown
 		out.lastPoll = max(out.lastPoll, rt.st.LastPoll)
 		if counted(k, now) {
-			parts = append(parts, part{childLabel(k), rt.st})
+			parts = append(parts, part{childLabel(k), k.Type, rt.st})
 		}
 	}
 	if len(parts) == 1 {
@@ -505,7 +505,7 @@ func (c *Core) combine(d model.Device, kids []model.Device, now int64) combined 
 			continue
 		}
 		for _, cs := range p.st.Checks {
-			if (cs.State == model.StateWarn || cs.State == model.StateCrit) && !model.SeparateCheck(cs.Key) {
+			if (cs.State == model.StateWarn || cs.State == model.StateCrit) && model.OwnCheck(p.typ, cs.Key) {
 				bad = append(bad, problem{p.label, cs})
 			}
 		}

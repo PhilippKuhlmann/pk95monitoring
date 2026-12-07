@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"log"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -112,12 +113,12 @@ func devStateOf(cs model.CheckStatus) string {
 	return cs.State
 }
 
-// deviceState is the worst state of the device's checks (separate checks left out) and a
-// short text about the problems.
-func deviceState(all []model.CheckStatus) (string, string) {
+// deviceState is the worst state of the checks of a device of type typ (only its own checks,
+// see model.OwnCheck) and a short text about the problems.
+func deviceState(typ string, all []model.CheckStatus) (string, string) {
 	checks := make([]model.CheckStatus, 0, len(all))
 	for _, cs := range all {
-		if !model.SeparateCheck(cs.Key) {
+		if model.OwnCheck(typ, cs.Key) {
 			cs.State = devStateOf(cs)
 			checks = append(checks, cs)
 		}
@@ -212,7 +213,7 @@ func (c *Core) finish(d model.Device, rt *devState, checks []model.CheckStatus, 
 		oa := c.open[alertKey(d.ID, cs.Key)]
 		cs.Acked = oa != nil && oa.a.AckedBy != "" && (cs.State == model.StateWarn || cs.State == model.StateCrit)
 	}
-	state, msg := deviceState(rt.st.Checks)
+	state, msg := deviceState(d.Type, rt.st.Checks)
 	if state != rt.st.State || rt.st.Since == 0 {
 		rt.st.Since = now
 	}
@@ -248,10 +249,9 @@ func alertLink(deviceID, key string) string {
 		return "/updates"
 	case NotifyEvents:
 		return "/eventlog"
-	case NotifyBackups:
-		return "/backups"
 	}
-	return "/devices/" + deviceID
+	// every other alert opens its check (backups too: the check page links back to "Sicherungen")
+	return "/devices/" + url.PathEscape(deviceID) + "/checks/" + url.PathEscape(key)
 }
 
 // alertDetails are the facts of an alert notification. Caller holds c.mu.

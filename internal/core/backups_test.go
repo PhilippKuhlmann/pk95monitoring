@@ -37,7 +37,7 @@ func TestBackupsOverview(t *testing.T) {
 	}
 }
 
-// Veeam servers are listed under Sicherungen, not in the device list; their checks are separate.
+// Veeam servers are listed under Sicherungen and in the device list; their checks are backup checks.
 func TestVeeamServerOnBackupPage(t *testing.T) {
 	e := newEnv(t, Options{})
 	d := model.Device{ID: "vbr", Name: "Veeam", Type: model.TypeVeeam, Host: "10.0.0.5", Enabled: true,
@@ -45,8 +45,8 @@ func TestVeeamServerOnBackupPage(t *testing.T) {
 	if err := e.c.ImportDevice(d); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := rowOf(e.c.Rows(), "vbr"); ok {
-		t.Fatal("Veeam server in the device list")
+	if _, ok := rowOf(e.c.Rows(), "vbr"); !ok {
+		t.Fatal("Veeam server not in the device list")
 	}
 	ov := e.c.Backups()
 	if len(ov.Servers) != 1 || ov.Servers[0].ID != "vbr" || ov.Servers[0].Host != "10.0.0.5" {
@@ -60,7 +60,7 @@ func TestVeeamServerOnBackupPage(t *testing.T) {
 }
 
 // A Proxmox Backup Server is polled like Veeam: listed under Sicherungen with its datastores,
-// groups, jobs and verification; its checks never colour a device.
+// groups, jobs and verification. In the device list its backup checks colour it (they are all it has).
 func TestPBSOnBackupPage(t *testing.T) {
 	e := newEnv(t, Options{})
 	srv := fakepbs.New()
@@ -73,8 +73,8 @@ func TestPBSOnBackupPage(t *testing.T) {
 	if _, err := e.c.PollNow(context.Background(), d.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := rowOf(e.c.Rows(), "pbs"); ok {
-		t.Fatal("PBS in the device list")
+	if r, ok := rowOf(e.c.Rows(), "pbs"); !ok || r.State != model.StateCrit || r.Checks.Crit == 0 || r.Checks.Warn == 0 || r.Message == "" {
+		t.Fatalf("PBS in the device list: %+v", r)
 	}
 	ov := e.c.Backups()
 	if len(ov.Servers) != 1 || ov.Servers[0].Version != "3.4.2" || ov.Servers[0].State != model.StateOK {

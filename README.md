@@ -668,9 +668,9 @@ Proxmox-Gasts, die vzdump-Aufgaben,
 die Gruppen und Verifizierung der Proxmox Backup Server und die Windows-Regeln
 „Windows-Server-Sicherung“ und „Veeam-Sicherung“ – mit Zustand, letzter Sicherung, Ergebnis, Ziel, Größe und nächstem
 Lauf, Handlungsbedarf zuerst. Darunter stehen die Sicherungsziele (Veeam-Repositories, PBS-Datastores) mit ihrer
-Belegung und die Backup-Server. Wie Updates und Systemprotokolle lösen Sicherungen
+Belegung und die Backup-Server (die auch unter „Geräte“ stehen, dort mit dem Zustand ihrer Sicherungen). Wie Updates und Systemprotokolle lösen Sicherungen
 Alarme aus (in den Benachrichtigungsregeln als Art „Sicherungen“), färben aber weder das Gerät noch die Übersicht;
-ein Alarm führt auf diese Seite.
+ein Alarm (in der Alarmliste und im Link der Benachrichtigung) führt auf die Seite des Checks, von dort zurück hierher.
 
 ## Was wird überwacht? – Checks auswählen
 

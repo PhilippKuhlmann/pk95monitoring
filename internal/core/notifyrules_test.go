@@ -248,7 +248,8 @@ func TestNotifyQuietDigest(t *testing.T) {
 
 func TestAlertLink(t *testing.T) {
 	for key, want := range map[string]string{"updates": "/updates", "pve:updates:pve1": "/updates", "ev:oom": "/eventlog", "eventlog": "/eventlog",
-		"disk:/": "/devices/d1", "reach": "/devices/d1", "pve:backup": "/backups", "pve:bak:100": "/backups", "veeam:job:x": "/backups"} {
+		"disk:/": "/devices/d1/checks/disk:%2F", "reach": "/devices/d1/checks/reach", "pve:backup": "/devices/d1/checks/pve:backup",
+		"pve:bak:100": "/devices/d1/checks/pve:bak:100", "veeam:job:x": "/devices/d1/checks/veeam:job:x", "pbs:ds:usb-usb1": "/devices/d1/checks/pbs:ds:usb-usb1"} {
 		if got := alertLink("d1", key); got != want {
 			t.Errorf("%s: %s", key, got)
 		}
