@@ -45,6 +45,8 @@ type BackupStorage struct {
 	Total    *float64 `json:"total"`
 	State    string   `json:"state"`
 	Message  string   `json:"message"`
+	// Absent: a removable datastore whose disk is not attached.
+	Absent bool `json:"absent,omitempty"`
 }
 
 // BackupServer is a Veeam server or Proxmox Backup Server (model.BackupServer): they are
@@ -164,7 +166,7 @@ func (c *Core) Backups() BackupOverview {
 			if strings.HasPrefix(cs.Key, "veeam:repo:") || strings.HasPrefix(cs.Key, "pbs:ds:") {
 				sname := strings.TrimPrefix(strings.TrimPrefix(cs.Name, "Repository "), "Datastore ")
 				ov.Storages = append(ov.Storages, BackupStorage{DeviceID: id, Device: name, CheckKey: cs.Key, Name: sname,
-					Usage: metricOf(cs, "storage.usage"), Used: metricOf(cs, "storage.used"), Total: metricOf(cs, "storage.total"), State: cs.State, Message: cs.Message})
+					Usage: metricOf(cs, "storage.usage"), Used: metricOf(cs, "storage.used"), Total: metricOf(cs, "storage.total"), State: cs.State, Message: cs.Message, Absent: cs.Absent})
 				continue
 			}
 			kind := backupKind(cs.Key)

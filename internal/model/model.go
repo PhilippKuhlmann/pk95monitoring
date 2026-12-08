@@ -94,6 +94,9 @@ type Device struct {
 	Thresholds []Threshold `json:"thresholds"`
 	// Rules choose per check what is monitored: alert (default), quiet (shown, no alerts) or off.
 	Rules []CheckRule `json:"rules"`
+	// Removable marks checks of removable media (USB disks, removable datastores) and says
+	// what their absence means (see AbsentMode).
+	Removable []RemovableRule `json:"removable,omitempty"`
 	// Maintenance mutes alerts until the given time.
 	Maintenance *Maintenance `json:"maintenance,omitempty"`
 
@@ -154,6 +157,7 @@ func (d Device) Clone() Device {
 	d.Checks = slices.Clone(d.Checks)
 	d.Thresholds = slices.Clone(d.Thresholds) // Warn/Crit pointers are never mutated in place
 	d.Rules = slices.Clone(d.Rules)
+	d.Removable = slices.Clone(d.Removable)
 	return d
 }
 
@@ -207,6 +211,46 @@ func normMode(m string) string {
 		return m
 	}
 	return ModeAlert
+}
+
+// What the absence of a removable medium means (RemovableRule.Absent).
+const (
+	AbsentOK   = "ok"   // not attached is normal: the check shows ok
+	AbsentWarn = "warn" // not attached is a warning
+)
+
+// RemovableRule marks the checks matching Match (key or pattern, as CheckRule) as removable
+// media and sets what their absence means.
+type RemovableRule struct {
+	Match  string `json:"match"`
+	Absent string `json:"absent"` // AbsentOK or AbsentWarn
+}
+
+// AbsentMode returns what the absence of the medium of a check means: AbsentOK, AbsentWarn,
+// or "" when it is no removable medium (a missing check then vanishes from the inventory).
+// A rule decides like in CheckMode; without one, checks the collector reports as removable
+// count as AbsentOK.
+func (d Device) AbsentMode(key string, removable bool) string {
+	mode, best := "", -1
+	for _, r := range d.Removable {
+		if r.Match == key {
+			return normAbsent(r.Absent)
+		}
+		if strings.Contains(r.Match, "*") && len(r.Match) >= best && GlobMatch(r.Match, key) {
+			mode, best = normAbsent(r.Absent), len(r.Match)
+		}
+	}
+	if mode == "" && removable {
+		mode = AbsentOK
+	}
+	return mode
+}
+
+func normAbsent(m string) string {
+	if m == AbsentWarn {
+		return m
+	}
+	return AbsentOK
 }
 
 // HasRule reports whether a rule decides the mode of a check key (exact or pattern).
@@ -571,6 +615,12 @@ type Check struct {
 	Runs []JobRun `json:"runs,omitempty"`
 	// Jobs are the backup jobs of a Proxmox VE cluster (check "pve:backup").
 	Jobs []BackupJob `json:"jobs,omitempty"`
+	// Removable marks a check of a removable medium (USB disk, removable PBS datastore): while
+	// the medium is not attached the check stays, with Absent set (see Device.AbsentMode).
+	Removable bool `json:"removable,omitempty"`
+	// Absent: the removable medium is not attached. The collector reports it (PBS) or the core
+	// keeps a missing removable check of the inventory this way (agent disks).
+	Absent bool `json:"absent,omitempty"`
 }
 
 // MaxJobRuns is how many runs a backup job reports (the dots on the page "Sicherungen").
@@ -663,6 +713,8 @@ type InventoryItem struct {
 	New bool `json:"new,omitempty"`
 	// Missing counts the successful collections in a row without this check.
 	Missing int `json:"missing,omitempty"`
+	// Removable: the check was last reported as one of a removable medium.
+	Removable bool `json:"removable,omitempty"`
 }
 
 // VanishedCheck is a check of the inventory missing from the last collections.

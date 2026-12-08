@@ -33,7 +33,12 @@ type simDisk struct {
 	total          float64 // bytes
 	pct, amp       float64 // usage in % and its daily swing
 	grow           float64 // percentage points per day since the demo started (storage forecast)
+	usb            bool    // a USB disk: attached for the first minutes of the demo, then unplugged
 }
+
+// usbPlugged is how long after the demo start a USB disk stays attached (it is in the
+// inventory then, and absent afterwards).
+const usbPlugged = 2 * 60
 
 type simService struct {
 	display string
@@ -101,7 +106,8 @@ func demoAgents(now time.Time) []*simAgent {
 			cpuModel: "Intel(R) Xeon(R) Silver 4314 CPU @ 2.40GHz", cores: 4, threads: 4, memGB: 8,
 			cpuBase: 9, cpuAmp: 6, memBase: 64, memAmp: 5,
 			disks: []simDisk{{mount: "C:", fs: "NTFS", total: 80 * gib, pct: 61, amp: 0.3},
-				{mount: "E:", fs: "NTFS", total: 2048 * gib, pct: 72, amp: 1.5, grow: 1.1}},
+				{mount: "E:", fs: "NTFS", total: 2048 * gib, pct: 72, amp: 1.5, grow: 1.1},
+				{mount: "F:", fs: "NTFS", total: 4096 * gib, pct: 38, amp: 0.2, usb: true}},
 			iface: "Ethernet0", rxBase: 1.2e6, txBase: 2.8e6, services: []string{"Spooler"},
 			known: map[string]simService{"Spooler": {"Druckwarteschlange", false}, "LanmanServer": {"Server", true},
 				"W32Time": {"Windows-Zeitgeber", true}, "VeeamBackupSvc": {"Veeam Backup Service", true},
@@ -452,11 +458,17 @@ func (a *simAgent) checks(c *core.Core, t int64, services []string) []model.Chec
 	}
 
 	for i, d := range a.disks {
+		if d.usb && t > a.ref+usbPlugged {
+			continue
+		}
 		p := round2(clamp(d.pct+d.amp*a.wave(t, 4+float64(i))+d.grow*float64(t-a.ref)/86400, 0, 100))
 		used := math.Round(d.total * p / 100)
 		f := map[string]string{"Dateisystem": d.fs}
 		if d.dev != "" {
 			f["Gerät"] = d.dev
+		}
+		if d.usb {
+			f["Wechseldatenträger"] = "USB"
 		}
 		out = append(out, model.Check{Key: "disk:" + d.mount, Name: "Festplatte " + d.mount, Group: agDisks, State: model.StateOK,
 			Message: fmt.Sprintf("%s belegt, %s von %s frei", pct(p), humanBytes(d.total-used), humanBytes(d.total)),
@@ -464,7 +476,7 @@ func (a *simAgent) checks(c *core.Core, t int64, services []string) []model.Chec
 				{Name: "disk.usage", Instance: d.mount, Value: p, Unit: "%"},
 				{Name: "disk.used", Instance: d.mount, Value: used, Unit: "B"},
 				{Name: "disk.total", Instance: d.mount, Value: d.total, Unit: "B"},
-			}, Facts: f})
+			}, Facts: f, Removable: d.usb})
 	}
 
 	rx := round2(math.Max(a.rxBase*(1+0.7*a.wave(t, 6)), 0))

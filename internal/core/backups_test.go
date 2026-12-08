@@ -80,7 +80,7 @@ func TestPBSOnBackupPage(t *testing.T) {
 	if len(ov.Servers) != 1 || ov.Servers[0].Version != "3.4.2" || ov.Servers[0].State != model.StateOK {
 		t.Fatalf("servers: %+v", ov.Servers)
 	}
-	if len(ov.Storages) != 2 || ov.Storages[0].Name != "backup" || ov.Storages[1].State != model.StateWarn {
+	if len(ov.Storages) != 3 || ov.Storages[0].Name != "backup" || ov.Storages[1].State != model.StateWarn || !ov.Storages[2].Absent {
 		t.Fatalf("storages: %+v", ov.Storages)
 	}
 	kinds := map[string]int{}

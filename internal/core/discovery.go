@@ -14,7 +14,8 @@ import (
 // alerting) until a rule matches them or they are accepted. Keys of the inventory missing
 // from vanishAfter successful collections in a row are vanished until they come back or are
 // removed. The synthetic check "discovery" (Dienste-Inventur) is warn while there is
-// something to decide, so nothing appears or disappears unnoticed.
+// something to decide, so nothing appears or disappears unnoticed. Removable media (USB disks)
+// do not vanish: while one is missing its check stays as absent (absentChecks).
 
 const (
 	vanishAfter   = 2    // successful collections in a row without a key before it counts as vanished
@@ -35,20 +36,26 @@ func inventoryKey(k string) bool {
 }
 
 // reindex rebuilds the set of new keys and the vanished list from the inventory.
-func (rt *devState) reindex() {
+func (rt *devState) reindex(d model.Device) {
 	rt.newKeys = map[string]bool{}
 	for _, it := range rt.st.Inventory {
 		if it.New {
 			rt.newKeys[it.Key] = true
 		}
 	}
-	rt.st.Vanished = vanishedOf(rt.st.Inventory)
+	rt.st.Vanished = vanishedOf(d, rt.st.Inventory)
 }
 
-func vanishedOf(inv []model.InventoryItem) []model.VanishedCheck {
+// vanished reports whether an inventory item counts as vanished: missing long enough and no
+// removable medium (those stay as absent checks).
+func vanished(d model.Device, it model.InventoryItem) bool {
+	return it.Missing >= vanishAfter && d.AbsentMode(it.Key, it.Removable) == ""
+}
+
+func vanishedOf(d model.Device, inv []model.InventoryItem) []model.VanishedCheck {
 	var out []model.VanishedCheck
 	for _, it := range inv {
-		if it.Missing >= vanishAfter {
+		if vanished(d, it) {
 			out = append(out, model.VanishedCheck{Key: it.Key, Name: it.Name, Group: it.Group, Last: it.Last})
 		}
 	}
@@ -85,7 +92,7 @@ func discover(d model.Device, rt *devState, checks []model.Check, now int64) {
 			continue // stored by an older version
 		}
 		if ch, ok := seen[it.Key]; ok {
-			it.Name, it.Group, it.Last, it.Missing = ch.Name, ch.Group, now, 0
+			it.Name, it.Group, it.Last, it.Missing, it.Removable = ch.Name, ch.Group, now, 0, ch.Removable
 		} else if rt.acceptUnseen {
 			continue // the selection changed: what is gone now was deselected, not lost
 		} else {
@@ -107,7 +114,7 @@ func discover(d model.Device, rt *devState, checks []model.Check, now int64) {
 		}
 		have[ch.Key] = true
 		inv = append(inv, model.InventoryItem{Key: ch.Key, Name: ch.Name, Group: ch.Group, First: now, Last: now,
-			New: !first && !rt.acceptUnseen && !decided(ch.Key)})
+			New: !first && !rt.acceptUnseen && !decided(ch.Key), Removable: ch.Removable})
 	}
 	rt.acceptUnseen = false
 	if len(inv) > maxInventory {
@@ -116,7 +123,7 @@ func discover(d model.Device, rt *devState, checks []model.Check, now int64) {
 		inv = inv[:maxInventory]
 	}
 	rt.st.Inventory = inv
-	rt.reindex()
+	rt.reindex(d)
 }
 
 // acceptRuled clears the new mark of checks a rule (or AutoAccept) decides now. Caller
@@ -130,12 +137,12 @@ func acceptRuled(d model.Device, rt *devState) {
 		}
 	}
 	if changed {
-		rt.reindex()
+		rt.reindex(d)
 	}
 }
 
 // discoveryCheck is the synthetic inventory check; false while the device has no inventory.
-func discoveryCheck(rt *devState) (model.Check, bool) {
+func discoveryCheck(d model.Device, rt *devState) (model.Check, bool) {
 	inv := rt.st.Inventory
 	if len(inv) == 0 {
 		return model.Check{}, false
@@ -145,7 +152,7 @@ func discoveryCheck(rt *devState) (model.Check, bool) {
 		switch {
 		case it.New:
 			news = append(news, it.Name)
-		case it.Missing >= vanishAfter:
+		case vanished(d, it):
 			gone = append(gone, it.Name)
 		}
 	}
@@ -183,7 +190,7 @@ func nameList(names []string) string {
 // refreshDiscovery re-evaluates the discovery check in checks after the inventory changed
 // without a collection (accept, remove, rules). Caller holds c.mu.
 func (c *Core) refreshDiscovery(d model.Device, rt *devState, checks []model.CheckStatus, now int64) []model.CheckStatus {
-	ch, ok := discoveryCheck(rt)
+	ch, ok := discoveryCheck(d, rt)
 	i := slices.IndexFunc(checks, func(cs model.CheckStatus) bool { return cs.Key == model.DiscoveryKey })
 	if !ok || i < 0 {
 		return checks // switched off by a rule, or not collected yet: the next collection adds it
@@ -215,7 +222,7 @@ func (c *Core) Discovery(id string, accept, remove []string) (int, int, error) {
 	var nAcc, nRm int
 	inv := make([]model.InventoryItem, 0, len(rt.st.Inventory))
 	for _, it := range rt.st.Inventory {
-		if rm[it.Key] && it.Missing >= vanishAfter {
+		if rm[it.Key] && vanished(d, it) {
 			nRm++
 			continue
 		}
@@ -229,7 +236,7 @@ func (c *Core) Discovery(id string, accept, remove []string) (int, int, error) {
 		return 0, 0, nil
 	}
 	rt.st.Inventory = inv
-	rt.reindex()
+	rt.reindex(d)
 	now := c.Now().Unix()
 	checks := reapplyRules(d, rt, rt.st.Checks, now)
 	c.finish(d, rt, c.refreshDiscovery(d, rt, checks, now), now)
@@ -241,4 +248,34 @@ func (c *Core) Discovery(id string, accept, remove []string) (int, int, error) {
 		c.Event("info", name, "Verschwundene Dienste entfernt", plural(nRm, "Dienst", "Dienste")+" aus der Inventur entfernt.", nil, false)
 	}
 	return nAcc, nRm, nil
+}
+
+// withAbsent completes a successful collection (after discover) with the removable media that
+// are not attached: a missing removable check of the inventory stays as an absent check, and
+// every absent check (also those the collector reports, like an unmounted PBS datastore) gets
+// the state its absence means: ok, or warn when the device says so (Device.AbsentMode).
+// Caller holds c.mu.
+func (c *Core) withAbsent(d model.Device, rt *devState, checks []model.Check) []model.Check {
+	for _, it := range rt.st.Inventory {
+		if it.Missing == 0 || it.New || d.AbsentMode(it.Key, it.Removable) == "" {
+			continue
+		}
+		checks = append(slices.Clip(checks), model.Check{Key: it.Key, Name: it.Name, Group: it.Group,
+			Removable: it.Removable, Absent: true, Message: "Nicht angesteckt – zuletzt gesehen " + c.fmtTime(it.Last)})
+	}
+	for i, ch := range checks {
+		if ch.Absent {
+			checks[i].State = absentState(d, ch)
+		}
+	}
+	return checks
+}
+
+// absentState is the state of an absent check: warn when its absence is to be reported, ok
+// otherwise.
+func absentState(d model.Device, ch model.Check) string {
+	if d.AbsentMode(ch.Key, ch.Removable) == model.AbsentWarn {
+		return model.StateWarn
+	}
+	return model.StateOK
 }

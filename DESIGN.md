@@ -120,7 +120,7 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
 | agent | `cpu` | CPU | System |
 | agent | `mem` | Arbeitsspeicher | System |
 | agent | `swap` | Auslagerung | System |
-| agent | `disk:<mount>` | Festplatte <mount> (`C:` on Windows) | Festplatten |
+| agent | `disk:<mount>` | Festplatte <mount> (`C:` on Windows) | Festplatten; `removable` and fact Wechseldatenträger ("USB" / "ja") for a removable medium: Linux – the sysfs path of the block device (`/sys/class/block/<dev>`) runs through a USB bus, or the disk's `removable` flag is 1; Windows – drive letters only, `IOCTL_STORAGE_QUERY_PROPERTY` bus type USB or `GetDriveType` removable (see "Removable media") |
 | agent | `if:<name>` | Netzwerk <name> | Netzwerk |
 | agent | `svc:<name>` | Dienst <display name> | Dienste |
 | agent | `services` | Dienste | Dienste (Windows: service list could not be read, unknown) |
@@ -157,7 +157,7 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
 | veeam | `veeam:job:<id>` | job name | Jobs: last result (Failed crit, Warning warn, Success/None ok), facts Typ, Ziel, Objekte, Letzter/Nächster Lauf, Ergebnis; a scheduled run more than 2 h overdue (not running) = warn "Geplanter Lauf … nicht gestartet"; disabled = ok without metrics; metric `job.age` (h, instance job name, no threshold); `runs`: the newest 10 finished sessions of the job of the last 35 days (`GET /api/v1/sessions`, read every 10 min, child sessions left out; Success ok, Warning warn, Failed crit, None unknown; with the result message) |
 | veeam | `veeam:repo:<id>` | "Repository <name>" | Repositories: `storage.usage/used/total` (instance name); capacity 0 (object storage) = ok without metrics |
 | pbs | `pbs:server` | Backup-Server | version (`GET /version`) |
-| pbs | `pbs:ds:<store>` | "Datastore <store>" | `storage.usage/used/total` (instance store; forecast by the core like every storage, PBS's own `estimated-full-date` is not used – it lies in the past when the usage is flat or shrinking); facts Sicherungsgruppen, Sicherungen; `error` or total 0 = unknown |
+| pbs | `pbs:ds:<store>` | "Datastore <store>" | `storage.usage/used/total` (instance store; forecast by the core like every storage, PBS's own `estimated-full-date` is not used – it lies in the past when the usage is flat or shrinking); facts Sicherungsgruppen, Sicherungen; `error` or total 0 = unknown. A removable datastore (PBS 3.3+, `mount-status` mounted / notmounted) is `removable` with fact Wechseldatenträger; notmounted = `absent`, message "Nicht angesteckt – Wechsel-Datastore nicht eingehängt", no metrics, its snapshots are not listed (see "Removable media") |
 | pbs | `pbs:verify:<store>` | "Verifizierung <store>" | newest snapshot of a group with verification `failed` = crit (lists the groups); facts Gruppen, Nicht verifiziert, Fehlgeschlagen |
 | pbs | `pbs:group:<store>:<ns>/<type>/<id>` | "[ns: ]type/id comment" | newest snapshot per group: `backup.age` (h) for `host` groups (threshold 30/54), `group.age` (h, display only) for vm/ct, `backup.size`; instance `<store>:[ns: ]type/id`; facts Datastore, Namespace, Sicherungen, Letzte Sicherung, Größe, Verifiziert, Ziel |
 | redfish | `rf:system` | Server | System: manufacturer, model, serial, SKU, BIOS, controller firmware, Redfish version, Gesamtzustand; PowerState Off = crit; a HealthRollup Warning/Critical worse than every other check decides ("Gesamtzustand laut Controller") |
@@ -379,6 +379,16 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
    version (setting `version`) and a new agent version make the next collection the baseline as well (an update
    brings new checks, it does not discover them) (events "Neue
    Dienste übernommen" / "Verschwundene Dienste entfernt"). Inventory ≤ 5000 keys per device.
+9. Removable media (`model.Device.AbsentMode`, `withAbsent` in `core/discovery.go`): a collector marks a check of a
+   removable medium `removable` (agent: USB disks, PBS: removable datastores); the inventory keeps the flag
+   (`InventoryItem.removable`). `Device.Removable` (`[{match, absent}]`, match like a check rule, absent `ok` or
+   `warn`, default `ok`; validation `removable.N.match` / `removable.N.absent`, ≤ 200) marks further checks as removable
+   or sets what the absence means; a detected one without a rule counts as `ok`. While the medium is not
+   attached the check is `absent`: the core adds a check for every non-new removable inventory key missing from
+   the current collection (name and group from the inventory, message "Nicht angesteckt – zuletzt gesehen …", no
+   metrics, no forecast) and gives every absent check (also the PBS ones) the state ok, or warn for `warn` (an
+   alert that ends when the medium is back). Removable keys never count as vanished (discovery check, vanished
+   list, `Discovery` remove); `SaveDevice` re-indexes the inventory and re-states absent checks at once.
 
 ## Attached agents and devices (one device, several sources)
 
@@ -826,7 +836,7 @@ Authenticated:
   first – `{device_id, device, group, type, check_key, name, kind: guest|tasks|job|group|pbsjob|verify|log, age (h,
   backup.age, group.age or job.age), last, size, target, next, result,
   job_type, state, acked, mode, message (threshold reason first)}`; storages = `veeam:repo:*`, `pbs:ds:*` `{device_id, device,
-  check_key, name, usage, used, total, state, message}`.
+  check_key, name, usage, used, total, state, message, absent}`.
 - `GET /api/expiry` → `{rows:[ExpiryRow]}`: every check with `cert.days` or `domain.days` (and domain checks
   without a date) and every check with `forecast.days` ≤ 90 (kind storage, the smallest one), soonest first –
   `{device_id, device, group, check_key, name, kind: cert|domain|storage, days (null = unknown), until (storage:
@@ -1019,7 +1029,7 @@ Protection ending in 20 days), a Securepoint UTM `demo-securepoint` (10.0.0.250,
 master, two IPsec tunnels, three subnet pairs, WireGuard peers, license 120 days), a UniFi Dream Machine Pro `demo-udm` on `fakeunifi` (group Netzwerk: 5 devices, AP "AP Lager" offline, 5 cameras –
 "Lager" disconnected, "Parkplatz" not recording –, 89 % recording storage), a Microsoft 365 tenant `demo-m365` on `fakegraph` (group Cloud; Entra Connect, an unverified domain, Entra ID P1 in its grace period, a Copilot trial ending in 9 days, an app secret expiring in 12 days, one expired 3 days ago, an Exchange Online incident), a Dell iDRAC `demo-idrac` on `fakeredfish` (PowerEdge R650: power supply 2 without input, redundancy lost,
 an SSD predicting failure), a Proxmox Backup Server `demo-pbs` on `fakepbs` (datastores backup
-and offsite – offsite full in 18 days –, a namespace, a VM group whose newest snapshot failed verification, a
+and offsite – offsite full in 18 days –, a removable datastore usb-wechsel that is not mounted, a namespace, a VM group whose newest snapshot failed verification, a
 9-day-old host backup, a failed sync job, a prune job with warnings), guest backups on the shared storage "backup" (VM 106 in no job),
 the network scan is simulated (`fake/netscan.go`: the demo servers and SNMP devices as already monitored, plus an
 HPE iLO, printers with and without SNMP, a Windows PC and SQL server, a Synology without SNMP, an APC UPS, a UniFi
@@ -1030,7 +1040,7 @@ fine, from the branch office DC03 failing for 3 hours with error 1722 –, plus 
 runs Hyper-V via `hyperv.Checks`: a replicated DC, erp01 with a 12-day-old checkpoint, sql02 with a replication
 warning, print01 off although it starts with the host, an off test VM; one with high disk
 usage, one with a stopped service; web01 runs Docker via `docker.Checks`: Nextcloud and Paperless Compose stacks, Uptime Kuma,
-a Paperless webserver restarted twice in the last hour and a finished one-off certbot container; rules: `updates` quiet on db01, `disk:/boot*` off on web01) reporting through
+a Paperless webserver restarted twice in the last hour and a finished one-off certbot container; rules: `updates` quiet on db01, `disk:/boot*` off on web01; fs01 has a USB disk F: that is attached for the first 2 minutes after the demo start and absent then) reporting through
 `core.IngestReport` every 30 s (the Windows ones with update history: fs01 last installed 47 days ago with a
 failed update; and with event logs evaluated by the real rules (`fake/events.go`): dc01 failed logons below the
 limit and a locked account, fs01 a crashed "Windows Search" service plus DCOM 10016 and Schannel noise), and a net device "Webseite" with HTTP, TCP, ping and two domain checks against local httptest
@@ -1149,12 +1159,14 @@ gets a new VM 108 "build01" and loses CT 203 "proxy", so the discovery sections 
   (service stopped, SMART FAILED, pool degraded, …). The other metrics' explanations are folded below.
   Reasons leave out a "node/device" instance the check name already holds ("Platte sdc (pve3)").
 - Check page `/devices/<id>/checks/<key>`: every card and table row (incl. each switch port) opens it. Header
-  with back link (attached agent: the parent, sub line "über Agent <name>"), mode menu and "Jetzt prüfen"; current value; one chart
+  with back link (attached agent: the parent, sub line "über Agent <name>"), mode menu, for disks the menu "Fest eingebaut" /
+  "Wechseldatenträger" / "Wechseldatenträger – Fehlen melden" (`Device.Removable`) and "Jetzt prüfen"; current value; one chart
   per metric of the check (pairs like rx/tx and used/total share one) for 1 h … 1 y via `/series` + `/metrics`
   (fill levels with a forecast continue as a dashed line, see "Storage forecast"; not in a zoomed window);
   charts here and on the device's chart tab zoom by dragging over them (mouse/pen, not touch), "+"/"−" or a
   double click; while zoomed the bar offers earlier/later (half a window), zoom out (double span), "Zurück"
   (zoom history, back to the preset) and "Zeitraum …" (from/to as dates); zoomed windows are not persisted
-  and not refreshed;
+  and not refreshed; a check without any stored series (states only, a medium never attached) has no
+  section "Verlauf" (it appears with the first stored values);
   values and facts; effective thresholds; alert history (`/api/alerts?device=<id>&state=all`, filtered by key).
 - Device types in the UI: Proxmox VE, Agent, SNMP, Netzwerk, "USV (NUT)".

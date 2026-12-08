@@ -2053,6 +2053,13 @@ PAGES["/devices/:id"] = async (el, token) => {
         discoveryRun(b, "accept", uids, `${uids.length} ${uids.length === 1 ? "Dienst wird" : "Dienste werden"} jetzt überwacht.`);
       });
       qsa("[data-remove]", body).forEach((b) => b.onclick = () => discoveryRun(b, "remove", [b.dataset.remove], "Aus der Inventur entfernt."));
+      // a vanished disk is a removable medium: it stays, as "nicht angesteckt", without alarm
+      qsa("[data-removable]", body).forEach((b) => b.onclick = () => run(b, async () => {
+        const { dev, key } = parseUid(b.dataset.removable, id);
+        wantFocus = "svq";
+        await saveDevice((cur) => { cur.removable = setRemovable(cur.removable || [], key, "ok", false); }, dev);
+        await reload();
+      }, "Als Wechseldatenträger markiert – fehlt er, gibt es keinen Alarm."));
       qsa("[data-remove-all]", body).forEach((b) => b.onclick = () => {
         const uids = (st.vanished || []).map(ckUid);
         discoveryRun(b, "remove", uids, `${uids.length} ${uids.length === 1 ? "Dienst" : "Dienste"} aus der Inventur entfernt.`);
@@ -2341,6 +2348,25 @@ function setExactRule(rules, key, mode) {
   const rest = (rules || []).filter((r) => r.match !== key);
   return ruleMode(rest, key) === mode ? rest : [...rest, { match: key, mode }];
 }
+// ---------- removable media (USB disks), see model.Device.AbsentMode ----------
+// absentMode: what it means when the medium of a check is not attached – "ok" (normal, no alarm),
+// "warn", or "" (no removable medium: a missing check vanishes). detected: the device reports it
+// as removable (a USB disk of an agent, a removable PBS datastore).
+const absentMode = (list, key, detected) => { const r = ruleFor(list, key); return r ? (r.absent === "warn" ? "warn" : "ok") : detected ? "ok" : ""; };
+// setRemovable sets it for one check; the exact entry is dropped when patterns or the detection give it anyway.
+function setRemovable(list, key, mode, detected) {
+  const rest = (list || []).filter((r) => r.match !== key);
+  return !mode || absentMode(rest, key, detected) === mode ? rest : [...rest, { match: key, absent: mode }];
+}
+const ABSENT_MODES = [
+  ["", "Fest eingebaut", "disk", "Fehlt der Datenträger, meldet die Dienste-Inventur ihn als verschwunden"],
+  ["ok", "Wechseldatenträger", "usb", "Nicht angesteckt ist normal: kein Alarm"],
+  ["warn", "Wechseldatenträger – Fehlen melden", "bell", "Nicht angesteckt: Warnung, bis er wieder da ist"],
+];
+const ABSENT_SHORT = { "": "Fest eingebaut", ok: "Wechseldatenträger", warn: "Wechseldatenträger · Fehlen melden" };
+// removableCheck: checks that can be a removable medium – disks of agents and what a device reports as removable.
+const removableCheck = (dv, key, c) => !!(c && c.removable) || (dv.type === "agent" && key.startsWith("disk:"));
+
 // groupPlan derives rules for all checks of a group: one pattern per key family ("snmp:if:*"),
 // as short as possible without matching keys outside the group; keys without a family get exact rules.
 function groupPlan(keys, outside) {
@@ -2428,8 +2454,9 @@ function closeModeMenu(focus = true) {
   m.btn.setAttribute("aria-expanded", "false");
   if (focus && m.btn.isConnected) m.btn.focus();
 }
-// modeMenu opens the Überwachen / Nur anzeigen / Ausblenden menu at btn; onPick(mode) runs after it closed.
-function modeMenu(btn, { title, current, hint = "", onPick }) {
+// modeMenu opens the Überwachen / Nur anzeigen / Ausblenden menu (or other options: [value, label,
+// icon, description]) at btn; onPick(value) runs after it closed.
+function modeMenu(btn, { title, current, hint = "", onPick, options = RULE_MODES }) {
   const again = modeMenuOpen && modeMenuOpen.btn === btn;
   closeModeMenu(false);
   if (again) return;
@@ -2440,7 +2467,7 @@ function modeMenu(btn, { title, current, hint = "", onPick }) {
   el.setAttribute("aria-label", title);
   if (hint) el.setAttribute("aria-describedby", hid);
   el.innerHTML = `<div class="mm-title" aria-hidden="true">${esc(title)}</div>
-    ${RULE_MODES.map(([m, l, ic, sub]) => `<button type="button" role="menuitemradio" tabindex="-1" aria-checked="${m === current}" data-m="${m}">${icon(ic)}<span class="mm-l"><b>${esc(l)}</b><small>${esc(sub)}</small></span>${m === current ? icon("check", "mm-on") : ""}</button>`).join("")}
+    ${options.map(([m, l, ic, sub]) => `<button type="button" role="menuitemradio" tabindex="-1" aria-checked="${m === current}" data-m="${m}">${icon(ic)}<span class="mm-l"><b>${esc(l)}</b><small>${esc(sub)}</small></span>${m === current ? icon("check", "mm-on") : ""}</button>`).join("")}
     ${hint ? `<div class="mm-hint" id="${hid}">${hint}</div>` : ""}`;
   document.body.appendChild(el);
   const items = qsa('[role="menuitemradio"]', el);
@@ -2519,6 +2546,7 @@ const MUTED_TITLE = { warn: "Wäre Warnung", crit: "Wäre kritisch" };
 // ckPill: state pill of a check; quiet checks show "Nur Anzeige" instead.
 const ckPill = (c, dot = true) => (isNew(c) ? `<span class="pill blue" title="Neu gefunden – noch nicht übernommen, löst keinen Alarm aus">Neu</span>`
   : isQuiet(c) ? `<span class="pill" title="Nur Anzeige – dieser Check löst keinen Alarm aus">Nur Anzeige</span>`
+  : c.absent && c.state === "ok" ? `<span class="pill" title="Wechseldatenträger nicht angesteckt – kein Alarm">Nicht angesteckt</span>`
   : c.acked ? `<span class="pill green" title="${esc((STATES[c.state] || STATES.unknown)[0])} – quittiert: zählt als OK, bis es schlimmer wird">${dot ? '<span class="d"></span>' : ""}Quittiert</span>` : statePill(c.state, dot));
 // reasonHTML: the reason of a check; for a quiet check that would be warn/crit dimmed with a dot.
 function reasonHTML(c, fallback = "") {
@@ -2540,7 +2568,7 @@ function modeBtn(c) {
   return ackBtn(c) + `<button class="ib sm-ib ck-mode ${q ? "quiet" : ""}" type="button" data-mode-key="${esc(ckUid(c))}" data-fk="m:${esc(ckUid(c))}" aria-haspopup="menu" aria-expanded="false" title="Überwachung: ${isNew(c) ? "neu, noch nicht entschieden" : q ? "nur anzeigen" : "überwachen"}" aria-label="Überwachung von ${esc(c.name)} einstellen">${icon("eye")}</button>`;
 }
 // cardTone: colour of a check card, its left bar and its sparkline.
-const cardTone = (c) => (isQuiet(c) ? "quiet" : c.acked ? "ok" : ["ok", "warn", "crit"].includes(c.state) ? c.state : "unknown");
+const cardTone = (c) => (isQuiet(c) || (c.absent && c.state === "ok") ? "quiet" : c.acked ? "ok" : ["ok", "warn", "crit"].includes(c.state) ? c.state : "unknown");
 
 // checkPath is the URL of the check page; ":" stays readable, "/" is encoded.
 const checkPath = (devId, key) => `/devices/${enc(devId)}/checks/${enc(key).replace(/%3A/gi, ":")}`;
@@ -2672,6 +2700,8 @@ function cardValue(c) {
   const v = (n) => mval(c, n), has = (n) => isNum(v(n));
   const sp = (n, n2) => ({ names: n2 ? [n, n2] : [n], inst: instOf(c, n) });
   const fa = c.facts || {};
+  // a removable medium that is not attached ("Nicht angesteckt – zuletzt gesehen 14:05")
+  if (c.absent) return { word: true, text: "Nicht angesteckt", sub: String(c.msg || "").replace(/^Nicht angesteckt( – )?/, "") };
   // Firewalls: gateways show their latency, tunnels, HA, services and licenses their state
   if (c.key.startsWith("opn:gw:")) {
     const [head, ...rest] = String(c.msg || "").split(" · ");
@@ -3132,7 +3162,7 @@ function svcVanishedRow(v, own) {
     <td class="sv-name"><a class="row-main" href="${checkPath(devId, v.key)}" data-go data-fk="r:${esc(uid)}">${esc(v.name || v.key)}</a></td>
     <td class="sv-sum"><span>zuletzt gesehen <span title="${esc(fmtTime(v.last, true))}">${esc(fmtAgo(v.last))}</span></span><span class="sv-dot"> · </span><span class="mono t-sub">${esc(v.key)}</span></td>
     <td class="spark-cell"></td><td class="sv-since"></td>
-    <td class="act"><button class="btn gray sm" type="button" data-remove="${esc(uid)}" data-fk="rm:${esc(uid)}" aria-label="${esc(v.name || v.key)} aus der Inventur entfernen">${icon("trash")} Entfernen</button></td></tr>`;
+    <td class="act"><div class="flex nowrap">${v.key.startsWith("disk:") ? `<button class="btn gray sm" type="button" data-removable="${esc(uid)}" data-fk="usb:${esc(uid)}" title="Ein Wechseldatenträger (USB-Festplatte) darf fehlen: kein Alarm, solange er nicht angesteckt ist" aria-label="${esc(v.name || v.key)} ist ein Wechseldatenträger">${icon("usb")} Wechseldatenträger</button>` : ""}<button class="btn gray sm" type="button" data-remove="${esc(uid)}" data-fk="rm:${esc(uid)}" aria-label="${esc(v.name || v.key)} aus der Inventur entfernen">${icon("trash")} Entfernen</button></div></td></tr>`;
 }
 // svcRows: the rows of a section under group headings ("System 5"), each heading with a checkbox for its group.
 function svcRows(list, rowFn, selectable) {
@@ -4170,7 +4200,8 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     <div class="chart-bar ckd-bar"><h2 class="ckd-h">Alarmverlauf</h2><span class="muted small">Wann dieser Check auffällig war</span></div>
     <div data-hist>${loadingPanel()}</div>`;
   const head = qs("[data-head]", el), charts = qs("[data-charts]", el), info = qs("[data-ch-info]", el);
-  const win = chartWindow(qs(".chart-bar", el), range, () => loadCharts(), (k) => lsSet(rk, k));
+  const chartBar = qs(".chart-bar", el);
+  const win = chartWindow(chartBar, range, () => loadCharts(), (k) => lsSet(rk, k));
   const factsBox = qs("[data-facts]", el), thrBox = qs("[data-thr]", el), hist = qs("[data-hist]", el), explBox = qs("[data-explain]", el);
   // drawExplain: "Was bedeutet das?" – needs the thresholds (settings) to know which value is bad.
   const drawExplain = () => {
@@ -4201,6 +4232,17 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
       await reload();
     } finally { busy--; }
   }, "Gespeichert.");
+  // saveRemovable changes the device's removable media the same way
+  const saveRemovable = (btn, fn) => run(btn, async () => {
+    busy++;
+    try {
+      const cur = (await GET(`/api/devices/${enc(id)}`)).device;
+      cur.removable = fn(cur.removable || []);
+      const r = await PUT(`/api/devices/${enc(id)}`, cur);
+      data.device.removable = r && Array.isArray(r.removable) ? r.removable : cur.removable;
+      await reload();
+    } finally { busy--; }
+  }, "Gespeichert.");
 
   const drawHead = () => {
     const dv = data.device, par = data.parent || null, { c, hidden, name: hName, group: hGroup, pending } = check();
@@ -4215,6 +4257,9 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     const mode = ruleMode(dv.rules || [], key);
     const modeL = c && isNew(c) ? "Neu – entscheiden" : RULE_MODE_SHORT[mode];
     const modeB = c && key !== REACH_KEY ? `<button class="btn gray ck-mode${isQuiet(c) ? " quiet" : ""}" type="button" data-ck-mode data-fk="mode" aria-haspopup="menu" aria-expanded="false" aria-label="Überwachung: ${esc(modeL)} – ändern">${icon(c && isNew(c) ? "sparkles" : mode === "quiet" ? "eye" : "bell")} ${esc(modeL)}</button>` : "";
+    // disks: fixed or removable (a removable medium may be missing without an alarm)
+    const detected = !!(c && c.removable), absM = absentMode(dv.removable || [], key, detected);
+    const remB = removableCheck(dv, key, c) ? `<button class="btn gray" type="button" data-ck-removable data-fk="removable" aria-haspopup="menu" aria-expanded="false" aria-label="Datenträger: ${esc(ABSENT_SHORT[absM])} – ändern">${icon(absM ? "usb" : "disk")} ${esc(ABSENT_SHORT[absM])}</button>` : "";
     const pillH = c ? ckPill(c) : hidden ? pill("Ausgeblendet") : pill("Nicht vorhanden");
     // the open alert of this check: "Quittieren" stops reminders until it gets worse
     const alert = (data.alerts || []).find((a) => !a.ended && a.check_key === key && a.device_id === id);
@@ -4225,9 +4270,10 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
       const v = cardValue(c), tone = cardTone(c), msg = reasonText(c);
       const val = v.rxtx ? `<span class="svc-rx"><span aria-hidden="true">↓</span> ${esc(fmtVal(v.rxtx[0], "B/s"))}<span class="sr-only"> empfangen</span></span><span class="svc-tx"><span aria-hidden="true">↑</span> ${esc(fmtVal(v.rxtx[1], "B/s"))}<span class="sr-only"> gesendet</span></span>` : esc(v.text);
       top = `<div class="panel ckd-now st-${tone}"><div class="ckd-main"><div class="svc-val${v.rxtx ? " rxtx" : v.word ? " word" : ""}">${val}</div>${v.sub ? `<div class="svc-sec">${esc(v.sub)}</div>` : ""}</div>
-        ${msg || (isQuiet(c) && MUTED_TITLE[c.muted]) || c.pending ? `<div class="ckd-msg">${reasonHTML(c)}${pendingTag(c)}${c.reason && c.msg && c.reason !== c.msg ? `<div class="t-sub">${esc(c.msg)}</div>` : ""}</div>` : ""}
+        ${(msg && !c.absent) || (isQuiet(c) && MUTED_TITLE[c.muted]) || c.pending ? `<div class="ckd-msg">${reasonHTML(c)}${pendingTag(c)}${c.reason && c.msg && c.reason !== c.msg ? `<div class="t-sub">${esc(c.msg)}</div>` : ""}</div>` : ""}
         ${ackInfo}
-        ${isNew(c) ? `<div class="t-sub">Neu gefunden: Werte werden aufgezeichnet, Alarme gibt es erst, wenn der Check übernommen ist.</div>` : isQuiet(c) ? `<div class="t-sub">Nur Anzeige: Werte werden aufgezeichnet, der Check löst keinen Alarm aus.</div>` : ""}</div>`;
+        ${isNew(c) ? `<div class="t-sub">Neu gefunden: Werte werden aufgezeichnet, Alarme gibt es erst, wenn der Check übernommen ist.</div>` : isQuiet(c) ? `<div class="t-sub">Nur Anzeige: Werte werden aufgezeichnet, der Check löst keinen Alarm aus.</div>` : ""}
+        ${c.absent ? `<div class="t-sub">Wechseldatenträger nicht angesteckt: keine Werte, ${absM === "warn" ? "Warnung, bis er wieder angesteckt ist" : "kein Alarm"}. Sobald er wieder da ist, wird er überwacht wie zuvor.</div>` : ""}</div>`;
     } else if (hidden) {
       top = callout("", "Ausgeblendet", pending ? "Der Check erscheint mit der nächsten Abfrage wieder." : "Dieser Check wird durch eine Regel verworfen – es werden keine neuen Werte gespeichert. Der bisherige Verlauf steht unten.",
         pending ? "" : `<button class="btn gray sm" type="button" data-unhide data-fk="unhide">${icon("eye")} Wieder anzeigen</button>`);
@@ -4236,7 +4282,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     }
     const ae = document.activeElement, fk = ae && head.contains(ae) ? ae.getAttribute("data-fk") : null;
     head.innerHTML = pageHead(`${esc(name)} ${pillH}`, sub,
-      `${ackB}${modeB}<button class="btn gray" type="button" data-poll data-fk="poll" ${dv.enabled === false ? "disabled" : ""}>${icon("refresh")} Jetzt prüfen</button>`, back) + top;
+      `${ackB}${remB}${modeB}<button class="btn gray" type="button" data-poll data-fk="poll" ${dv.enabled === false ? "disabled" : ""}>${icon("refresh")} Jetzt prüfen</button>`, back) + top;
     if (fk) { const n = qs(`[data-fk="${CSS.escape(fk)}"]`, head); if (n) n.focus({ preventScroll: true }); }
     qs("[data-poll]", head).onclick = (e) => run(e.currentTarget, async () => {
       const r = await POST(`/api/devices/${enc(id)}/poll`);
@@ -4254,6 +4300,13 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     };
     const ub = qs("[data-unhide]", head);
     if (ub) ub.onclick = () => saveRules(ub, (rs) => setExactRule(rs, key, "alert"));
+    const rb = qs("[data-ck-removable]", head);
+    if (rb) rb.onclick = () => {
+      const list = data.device.removable || [], r = ruleFor(list, key);
+      const hint = detected ? "Vom Gerät als Wechseldatenträger erkannt." : r && r.match !== key ? `Zurzeit durch das Muster <code>${esc(r.match)}</code>.` : "";
+      modeMenu(rb, { title: name, current: absM, hint, options: detected ? ABSENT_MODES.slice(1) : ABSENT_MODES,
+        onPick: (mo) => saveRemovable(rb, (l) => setRemovable(l, key, mo, detected)) });
+    };
     const ab = qs("[data-ack-alert]", head);
     if (ab) ab.onclick = () => ackDialog([ab.dataset.ackAlert], (check().c || {}).name || key, async () => {
       state.ovAt = 0;
@@ -4357,10 +4410,11 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
       series = pickSeries(await deviceSeries(id));
       if (!series.length && first) series = pickSeries(await deviceSeries(id, 0));
       if (!alive() || my !== seq) return;
+      // a check without any stored values has no chart: the section "Verlauf" is left out
+      // (it appears once values are stored – the page refresh loads the charts again)
+      chartBar.hidden = charts.hidden = !series.length;
       if (!series.length) {
-        cache = null; info.textContent = "";
-        const { c } = check();
-        charts.innerHTML = empty("Noch keine Messwerte", c && (c.metrics || []).length ? "Die ersten Werte erscheinen nach der nächsten Abfrage." : "Dieser Check meldet nur einen Zustand, keine Messwerte. Wann er auffällig war, zeigt der Alarmverlauf.", "", "chart");
+        cache = null; info.textContent = ""; charts.innerHTML = "";
         return;
       }
       charts.classList.add("loading");
@@ -4810,7 +4864,7 @@ PAGES["/backups"] = async (el, token) => {
       (stores.length ? `<div class="panel flush mt"><div class="panel-head" style="padding:16px 16px 0"><div class="panel-title">Sicherungsziele</div></div><div class="table-wrap"><table class="resp bak-store"><thead><tr><th>Ziel</th><th>Server</th><th>Belegung</th><th>Frei</th></tr></thead><tbody>
         ${stores.map((s) => `<tr class="dt-row" data-href="${checkPath(s.device_id, s.check_key)}"><td data-l="Ziel"><a class="t-main" href="${checkPath(s.device_id, s.check_key)}" data-go>${esc(s.name)}</a>${s.state !== "ok" ? ` ${statePill(s.state)}` : ""}</td>
           <td data-l="Server">${esc(s.device)}</td>
-          <td data-l="Belegung" class="bak-bar">${s.usage != null ? pctBar(s.usage) : '<span class="muted">unbekannt</span>'}</td>
+          <td data-l="Belegung" class="bak-bar">${s.usage != null ? pctBar(s.usage) : s.absent ? '<span class="muted">nicht angesteckt</span>' : '<span class="muted">unbekannt</span>'}</td>
           <td data-l="Frei" class="small nowrap">${s.total != null && s.used != null ? `${esc(fmtBytes(Math.max(0, s.total - s.used)))} von ${esc(fmtBytes(s.total))}` : '<span class="muted">—</span>'}</td></tr>`).join("")}
         </tbody></table></div></div>` : "") +
       `<div class="panel flush mt"><div class="panel-head" style="padding:16px 16px 0"><div class="panel-title">Backup-Server</div><div class="actions"><button class="btn sm gray" type="button" data-bs-add="pbs">${icon("plus")} PBS</button><button class="btn sm gray" type="button" data-bs-add="veeam">${icon("plus")} Veeam</button></div></div>

@@ -98,11 +98,28 @@ func TestCollect(t *testing.T) {
 		}
 	}
 
+	// a removable datastore whose disk is not attached: absent, no snapshot checks
+	if u := m["pbs:ds:usb-wechsel"]; !u.Removable || !u.Absent || u.State != model.StateOK || len(u.Metrics) != 0 || !strings.HasPrefix(u.Message, "Nicht angesteckt") {
+		t.Errorf("unplugged datastore %+v", u)
+	}
+	if _, ok := m["pbs:verify:usb-wechsel"]; ok {
+		t.Error("an unplugged datastore has no verification check")
+	}
+	if b := m["pbs:ds:backup"]; b.Removable || b.Absent {
+		t.Errorf("fixed datastore %+v", b)
+	}
+
 	// a second poll sees a changed task; snapshots come from the cache
 	srv.SetTaskStatus("syncjob", "backup:offsite:s-nightly", "OK")
+	srv.SetPlugged("usb-wechsel", true)
 	checks, err = c.Collect(context.Background(), d)
 	if err != nil || byKey(checks)["pbs:task:syncjob:backup:offsite:s-nightly"].State != model.StateOK {
 		t.Fatalf("second poll: %v", err)
+	}
+	if u := byKey(checks)["pbs:ds:usb-wechsel"]; !u.Removable || u.Absent || u.Facts["Wechseldatenträger"] != "ja" {
+		t.Errorf("plugged datastore %+v", u)
+	} else if v, ok := metric(u, "storage.usage"); !ok || v < 34 || v > 35 {
+		t.Errorf("plugged datastore usage %+v", u)
 	}
 }
 
@@ -130,7 +147,7 @@ func TestErrors(t *testing.T) {
 		t.Errorf("fingerprint: %v", err)
 	}
 	res, err := Test(context.Background(), srv.Host(), srv.Config())
-	if err != nil || res.Version != "3.4.2" || strings.Join(res.Datastores, ",") != "backup,offsite" {
+	if err != nil || res.Version != "3.4.2" || strings.Join(res.Datastores, ",") != "backup,offsite,usb-wechsel" {
 		t.Errorf("test %+v %v", res, err)
 	}
 }

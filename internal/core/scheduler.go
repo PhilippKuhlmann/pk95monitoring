@@ -223,7 +223,8 @@ func (c *Core) applyPoll(id string, collected []model.Check, cerr error, nets []
 	}
 	if cerr == nil && d.Type != model.TypeNet && d.Type != model.TypeAgent {
 		discover(d, rt, collected, now)
-		if dc, ok := discoveryCheck(rt); ok {
+		collected = c.withAbsent(d, rt, collected)
+		if dc, ok := discoveryCheck(d, rt); ok {
 			collected = append(slices.Clip(collected), dc)
 		}
 	}

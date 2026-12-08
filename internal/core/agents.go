@@ -234,7 +234,8 @@ func (c *Core) IngestReport(deviceID string, rep model.AgentReport) (model.Agent
 			rt.acceptUnseen = true
 		}
 		discover(d, rt, checks, now)
-		if dc, ok := discoveryCheck(rt); ok {
+		checks = c.withAbsent(d, rt, checks)
+		if dc, ok := discoveryCheck(d, rt); ok {
 			checks = append(checks, dc)
 		}
 	}

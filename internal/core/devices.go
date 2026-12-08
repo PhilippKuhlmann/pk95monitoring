@@ -154,6 +154,7 @@ func (c *Core) SaveDevice(d model.Device) (model.Device, map[string]string, erro
 		rt.acceptUnseen = true
 	}
 	acceptRuled(d, rt)
+	rt.reindex(d) // removable media changed: vanished or absent
 	checks = reapplyRules(d, rt, checks, now)
 	checks = c.refreshDiscovery(d, rt, checks, now)
 	if len(rt.st.Checks) > 0 || old != nil {
@@ -374,6 +375,7 @@ func (c *Core) validateDevice(d *model.Device, old *model.Device) map[string]str
 		d.Rules = []model.CheckRule{}
 	}
 	validateRules(d.Rules, errs)
+	validateRemovable(d.Removable, errs)
 	c.validateParent(d, old, errs)
 	return errs
 }

@@ -318,6 +318,11 @@ func diskChecks(ctx context.Context) []model.Check {
 		if p.Device != "" && p.Device != mount {
 			facts["Gerät"] = p.Device
 		}
+		// a removable medium (USB disk) may be missing: the core keeps its check as absent
+		removable := diskRemovable(p.Device, mount)
+		if removable != "" {
+			facts["Wechseldatenträger"] = removable
+		}
 		out = append(out, model.Check{
 			Key: "disk:" + mount, Name: "Festplatte " + mount, Group: groupDisks, State: model.StateOK,
 			Message: fmt.Sprintf("%s belegt, %s von %s frei", pct(u.UsedPercent), humanBytes(float64(u.Free)), humanBytes(float64(u.Total))),
@@ -326,7 +331,7 @@ func diskChecks(ctx context.Context) []model.Check {
 				{Name: "disk.used", Instance: mount, Value: float64(u.Used), Unit: "B"},
 				{Name: "disk.total", Instance: mount, Value: float64(u.Total), Unit: "B"},
 			},
-			Facts: facts,
+			Facts: facts, Removable: removable != "",
 		})
 	}
 	return out

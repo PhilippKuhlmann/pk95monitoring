@@ -645,7 +645,9 @@ proxmox-backup-manager acl update / Audit --auth-id 'pk95mon@pbs!monitoring'
 - **Datastores:** Belegung, frei und gesamt (85 / 95 %) und die Speicherprognose wie bei jedem Speicher (siehe
   [Speicherprognose](#speicherprognose)): voll in weniger als 30 Tagen ist eine Warnung, in weniger als 7 Tagen
   kritisch. Die eigene Schätzung des Backup-Servers wird nicht verwendet – sie liegt nach Prune und Garbage
-  Collection oft in der Vergangenheit.
+  Collection oft in der Vergangenheit. Ein Wechsel-Datastore (USB-Festplatte), dessen Platte nicht angesteckt ist,
+  steht als „Nicht angesteckt“ da, ohne Alarm – oder mit Warnung, wenn du das so einstellst (siehe
+  [Wechseldatenträger](#wechseldatenträger-usb-festplatten)).
 - **Verifizierung:** ist die neueste Sicherung einer Gruppe bei der Verifizierung durchgefallen, ist das kritisch –
   sie lässt sich womöglich nicht wiederherstellen.
 - **Sicherungsgruppen:** neueste Sicherung je Gruppe (auch in Namespaces) mit Alter, Größe und Anzahl.
@@ -707,6 +709,22 @@ Eine Regel nennt einen Check-Schlüssel (`snmp:if:Gi1/0/1`) oder ein Muster mit 
 - **Switch:** Alle Ports überwachen, aber Ports dürfen offline gehen – das ist der Standard. Für Ports, deren
   Ausfall zählt, „Alarm bei Link-Ausfall“ in der SNMP-Konfiguration wählen; unwichtige Ports (z. B.
   `snmp:if:vlan*`) bei Bedarf ausblenden.
+
+### Wechseldatenträger (USB-Festplatten)
+
+Eine USB-Festplatte, die gewechselt oder nur zeitweise angesteckt wird, ist ein **Wechseldatenträger**: Ist sie
+angesteckt, wird sie überwacht wie jede Festplatte (Belegung, Prognose). Fehlt sie, bleibt sie mit „Nicht
+angesteckt – zuletzt gesehen …“ in der Liste stehen, ohne Werte und **ohne Alarm**. Steckt sie wieder, geht es
+weiter wie zuvor.
+
+- **Automatisch erkannt:** Festplatten am USB-Anschluss (Agent unter Linux und Windows) und Wechsel-Datastores
+  eines Proxmox Backup Servers (ab PBS 3.3). Sie tragen „Wechseldatenträger“ in den Details.
+- **Von Hand:** Auf der Seite einer Festplatte oben „Fest eingebaut“ → **Wechseldatenträger** wählen – oder in der
+  Liste „Verschwunden“ direkt **Wechseldatenträger** anklicken. Ohne diese Einstellung meldet die
+  Dienste-Inventur eine fehlende Festplatte als verschwunden.
+- **Fehlen melden:** Soll eine fehlende Platte doch auffallen (z. B. die Sicherungsplatte, die immer stecken
+  muss), „Wechseldatenträger – Fehlen melden“ wählen: Solange sie fehlt, ist der Check eine Warnung mit Alarm;
+  er endet, sobald sie wieder angesteckt ist.
 
 ## Speicherprognose
 

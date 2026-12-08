@@ -201,7 +201,15 @@ type dsUsage struct {
 	Used  num    `json:"used"`
 	Avail num    `json:"avail"`
 	Error string `json:"error"`
+	// MountStatus (PBS 3.3+) is "mounted" or "notmounted" for a removable datastore (USB
+	// disk), "nonremovable" (or missing) otherwise.
+	MountStatus string `json:"mount-status"`
 }
+
+const (
+	mounted    = "mounted"
+	notMounted = "notmounted"
+)
 
 type snapshot struct {
 	NS           string `json:"-"`
@@ -292,6 +300,9 @@ func (c *Collector) snapshots(ctx context.Context, devID string, st *devState, u
 	}
 	out := map[string][]snapshot{}
 	for _, u := range usage {
+		if u.MountStatus == notMounted {
+			continue // its snapshots are on the disk that is not attached
+		}
 		path := "/admin/datastore/" + url.PathEscape(u.Store)
 		namespaces := []string{""}
 		var nsList []struct {
@@ -367,8 +378,17 @@ func round2(v float64) float64 { return float64(int(v*100+0.5)) / 100 }
 
 // datastoreCheck is "pbs:ds:<store>": fill level (storage.*). PBS's own "estimated-full-date" is
 // not used: the core forecasts storage.usage from its history like every storage (forecast.days).
+// A removable datastore (USB disk) is Removable; while its disk is not attached it is Absent and
+// the core decides what that means (model.Device.AbsentMode).
 func datastoreCheck(u dsUsage, snaps []snapshot) model.Check {
 	ch := model.Check{Key: "pbs:ds:" + u.Store, Name: "Datastore " + u.Store, Group: "Datastores", State: model.StateOK, Facts: map[string]string{}}
+	if u.MountStatus == mounted || u.MountStatus == notMounted {
+		ch.Removable, ch.Facts["Wechseldatenträger"] = true, "ja"
+	}
+	if u.MountStatus == notMounted {
+		ch.Absent, ch.Message = true, "Nicht angesteckt – Wechsel-Datastore nicht eingehängt"
+		return ch
+	}
 	if u.Error != "" {
 		ch.State, ch.Message = model.StateUnknown, "Datastore nicht lesbar: "+u.Error
 		return ch

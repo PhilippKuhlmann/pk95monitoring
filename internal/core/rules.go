@@ -119,6 +119,13 @@ func reapplyRules(d model.Device, rt *devState, checks []model.CheckStatus, now 
 			continue
 		}
 		before := cs.State
+		if cs.Absent {
+			cs.Native = absentState(d, cs.Check)
+			cs.State, cs.Muted, cs.Reason = cs.Native, "", ""
+			if cs.Native == model.StateWarn {
+				cs.Reason = cs.Message
+			}
+		}
 		cs = applyMode(cs, mode)
 		if cs.State != before {
 			cs.Since = now
@@ -171,6 +178,37 @@ func validateRules(list []model.CheckRule, errs map[string]string) {
 		}
 		if !slices.Contains([]string{model.ModeAlert, model.ModeQuiet, model.ModeOff}, r.Mode) {
 			errs[key("mode")] = "Überwachen, Nur anzeigen oder Ausblenden auswählen."
+		}
+	}
+}
+
+// validateRemovable checks the removable media of a device (key or pattern, what the absence
+// means); an empty Absent is AbsentOK.
+func validateRemovable(list []model.RemovableRule, errs map[string]string) {
+	if len(list) > maxRules {
+		errs["removable"] = fmt.Sprintf("Höchstens %d Wechseldatenträger pro Gerät.", maxRules)
+	}
+	seen := map[string]bool{}
+	for i := range list {
+		r := &list[i]
+		key := func(f string) string { return fmt.Sprintf("removable.%d.%s", i, f) }
+		r.Match = strings.TrimSpace(r.Match)
+		switch {
+		case r.Match == "" || r.Match == reachKey:
+			errs[key("match")] = "Check oder Muster angeben."
+		case len([]rune(r.Match)) > maxRuleMatch:
+			errs[key("match")] = fmt.Sprintf("Höchstens %d Zeichen.", maxRuleMatch)
+		case strings.ContainsAny(r.Match, "\n\r\t"):
+			errs[key("match")] = "Keine Zeilenumbrüche oder Tabulatoren."
+		case seen[r.Match]:
+			errs[key("match")] = "Doppelt."
+		}
+		seen[r.Match] = true
+		if r.Absent == "" {
+			r.Absent = model.AbsentOK
+		}
+		if r.Absent != model.AbsentOK && r.Absent != model.AbsentWarn {
+			errs[key("absent")] = "Kein Alarm oder Warnung auswählen."
 		}
 	}
 }

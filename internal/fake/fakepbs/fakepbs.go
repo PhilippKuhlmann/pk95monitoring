@@ -32,6 +32,8 @@ type Store struct {
 	FullInDays        int
 	Namespaces        []string // besides the root namespace
 	Error             string
+	// Removable is a removable datastore (USB disk); Unplugged: its disk is not attached.
+	Removable, Unplugged bool
 }
 
 // Snapshot is a simulated snapshot; times are relative to the last full hour.
@@ -66,6 +68,7 @@ func New() *Server {
 	s.stores = []Store{
 		{Name: "backup", TotalGiB: 7450, UsedGiB: 5120, FullInDays: 120, Namespaces: []string{"kunde-a"}},
 		{Name: "offsite", TotalGiB: 3725, UsedGiB: 3390, FullInDays: 18},
+		{Name: "usb-wechsel", TotalGiB: 1863, UsedGiB: 640, Removable: true, Unplugged: true},
 	}
 	day := 24 * time.Hour
 	for _, g := range []struct {
@@ -167,6 +170,17 @@ func (s *Server) Config() model.PBSConfig {
 	return model.PBSConfig{Port: s.Port(), TokenID: TokenID, Secret: Secret, Fingerprint: s.Fingerprint()}
 }
 
+// SetPlugged attaches (true) or detaches the disk of a removable datastore.
+func (s *Server) SetPlugged(store string, plugged bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.stores {
+		if s.stores[i].Name == store {
+			s.stores[i].Unplugged = !plugged
+		}
+	}
+}
+
 // SetTaskStatus sets the status of the newest finished task of a job (type and ID).
 func (s *Server) SetTaskStatus(typ, id, status string) {
 	s.mu.Lock()
@@ -204,8 +218,15 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	case path == "/status/datastore-usage":
 		out := []map[string]any{}
 		for _, st := range s.stores {
+			if st.Unplugged {
+				out = append(out, map[string]any{"store": st.Name, "mount-status": "notmounted"})
+				continue
+			}
 			m := map[string]any{"store": st.Name, "total": int64(st.TotalGiB * gib), "used": int64(st.UsedGiB * gib),
-				"avail": int64((st.TotalGiB - st.UsedGiB) * gib), "gc-status": map[string]any{}}
+				"avail": int64((st.TotalGiB - st.UsedGiB) * gib), "gc-status": map[string]any{}, "mount-status": "nonremovable"}
+			if st.Removable {
+				m["mount-status"] = "mounted"
+			}
 			if st.FullInDays > 0 {
 				m["estimated-full-date"] = hour.Add(time.Duration(st.FullInDays) * 24 * time.Hour).Unix()
 			}
@@ -246,6 +267,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		if st == nil {
 			writeJSON(w, http.StatusNotFound, map[string]any{"data": nil, "message": "no such datastore '" + name + "'"})
+			return
+		}
+		if st.Unplugged {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"data": nil, "message": "datastore '" + name + "' is not mounted"})
 			return
 		}
 		switch sub {
