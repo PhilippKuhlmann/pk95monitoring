@@ -1046,6 +1046,9 @@ gets a new VM 108 "build01" and loses CT 203 "proxy", so the discovery sections 
 
 ## Web UI notes
 
+- Auto-refresh (`every`: dashboard 15 s, device page and lists 30–60 s) waits while a mouse button or finger is
+  down or a dialog is open and retries every second: a redraw between press and release would replace the button
+  and swallow the click (a dashboard "Quittieren" that never reached the server).
 - Discovery on the device page (list view): sections "Neu gefunden" (new checks, "Alle übernehmen", checkboxes
   with the bulk bar – Überwachen accepts, Nur anzeigen / Ausblenden set rules and accept) and "Verschwunden"
   ("Entfernen" / "Alle entfernen") come first. The mode menu of a new check has no current mode; a pick also

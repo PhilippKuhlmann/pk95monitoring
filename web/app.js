@@ -694,11 +694,18 @@ async function render() {
   catch (e) { if (token === pageToken) el.innerHTML = pageHead("Fehler") + callout("red", "Die Seite konnte nicht geladen werden", esc(e.message)); }
 }
 
-// every re-runs fn every ms while the page is shown (stops on navigation via pageToken).
+// every re-runs fn every ms while the page is shown (stops on navigation via pageToken). A refresh
+// waits while a mouse button or finger is down or a dialog is open: redrawing the page then would
+// swallow the click (the button pressed is replaced before it is released).
+let pointerHeld = false;
+addEventListener("pointerdown", () => { pointerHeld = true; }, true);
+for (const t of ["pointerup", "pointercancel", "blur"]) addEventListener(t, () => { pointerHeld = false; }, true);
+const refreshPaused = () => pointerHeld || !!document.querySelector("dialog[open]");
 function every(ms, token, fn) {
   if (token !== pageToken) return;
   const tick = async () => {
     if (token !== pageToken) return;
+    if (refreshPaused()) { pageTimer = setTimeout(tick, 1000); return; }
     try { await fn(); } catch (e) { /* keep last view */ }
     if (token === pageToken) pageTimer = setTimeout(tick, ms);
   };
