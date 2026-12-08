@@ -197,7 +197,7 @@ func (c *Core) refreshDiscovery(d model.Device, rt *devState, checks []model.Che
 	}
 	prev := map[string]model.CheckStatus{model.DiscoveryKey: checks[i]}
 	checks = slices.Clone(checks)
-	checks[i] = c.evaluate(d, rt, prev, ch, now, c.Settings().Thresholds)
+	checks[i] = c.evaluate(d, rt, prev, ch, now, c.Settings().SharedThresholds(d))
 	return checks
 }
 

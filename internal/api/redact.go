@@ -171,13 +171,14 @@ type centralOut struct {
 
 // settingsOut is GET /api/settings (and the answer of PUT).
 type settingsOut struct {
-	General    core.GeneralSettings `json:"general"`
-	Notify     notifyOut            `json:"notify"`
-	Thresholds []model.Threshold    `json:"thresholds"`
-	Defaults   []model.Threshold    `json:"defaults"`
-	Central    centralOut           `json:"central"`
-	Agent      core.AgentSettings   `json:"agent"`
-	Report     core.ReportSettings  `json:"report"`
+	General    core.GeneralSettings    `json:"general"`
+	Notify     notifyOut               `json:"notify"`
+	Thresholds []model.Threshold       `json:"thresholds"`
+	Profiles   []core.ThresholdProfile `json:"threshold_profiles"`
+	Defaults   []model.Threshold       `json:"defaults"`
+	Central    centralOut              `json:"central"`
+	Agent      core.AgentSettings      `json:"agent"`
+	Report     core.ReportSettings     `json:"report"`
 }
 
 func redactSettings(s core.Settings) settingsOut {
@@ -189,6 +190,7 @@ func redactSettings(s core.Settings) settingsOut {
 		General:    s.General,
 		Notify:     redactNotify(s.Notify),
 		Thresholds: th,
+		Profiles:   s.Profiles,
 		Defaults:   model.DefaultThresholds(),
 		Central:    centralOut{Enabled: s.Central.Enabled, URL: s.Central.URL, HasToken: s.Central.Token != "", Interval: s.Central.Interval},
 		Agent:      s.Agent,
@@ -198,7 +200,8 @@ func redactSettings(s core.Settings) settingsOut {
 
 // mergeSettings applies a PUT /api/settings body to the current settings. Every section is
 // optional: a missing (or null) section stays unchanged, keys missing inside a section keep
-// their value, and "thresholds": [] resets the global thresholds to the defaults. Empty
+// their value, "thresholds": [] resets the global thresholds to the defaults and
+// "threshold_profiles" replaces the whole list of profiles. Empty
 // secrets are passed on as "", which core treats as "keep the stored one".
 func mergeSettings(cur core.Settings, body []byte) (core.Settings, error) {
 	var in map[string]json.RawMessage
@@ -225,6 +228,13 @@ func mergeSettings(cur core.Settings, body []byte) (core.Settings, error) {
 			return cur, fmt.Errorf("thresholds: %w", err)
 		}
 		cur.Thresholds = th
+	}
+	if raw, ok := present("threshold_profiles"); ok {
+		ps := []core.ThresholdProfile{}
+		if err := json.Unmarshal(raw, &ps); err != nil {
+			return cur, fmt.Errorf("threshold_profiles: %w", err)
+		}
+		cur.Profiles = ps
 	}
 	if raw, ok := present("central"); ok {
 		if err := json.Unmarshal(raw, &cur.Central); err != nil {

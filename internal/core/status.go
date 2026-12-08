@@ -313,8 +313,10 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 				continue
 			}
 			if oa == nil {
+				// with a notification delay the alert is shown at once, but notified only when
+				// it is still open after the delay (releaseHeld)
 				a := model.Alert{DeviceID: d.ID, DeviceName: name, CheckKey: cs.Key, CheckName: cs.Name,
-					Severity: cs.State, Message: body, Started: now}
+					Severity: cs.State, Message: body, Started: now, Held: c.Settings().General.NotifyDelayMin > 0}
 				id, err := c.St.OpenAlert(a)
 				if err != nil {
 					log.Printf("open alert: %v", err)
@@ -325,7 +327,9 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 				c.open[k] = oa
 				det := c.alertDetails(d, rt, cs, "")
 				c.Event(sevName(cs.State), name, title, body, det, false)
-				c.notifyAlert(oa, d, c.message(sevName(cs.State), name, title, body, det), sevName(cs.State), false)
+				if !a.Held {
+					c.notifyAlert(oa, d, c.message(sevName(cs.State), name, title, body, det), sevName(cs.State), false)
+				}
 				continue
 			}
 			if oa.a.Severity == cs.State {
@@ -347,10 +351,12 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 						oa.a.AckedBy, oa.a.AckedAt, oa.a.AckUntil, oa.a.AckNote = "", 0, 0, ""
 					}
 				}
-				oa.notified, oa.peak = now, model.Worst(oa.peak, cs.State)
 				det := c.alertDetails(d, rt, cs, "")
 				c.Event(sevName(cs.State), name, title, body, det, false)
-				c.notifyAlert(oa, d, c.message(sevName(cs.State), name, title, body, det), sevName(cs.State), false)
+				if !oa.a.Held { // a held alert is notified with its worst state when the delay is over
+					oa.notified, oa.peak = now, model.Worst(oa.peak, cs.State)
+					c.notifyAlert(oa, d, c.message(sevName(cs.State), name, title, body, det), sevName(cs.State), false)
+				}
 			} else {
 				c.Event("info", name, title, body, c.alertDetails(d, rt, cs, ""), false)
 			}
@@ -380,7 +386,7 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 			// "Wieder OK", even when the alert went back to warn before it closed.
 			det := c.alertDetails(d, rt, cs, "ok")
 			c.Event("info", name, title, body, det, false)
-			if muted == "" { // fixed during maintenance: logged, not notified
+			if muted == "" && !oa.a.Held { // fixed during maintenance or within the delay: logged, not notified
 				c.notifyAlert(oa, d, c.message("info", name, title, body, det), sevName(model.Worst(oa.peak, oa.a.Severity)), true)
 			}
 			continue
@@ -470,6 +476,48 @@ func (c *Core) expireAcks() {
 	}
 }
 
+// releaseHeld notifies the held alerts whose notification delay is over (at the state they
+// have then). One acknowledged meanwhile is released without a notification; during a
+// maintenance it waits.
+func (c *Core) releaseHeld() {
+	delay := int64(c.Settings().General.NotifyDelayMin) * 60
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.Now().Unix()
+	for _, oa := range c.open {
+		if !oa.a.Held || (now-oa.a.Started < delay && oa.a.AckedBy == "") {
+			continue
+		}
+		d, ok := c.devices[oa.a.DeviceID]
+		if !ok || muteReason(d, now) != "" {
+			continue
+		}
+		if err := c.St.ReleaseAlert(oa.a.ID); err != nil {
+			log.Printf("release alert: %v", err)
+			continue
+		}
+		oa.a.Held = false
+		if oa.a.AckedBy != "" {
+			continue
+		}
+		oa.notified, oa.peak = now, oa.a.Severity
+		rt := c.rt[d.ID]
+		cs := model.CheckStatus{Check: model.Check{Key: oa.a.CheckKey, Name: oa.a.CheckName, State: oa.a.Severity, Message: oa.a.Message}}
+		if rt != nil {
+			for _, x := range rt.st.Checks {
+				if x.Key == oa.a.CheckKey {
+					cs = x
+				}
+			}
+		} else {
+			rt = &devState{}
+		}
+		name := c.displayName(d)
+		title := fmt.Sprintf("%s: %s – %s", stateWord(oa.a.Severity), name, oa.a.CheckName)
+		c.notifyAlert(oa, d, c.message(sevName(oa.a.Severity), name, title, oa.a.Message, c.alertDetails(d, rt, cs, "")), sevName(oa.a.Severity), false)
+	}
+}
+
 // renotify repeats the notification of open, unacknowledged alerts every RenotifyHours.
 func (c *Core) renotify() {
 	hours := c.Settings().General.RenotifyHours
@@ -484,7 +532,7 @@ func (c *Core) renotify() {
 	now := c.Now().Unix()
 	for _, oa := range c.open {
 		d, ok := c.devices[oa.a.DeviceID]
-		if !ok || oa.a.AckedBy != "" || muteReason(d, now) != "" || now-oa.notified < int64(hours)*3600 {
+		if !ok || oa.a.Held || oa.a.AckedBy != "" || muteReason(d, now) != "" || now-oa.notified < int64(hours)*3600 {
 			continue
 		}
 		oa.notified = now

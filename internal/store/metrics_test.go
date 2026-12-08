@@ -732,6 +732,7 @@ func TestMigrateNetCheckSeries(t *testing.T) {
 	for _, q := range []string{
 		`INSERT INTO series (device_id, name, instance, unit, check_key) VALUES ('d1', 'ping.rtt', '', 'ms', 'net:aaaaaa')`,
 		`INSERT INTO series (device_id, name, instance, unit, check_key) VALUES ('d1', 'disk.usage', '/', '%', 'disk:/')`,
+		`ALTER TABLE alerts DROP COLUMN held`, // a version 2 database has no later columns
 		`PRAGMA user_version = 2`,
 	} {
 		if _, err := s.db.Exec(q); err != nil {

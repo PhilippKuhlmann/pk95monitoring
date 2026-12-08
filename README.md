@@ -809,8 +809,19 @@ Agents) nur intern.
 ## Schwellwerte und Alarme
 
 Jeder Check hat einen Zustand: OK, Warnung, Kritisch oder Unbekannt. Gemessene Werte werden mit Schwellwerten
-verglichen; Reihenfolge: Gerät mit Instanz (z. B. `disk.usage:/var`) → Gerät → Einstellungen mit Instanz →
-Einstellungen → Standard.
+verglichen; Reihenfolge: Gerät mit Instanz (z. B. `disk.usage:/var`) → Gerät → Profil des Geräts mit Instanz →
+Profil → alle Geräte mit Instanz → alle Geräte → Standard.
+
+Alles dazu steht im Menü **Schwellwerte**:
+
+- **Alle Geräte:** gelten für jedes Gerät, solange weder das Gerät noch sein Profil einen eigenen Wert hat.
+- **Profile:** Schwellwerte für Gruppen von Geräten, z. B. „Server“ und „Clients“ – unabhängig von den Ordnern,
+  also auch über Standorte hinweg. Jedes Gerät hat höchstens ein Profil; zuordnen kannst du es dort („Geräte
+  zuordnen“, mit Suche) oder am Gerät unter Einstellungen („Schwellwert-Profil“). Wird ein Profil gelöscht, folgen
+  seine Geräte wieder den Werten für alle Geräte.
+- **Eigene Werte einzelner Geräte:** listet alle Schwellwerte, die an einem Gerät eingetragen sind. Mit
+  **Übernehmen** verschiebst du einen davon zu allen Geräten oder in ein Profil – das Gerät folgt danach dem
+  gemeinsamen Wert. Auf der Seite eines Checks steht, woher eine Grenze kommt („Gilt aus“).
 
 | Wert | Warnung | Kritisch | Hysterese |
 |---|---|---|---|
@@ -827,13 +838,18 @@ Einstellungen → Standard.
 | `poe.usage` – PoE-Budget eines Switches | ≥ 85 % | ≥ 95 % | sofort |
 | `updates.security` – Sicherheitsupdates | ≥ 1 | – | sofort |
 
+- **Vorschau:** Unter jedem Schwellwert (Menü **Schwellwerte** und am Gerät unter Einstellungen) zeigt ein
+  Diagramm den Verlauf des Messwerts – global die höchsten (bei „unterhalb“ die niedrigsten) 8 Messreihen aller
+  Geräte, am Gerät die eigenen – mit den eingetragenen Grenzen als Linien und farbigen Bereichen. Darunter steht,
+  welche Messreihe im Zeitraum (24 Stunden, 7 oder 30 Tage) Warnung oder Kritisch erreicht hätte. Sind beide
+  Felder leer, ist der geltende Standard eingezeichnet. Den Messwert wählst du in einer Liste mit Suche.
 - **Hysterese:** Ein Schwellwert schlägt erst nach der angegebenen Zahl schlechter Werte in Folge an; zurück auf
   OK geht es sofort. Zustände der Geräte selbst (Dienst gestoppt, VM aus, Port down) gelten sofort.
 - **Erreichbarkeit:** Schlägt die Abfrage zweimal in Folge fehl, ist das Gerät kritisch. Ein Agent gilt als
   ausgefallen, wenn er sich `max(3 × Intervall, 180 s)` nicht meldet.
 - **Alarme:** Wird ein Check Warnung oder Kritisch, öffnet sich ein Alarm mit Benachrichtigung; steigt er auf
   Kritisch, kommt eine weitere. Zurück auf OK schließt den Alarm („Wieder OK“). Offene, nicht quittierte Alarme
-  können alle N Stunden erneut melden (Einstellungen → Allgemein). Quittieren geht in der Übersicht, unter
+  können alle N Stunden erneut melden (Menü Schwellwerte → Benachrichtigung). Quittieren geht in der Übersicht, unter
   *Alarme*, auf der Seite eines Checks und direkt auf der Geräteseite (Haken neben dem Auge, in Kacheln und Liste):
   bis es schlimmer wird oder für eine Zeit (1 Tag, 1 Woche, 30 Tage, bis Datum und Uhrzeit), mit Notiz. Läuft die
   Zeit ab, ist der Alarm wieder offen und meldet sich; wird es vorher schlimmer (Warnung → Kritisch), sofort.
@@ -851,6 +867,12 @@ kritische Alarme) und „Testnachricht senden“:
 - **Telegram:** Bot bei @BotFather anlegen (`/newbot`), dem Bot schreiben oder ihn in die Gruppe aufnehmen, dann
   „Chat-ID ermitteln“.
 - **ntfy**, **Gotify** oder **Webhook (JSON)** mit URL und optionalem Token.
+
+**Erst nach einer Wartezeit benachrichtigen** (Menü **Schwellwerte** → „Benachrichtigen erst nach (Min.)“): Ein
+Alarm erscheint sofort auf der Übersicht und unter Alarme, die Nachricht geht aber erst raus, wenn er nach dieser
+Zeit noch offen ist – dann mit dem Zustand, den er da hat. Ist das Problem vorher behoben (z. B. ein kurzer
+Neustart) oder der Alarm quittiert, kommt gar keine Nachricht, auch kein „Wieder OK“. 0 = sofort (Standard).
+Dort steht auch „Erneut benachrichtigen nach (Std.)“.
 
 **Benachrichtigungsregeln** (darunter): Ohne Regel geht jeder Alarm an alle eingeschalteten Wege. Mit Regeln
 entscheiden nur sie – je Regel:

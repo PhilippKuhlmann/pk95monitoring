@@ -128,6 +128,10 @@ ALTER TABLE alerts ADD COLUMN ack_note  TEXT    NOT NULL DEFAULT '';
 	`
 UPDATE series SET instance = substr(check_key, 5) WHERE check_key LIKE 'net:%' AND instance = '';
 `,
+	// alerts whose notification waits for the notification delay (core: settings.general.notify_delay_min)
+	`
+ALTER TABLE alerts ADD COLUMN held INTEGER NOT NULL DEFAULT 0;
+`,
 }
 
 // ErrNotFound is returned when an object does not exist.

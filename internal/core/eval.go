@@ -150,7 +150,8 @@ func metricUnit(m model.Metric) string {
 }
 
 // findThreshold picks the threshold of a metric: device with instance > device by name >
-// global with instance > global by name > model.DefaultThresholds. A Disabled hit means
+// profile with instance > profile by name > global with instance > global by name >
+// model.DefaultThresholds (each list with instance before by name). A Disabled hit means
 // "no threshold".
 func findThreshold(m model.Metric, lists ...[]model.Threshold) (model.Threshold, bool) {
 	for _, list := range lists {
@@ -238,13 +239,15 @@ func thresholdsOf(ch model.Check, lists ...[]model.Threshold) thrResult {
 // evaluate turns a fresh check into its effective status: thresholds with hysteresis
 // (Count consecutive bad values, back to ok immediately), then worst(native, thresholds),
 // then the check mode (a quiet check shows ok and keeps the bad state in Muted).
-func (c *Core) evaluate(d model.Device, rt *devState, prev map[string]model.CheckStatus, ch model.Check, now int64, global []model.Threshold) model.CheckStatus {
+// shared are the threshold lists after the device's own (Settings.SharedThresholds).
+func (c *Core) evaluate(d model.Device, rt *devState, prev map[string]model.CheckStatus, ch model.Check, now int64, shared [][]model.Threshold) model.CheckStatus {
 	ch = c.withForecast(d.ID, ch, now)
 	native := ch.State
 	if model.Rank(native) == 1 || native == "" {
 		native = model.StateUnknown
 	}
-	tr := thresholdsOf(ch, d.Thresholds, global, model.DefaultThresholds())
+	lists := append(append([][]model.Threshold{d.Thresholds}, shared...), model.DefaultThresholds())
+	tr := thresholdsOf(ch, lists...)
 	p, had := prev[ch.Key]
 	prevThr := rt.thr[ch.Key]
 	if prevThr == "" {

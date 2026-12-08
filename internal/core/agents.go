@@ -283,10 +283,10 @@ func (c *Core) IngestReport(deviceID string, rep model.AgentReport) (model.Agent
 		for _, cs := range rt.st.Checks {
 			prev[cs.Key] = cs
 		}
-		global := c.Settings().Thresholds
-		out := []model.CheckStatus{c.evaluate(d, rt, prev, reachCheck(model.StateOK, "Agent meldet sich"), now, global)}
+		shared := c.Settings().SharedThresholds(d)
+		out := []model.CheckStatus{c.evaluate(d, rt, prev, reachCheck(model.StateOK, "Agent meldet sich"), now, shared)}
 		for _, ch := range checks {
-			out = append(out, c.evaluate(d, rt, prev, ch, now, global))
+			out = append(out, c.evaluate(d, rt, prev, ch, now, shared))
 		}
 		for _, cs := range rt.st.Checks {
 			if strings.HasPrefix(cs.Key, "net:") {

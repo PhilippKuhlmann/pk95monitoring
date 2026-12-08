@@ -92,6 +92,9 @@ type Device struct {
 	Checks []NetCheck `json:"checks"`
 	// Thresholds override the global defaults for this device.
 	Thresholds []Threshold `json:"thresholds"`
+	// ThresholdProfile is the ID of the threshold profile (core.ThresholdProfile) of the device:
+	// its thresholds apply between the device's own and the global ones. "" = none.
+	ThresholdProfile string `json:"threshold_profile,omitempty"`
 	// Rules choose per check what is monitored: alert (default), quiet (shown, no alerts) or off.
 	Rules []CheckRule `json:"rules"`
 	// Removable marks checks of removable media (USB disks, removable datastores) and says
@@ -827,6 +830,9 @@ type Alert struct {
 	// worse ends a timed one, too); AckNote is the note written with it.
 	AckUntil int64  `json:"ack_until,omitempty"`
 	AckNote  string `json:"ack_note,omitempty"`
+	// Held: nobody was notified yet – the notification waits for the notification delay and
+	// is dropped when the alert ends before.
+	Held bool `json:"held,omitempty"`
 }
 
 // ---- agent protocol (HTTPS, JSON) ----

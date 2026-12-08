@@ -536,6 +536,7 @@ const NAV = [
   { path: "/reports", label: "Berichte", icon: "chart" },
   { head: "Einrichtung" },
   { path: "/discover", label: "Netzwerk-Scan", icon: "search" },
+  { path: "/thresholds", label: "Schwellwerte", icon: "pulse" },
   { path: "/maintenance", label: "Wartungsfenster", icon: "wrench" },
   { path: "/statuspage", label: "Statusseite", icon: "globe" },
   { path: "/agents", label: "Agents", icon: "download" },
@@ -2498,6 +2499,126 @@ function modeMenu(btn, { title, current, hint = "", onPick, options = RULE_MODES
   (items.find((b) => b.dataset.m === current) || items[0]).focus();
 }
 
+// ---------- search select (styled dropdown with a search field) ----------
+// searchSelect replaces a native <select> by a button in the field style and a popover with a
+// search field and a listbox. The <select> stays (hidden) as the value: a pick sets its value
+// and fires "change". Option text is the label, data-sub a second line (e.g. the metric key).
+let ssOpen = null;
+function closeSearchSelect(focus = true) {
+  const s = ssOpen;
+  if (!s) return;
+  ssOpen = null;
+  s.el.remove();
+  document.removeEventListener("pointerdown", s.outside, true);
+  window.removeEventListener("scroll", s.place, true);
+  window.removeEventListener("resize", s.close);
+  s.btn.setAttribute("aria-expanded", "false");
+  if (focus && s.btn.isConnected) s.btn.focus();
+}
+const foldText = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+// markHit wraps the parts of text that match one of the words in <mark> (escaped).
+function markHit(text, words) {
+  const t = String(text || ""), f = foldText(t);
+  if (!words.length || f.length !== t.length) return esc(t);
+  const on = new Array(t.length).fill(false);
+  for (const w of words) for (let i = f.indexOf(w); i >= 0; i = f.indexOf(w, i + 1)) for (let j = i; j < i + w.length; j++) on[j] = true;
+  let out = "", i = 0;
+  while (i < t.length) { let j = i; while (j < t.length && on[j] === on[i]) j++; out += on[i] ? `<mark>${esc(t.slice(i, j))}</mark>` : esc(t.slice(i, j)); i = j; }
+  return out;
+}
+function searchSelect(sel, { title = "", placeholder = "Suchen …" } = {}) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "ss-btn";
+  btn.id = sel.id;
+  sel.removeAttribute("id");
+  sel.hidden = true;
+  sel.tabIndex = -1;
+  btn.setAttribute("aria-haspopup", "listbox");
+  btn.setAttribute("aria-expanded", "false");
+  const show = () => {
+    const o = sel.selectedOptions[0];
+    btn.innerHTML = o ? `<span class="ss-v"><b>${esc(o.textContent)}</b>${o.dataset.sub ? `<small>${esc(o.dataset.sub)}</small>` : ""}</span>` : `<span class="ss-v ss-ph">Auswählen …</span>`;
+    btn.toggleAttribute("aria-invalid", sel.getAttribute("aria-invalid") === "true");
+  };
+  show();
+  new MutationObserver(show).observe(sel, { attributes: true, attributeFilter: ["aria-invalid"] });
+  sel.after(btn);
+  const open = (seed = "") => {
+    const again = ssOpen && ssOpen.btn === btn;
+    closeSearchSelect(false);
+    closeModeMenu(false);
+    if (again) return;
+    const opts = [...sel.options].map((o) => ({ v: o.value, l: o.textContent, sub: o.dataset.sub || "" }));
+    const lid = "ss-" + rid();
+    const el = document.createElement("div");
+    el.className = "ss-pop";
+    el.innerHTML = `${title ? `<div class="mm-title" aria-hidden="true">${esc(title)}</div>` : ""}
+      <input type="search" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="${lid}" aria-label="${esc(title || "Suchen")}" placeholder="${esc(placeholder)}" autocomplete="off" spellcheck="false">
+      <div class="ss-list" role="listbox" id="${lid}"${title ? ` aria-label="${esc(title)}"` : ""}></div>`;
+    document.body.appendChild(el);
+    const inp = qs("input", el), list = qs(".ss-list", el);
+    let hits = [], act = -1;
+    const mark = (i, scroll = true) => {
+      act = i;
+      qsa(".ss-opt", list).forEach((b, k) => b.classList.toggle("on", k === i));
+      const cur = list.children[i];
+      if (cur && cur.id) { inp.setAttribute("aria-activedescendant", cur.id); if (scroll) cur.scrollIntoView({ block: "nearest" }); }
+      else inp.removeAttribute("aria-activedescendant");
+    };
+    const render = () => {
+      const words = foldText(inp.value).split(/\s+/).filter(Boolean);
+      hits = opts.filter((o) => { const f = foldText(o.l + " " + o.sub); return words.every((w) => f.includes(w)); });
+      list.innerHTML = hits.length ? hits.map((o, i) => `<div class="ss-opt" role="option" id="${lid}-${i}" aria-selected="${o.v === sel.value}" data-i="${i}"><span class="ss-v"><b>${markHit(o.l, words)}</b>${o.sub ? `<small>${markHit(o.sub, words)}</small>` : ""}</span>${o.v === sel.value ? icon("check", "mm-on") : ""}</div>`).join("")
+        : `<div class="ss-none">Keine Treffer</div>`;
+      const cur = hits.findIndex((o) => o.v === sel.value);
+      mark(words.length || cur < 0 ? (hits.length ? 0 : -1) : cur);
+    };
+    const pick = (i) => {
+      const o = hits[i];
+      if (!o) return;
+      closeSearchSelect(true);
+      if (o.v !== sel.value) { sel.value = o.v; show(); sel.dispatchEvent(new Event("change", { bubbles: true })); }
+    };
+    const place = () => {
+      if (!btn.isConnected) { closeSearchSelect(false); return; }
+      const r = btn.getBoundingClientRect(), vw = innerWidth, vh = innerHeight;
+      el.style.width = Math.min(Math.max(r.width, 320), vw - 16) + "px";
+      const w = el.offsetWidth, h = el.offsetHeight;
+      el.style.left = Math.max(8, Math.min(r.left, vw - w - 8)) + "px";
+      el.style.top = (r.bottom + 4 + h > vh - 8 && r.top - 4 - h >= 8 ? r.top - 4 - h : Math.min(r.bottom + 4, Math.max(8, vh - h - 8))) + "px";
+    };
+    const outside = (e) => { if (!el.contains(e.target) && !btn.contains(e.target)) closeSearchSelect(false); };
+    ssOpen = { el, btn, place, outside, close: () => closeSearchSelect(false) };
+    btn.setAttribute("aria-expanded", "true");
+    inp.value = seed;
+    render();
+    place();
+    document.addEventListener("pointerdown", outside, true);
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", ssOpen.close);
+    inp.oninput = () => { render(); place(); };
+    inp.onkeydown = (e) => {
+      const n = hits.length;
+      if (e.key === "ArrowDown" && n) { e.preventDefault(); mark((act + 1) % n); }
+      else if (e.key === "ArrowUp" && n) { e.preventDefault(); mark(act <= 0 ? n - 1 : act - 1); }
+      else if ((e.key === "PageDown" || e.key === "PageUp") && n) { e.preventDefault(); mark(Math.max(0, Math.min(n - 1, act + (e.key === "PageDown" ? 8 : -8)))); }
+      else if (e.key === "Enter") { e.preventDefault(); pick(act); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSearchSelect(true); }
+      else if (e.key === "Tab") closeSearchSelect(false);
+    };
+    list.onpointermove = (e) => { const b = e.target.closest(".ss-opt"); if (b && +b.dataset.i !== act) mark(+b.dataset.i, false); };
+    list.onclick = (e) => { const b = e.target.closest(".ss-opt"); if (b) pick(+b.dataset.i); };
+    inp.focus();
+  };
+  btn.onclick = () => open();
+  btn.onkeydown = (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); open(); }
+    else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key !== " ") { e.preventDefault(); open(e.key); }
+  };
+  return btn;
+}
+
 // bindRowLinks: table rows (and toner lines) with data-href open their check page on a click
 // anywhere outside the controls; the real link in the first cell serves keyboard and middle click.
 function bindRowLinks(root) {
@@ -3313,12 +3434,15 @@ function findThr(list, metric) {
 }
 
 // thresholdEditor: rows {metric (name[:instance]), warn, crit, below, count, disabled}; effective(metric) returns the fallback.
-function thresholdEditor(box, rows, effective, fallbackText) {
+// Under each row a preview chart shows the history of the metric (of all devices, of device or of
+// the devices of profile) with the limits of the row drawn in, see thrPreview.
+function thresholdEditor(box, rows, effective, fallbackText, { device = "", profile = "", empty = "Keine eigenen Schwellwerte – es gelten die Standardwerte." } = {}) {
   let list = (rows || []).map((t) => ({ ...t }));
+  const prev = { range: "7d", cache: new Map(), device, profile };
   const names = Object.keys(METRIC_LABELS);
   const row = (t, i) => {
     const [n, inst] = splitMetric(t.metric);
-    const opts = (names.includes(n) || !n ? names : [n, ...names]).map((k) => `<option value="${esc(k)}" ${k === n ? "selected" : ""}>${esc(metricLabel(k))} (${esc(k)})</option>`).join("");
+    const opts = (names.includes(n) || !n ? names : [n, ...names]).map((k) => `<option value="${esc(k)}" data-sub="${esc(k)}" ${k === n ? "selected" : ""}>${esc(metricLabel(k))}</option>`).join("");
     const eff = effective(t.metric || n);
     const unit = metricUnitOf(n);
     const numF = (k, label, v) => `<div class="field" data-field="thresholds.${i}.${k}"><label class="fl" for="th-${i}-${k}">${label}${unit ? ` (${esc(unit)})` : ""}</label><input type="number" step="any" id="th-${i}-${k}" data-k="${k}" value="${isNum(v) ? esc(v) : ""}" placeholder="${eff && isNum(eff[k]) ? esc(eff[k]) : "—"}"><span class="err" hidden></span></div>`;
@@ -3329,7 +3453,8 @@ function thresholdEditor(box, rows, effective, fallbackText) {
         <div class="field" data-field="thresholds.${i}.count"><label class="fl" for="th-${i}-count">Anzahl</label><input type="number" min="1" id="th-${i}-count" data-k="count" value="${t.count > 1 ? esc(t.count) : ""}" placeholder="${eff && eff.count > 1 ? esc(eff.count) : "1"}"><span class="err" hidden></span></div>
         <div class="field cbf span2 th-checks" data-field="thresholds.${i}.below"><label class="check"><input type="checkbox" data-k="below" ${t.below ? "checked" : ""}><span>unterhalb</span></label><label class="check"><input type="checkbox" data-k="disabled" ${t.disabled ? "checked" : ""}><span>deaktiviert</span></label><span class="err" hidden></span></div>
       </div><div class="ed-actions"><button class="ib red" type="button" data-th-del title="Entfernen" aria-label="Schwellwert entfernen">${icon("trash")}</button></div>
-      <div class="th-def t-sub">${eff ? `${esc(fallbackText)}: ${esc(thrText(eff))}` : "Ohne Standardwert – nur diese Grenze gilt."}</div></div>`;
+      <div class="th-def t-sub">${eff ? `${esc(fallbackText)}: ${esc(thrText(eff))}` : "Ohne Standardwert – nur diese Grenze gilt."}</div>
+      <div class="th-prev" data-prev></div></div>`;
   };
   const sync = () => {
     list = qsa(".th-row", box).map((el) => {
@@ -3347,16 +3472,20 @@ function thresholdEditor(box, rows, effective, fallbackText) {
     });
   };
   const draw = () => {
-    box.innerHTML = (list.length ? `<div class="ed-rows">${list.map(row).join("")}</div>` : `<div class="muted small">Keine eigenen Schwellwerte – es gelten die Standardwerte.</div>`) +
+    box.innerHTML = (list.length ? `<div class="ed-rows">${list.map(row).join("")}</div>` : `<div class="muted small">${esc(empty)}</div>`) +
       `<div class="mt"><button class="btn gray sm" type="button" data-th-add>${icon("plus")} Schwellwert hinzufügen</button></div>`;
     qsa(".th-row", box).forEach((el) => {
+      searchSelect(qs('[data-k="name"]', el), { title: "Messwert", placeholder: "Messwert suchen …" });
       qs("[data-th-del]", el).onclick = () => { sync(); list.splice(+el.dataset.i, 1); draw(); };
       qs('[data-k="name"]', el).onchange = () => {
         sync();
         const i = +el.dataset.i, eff = effective(list[i].metric);
         if (eff) { if (eff.below) list[i].below = true; else delete list[i].below; }
         draw();
+        const b = qs(`.th-row[data-i="${i}"] .ss-btn`, box);
+        if (b) b.focus();
       };
+      thrPreview(el, prev);
     });
     qs("[data-th-add]", box).onclick = () => {
       sync();
@@ -3366,11 +3495,111 @@ function thresholdEditor(box, rows, effective, fallbackText) {
       list.push({ metric: n, below: eff ? eff.below : false });
       draw();
       const rows = qsa(".th-row", box);
-      qs('[data-k="name"]', rows[rows.length - 1]).focus();
+      qs(".ss-btn", rows[rows.length - 1]).click();
     };
   };
   draw();
   return { read() { sync(); return list.filter((t) => t.metric); }, set(r) { list = (r || []).map((t) => ({ ...t })); draw(); } };
+}
+
+// ---------- threshold preview (chart under a threshold row) ----------
+const PREV_RANGES = [["24h", "24 Std.", "24 Stunden"], ["7d", "7 Tage", "7 Tagen"], ["30d", "30 Tage", "30 Tagen"]];
+// rowLimits reads the limits of a threshold row as they would apply: the typed values (an empty
+// field is no limit); with both empty the fallback of the placeholders, marked as such.
+function rowLimits(el) {
+  const g = (k) => qs(`[data-k="${k}"]`, el);
+  const num = (v) => { v = String(v || "").trim().replace(",", "."); return v !== "" && isFinite(v) ? Number(v) : undefined; };
+  const n = g("name").value, inst = g("inst").value.trim();
+  const t = { n, metric: n + (inst ? ":" + inst : ""), warn: num(g("warn").value), crit: num(g("crit").value), below: g("below").checked, disabled: g("disabled").checked, fallback: false };
+  if (!isNum(t.warn) && !isNum(t.crit)) { t.warn = num(g("warn").placeholder); t.crit = num(g("crit").placeholder); t.fallback = isNum(t.warn) || isNum(t.crit); }
+  return t;
+}
+// worstState: the worst state the points of a series reach under the limits (the minimum or
+// maximum of each bucket, so short peaks count) – "crit", "warn" or "".
+function worstState(points, t) {
+  let st = "";
+  for (const p of points) {
+    const v = t.below ? (isNum(p[2]) ? p[2] : p[1]) : (isNum(p[3]) ? p[3] : p[1]);
+    if (!isNum(v)) continue;
+    const bad = (l) => isNum(l) && (t.below ? v <= l : v >= l);
+    if (bad(t.crit)) return "crit";
+    if (bad(t.warn)) st = "warn";
+  }
+  return st;
+}
+// thrPreview fills [data-prev] of a threshold row and keeps it current while the row is edited:
+// limits redraw at once, metric, instance, "unterhalb" and the range load the history again.
+// p: {range, cache, device, profile} shared by the rows of one editor.
+function thrPreview(el, p) {
+  const box = qs("[data-prev]", el);
+  let data = null, key = "", timer = 0;
+  const load = async () => {
+    const t = rowLimits(el);
+    if (!t.n) { box.innerHTML = ""; return; }
+    const q = new URLSearchParams({ metric: t.metric, range: p.range });
+    if (t.below) q.set("below", "1");
+    if (p.device) q.set("device", p.device);
+    if (p.profile) q.set("profile", p.profile);
+    key = q.toString();
+    const k = key;
+    if (!p.cache.has(k)) p.cache.set(k, GET("/api/thresholds/preview?" + k).catch((e) => { p.cache.delete(k); throw e; }));
+    if (!data) box.innerHTML = `<div class="th-prev-msg muted small">Verlauf wird geladen …</div>`;
+    try {
+      const d = await p.cache.get(k);
+      if (k !== key || !el.isConnected) return;
+      data = d;
+      render();
+    } catch (e) {
+      if (k === key && el.isConnected) box.innerHTML = `<div class="th-prev-msg muted small">Verlauf nicht verfügbar: ${esc(e.message || e)}</div>`;
+    }
+  };
+  const render = () => {
+    const t = rowLimits(el), d = data;
+    if (!d) return;
+    const unit = metricUnitOf(t.n) || (d.series[0] && d.series[0].unit) || "";
+    const seg = `<div class="seg" role="group" aria-label="Zeitraum der Vorschau">${PREV_RANGES.map(([k, l]) => `<button type="button" data-prev-range="${k}" aria-pressed="${k === p.range}">${l}</button>`).join("")}</div>`;
+    const many = d.total > d.series.length;
+    const scope = p.device ? "dieses Geräts" : p.profile ? "der Geräte im Profil" : "aller Geräte";
+    const sub = !d.series.length ? "" : many ? `die ${d.series.length} ${t.below ? "niedrigsten" : "höchsten"} von ${d.total} Messreihen ${scope}` : d.series.length > 1 ? `${d.series.length} Messreihen ${scope}` : "";
+    let html = `<div class="th-prev-head"><span class="fl">Vorschau</span>${sub ? `<span class="muted small">${esc(sub)}</span>` : ""}<span class="grow"></span>${seg}</div>`;
+    if (!d.series.length) {
+      box.innerHTML = html + `<div class="th-prev-msg muted small">${d.total ? "Im gewählten Zeitraum gibt es keine Messwerte." : `Für diesen Messwert gibt es noch keine Messdaten${p.device ? " auf diesem Gerät" : p.profile ? " von Geräten dieses Profils" : ""}.`}</div>`;
+    } else {
+      const lim = t.disabled ? {} : t;
+      const list = d.series.map((s) => ({ ...s, label: p.device ? s.instance || metricLabel(t.n) : s.device + (s.instance ? " · " + s.instance : ""), st: t.disabled ? "" : worstState(s.points, t) }));
+      const crit = list.filter((s) => s.st === "crit"), warn = list.filter((s) => s.st === "warn");
+      const names = (a) => a.slice(0, 3).map((s) => s.label).join(", ") + (a.length > 3 ? ` und ${a.length - 3} weitere` : "");
+      const range = (PREV_RANGES.find(([k]) => k === p.range) || [, , ""])[2];
+      let sum;
+      if (t.disabled) sum = "Deaktiviert – für diesen Messwert gilt keine Grenze.";
+      else if (!isNum(t.warn) && !isNum(t.crit)) sum = "Keine Grenze eingetragen.";
+      else if (!crit.length && !warn.length) sum = `In den letzten ${range} hätte ${list.length > 1 ? "keine dieser Messreihen" : "der Wert"} eine Grenze erreicht.`;
+      else sum = `In den letzten ${range} erreicht – ${[crit.length ? `<b class="tone-crit">Kritisch:</b> ${esc(names(crit))}` : "", warn.length ? `<b class="tone-warn">Warnung:</b> ${esc(names(warn))}` : ""].filter(Boolean).join("; ")}`;
+      const notes = [];
+      if (t.fallback && !t.disabled) notes.push(`Noch keine eigene Grenze – eingezeichnet ist: ${fallbackLabel(el)}.`);
+      const cut = () => { const c = qs(".chart-box", box).dataset.cut; if (c) qs("[data-cut-note]", box).textContent = `Werte über ${fmtVal(Number(c), unit)} sind abgeschnitten.`; };
+      const cnt = Number(qs('[data-k="count"]', el).value || qs('[data-k="count"]', el).placeholder || 1);
+      if (cnt > 1 && (crit.length || warn.length) && !t.disabled) notes.push(`Ein Alarm kommt erst nach ${cnt} Werten in Folge – kurze Spitzen lösen keinen aus.`);
+      html += `<div class="legend">${list.map((s, i) => `<span><i class="sw ${chartCls(list, i)}"></i>${esc(s.label)}${s.st ? ` <b class="tone-${s.st}">${s.st === "crit" ? "kritisch" : "Warnung"}</b>` : ""}</span>`).join("")}</div>
+        <div class="chart-box" tabindex="0" aria-label="Verlauf ${esc(metricLabel(t.n))} mit Grenzen"></div>
+        <div class="th-prev-sum small">${sum}</div>${notes.map((n) => `<div class="muted small">${esc(n)}</div>`).join("")}<div class="muted small" data-cut-note></div>`;
+      box.innerHTML = html;
+      drawChart(qs(".chart-box", box), list, unit, d.from, d.to, d.step, null, null, { warn: lim.warn, crit: lim.crit, below: t.below, h: 170 });
+      cut();
+    }
+    qsa("[data-prev-range]", box).forEach((b) => b.onclick = () => { p.range = b.dataset.prevRange; load(); });
+  };
+  const later = () => { clearTimeout(timer); timer = setTimeout(load, 400); };
+  qsa('[data-k="warn"], [data-k="crit"], [data-k="count"], [data-k="disabled"]', el).forEach((x) => x.addEventListener("input", render));
+  qs('[data-k="below"]', el).addEventListener("change", load);
+  qs('[data-k="inst"]', el).addEventListener("input", later);
+  load();
+}
+// fallbackLabel: the fallback limits shown in the placeholders of a row, as text.
+function fallbackLabel(el) {
+  const g = (k) => qs(`[data-k="${k}"]`, el).placeholder;
+  const below = qs('[data-k="below"]', el).checked, op = below ? "≤" : "≥", u = metricUnitOf(qs('[data-k="name"]', el).value);
+  return [isFinite(g("warn")) && g("warn") !== "" ? `Warnung ${op} ${fmtVal(Number(g("warn")), u)}` : "", isFinite(g("crit")) && g("crit") !== "" ? `Kritisch ${op} ${fmtVal(Number(g("crit")), u)}` : ""].filter(Boolean).join(" · ");
 }
 
 // ---------- check rules editor (device settings) ----------
@@ -3437,14 +3666,17 @@ async function deviceSettingsTab(box, dv, alive, reload, st = {}) {
   const evOS = dv.type === "agent" && (ag.os === "windows" || ag.os === "linux") ? ag.os : "";
   const [set, evl] = await Promise.all([GET("/api/settings"), evOS ? GET("/api/eventlog").catch(() => null) : null]);
   if (!alive()) return;
-  const global = set.thresholds || [], defs = set.defaults || [];
+  const global = set.thresholds || [], defs = set.defaults || [], profiles = set.threshold_profiles || [];
   const evRules = ((evl && evl.rules) || []).filter((r) => ruleOS(r) === evOS), evOff = new Set(ag.event_off || []);
   let evOwn = (ag.event_rules || []).map((r) => ({ ...r }));
   const central = ((set.agent || {})[win ? "windows_services" : "linux_services"]) || [];
   box.innerHTML = `<form class="panel form" data-dset novalidate>
       <div><div class="panel-title">Schwellwerte für dieses Gerät</div>
-      <p class="panel-intro" style="margin:4px 0 0">Überschreiben die globalen Schwellwerte (Einstellungen → Schwellwerte). Mit „Instanz“ gilt eine Grenze nur für eine Platte, einen Port oder einen Gast (z. B. <code>/var</code>, <code>C:</code>, <code>vm/100</code>). „Unterhalb“: schlecht, wenn der Wert kleiner ist (Akku, Toner, Zertifikat). „Anzahl“: so viele Werte in Folge, bevor der Zustand wechselt.</p></div>
+      <p class="panel-intro" style="margin:4px 0 0">Gehen dem Profil und den Werten für alle Geräte vor (Menü „Schwellwerte“). Mit „Instanz“ gilt eine Grenze nur für eine Platte, einen Port oder einen Gast (z. B. <code>/var</code>, <code>C:</code>, <code>vm/100</code>). „Unterhalb“: schlecht, wenn der Wert kleiner ist (Akku, Toner, Zertifikat). „Anzahl“: so viele Werte in Folge, bevor der Zustand wechselt.</p></div>
       <div class="form-error" hidden></div>
+      <div class="form-grid"><div class="field" data-field="threshold_profile"><label class="fl" for="f-th-prof">Schwellwert-Profil</label>
+        <select id="f-th-prof" data-th-prof>${[["", "Kein Profil", "nur die Werte für alle Geräte"], ...profiles.map((p) => [p.id, p.name, ""])].map(([v, l, sub]) => `<option value="${esc(v)}" ${sub ? `data-sub="${esc(sub)}"` : ""} ${v === (dv.threshold_profile || "") ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+        <span class="hint">Profile wie „Server“ oder „Clients“ legst du im Menü <a href="/thresholds" data-go>Schwellwerte</a> an.</span><span class="err" hidden></span></div></div>
       <div data-th></div>
       <div class="section"><div class="section-title">Überwachung – Regeln</div>
         <p class="hint ru-help">Lege fest, was überwacht wird. <b>Überwachen</b>: der Zustand zählt und löst Alarme aus (Standard). <b>Nur anzeigen</b>: Werte werden aufgezeichnet und angezeigt, aber nie als Warnung oder kritisch gewertet. <b>Ausblenden</b>: der Check wird verworfen, es werden keine Werte gespeichert.
@@ -3470,8 +3702,12 @@ async function deviceSettingsTab(box, dv, alive, reload, st = {}) {
       <div class="flex"><button class="btn" type="submit">Speichern</button><span class="muted small">Gilt ab der nächsten Abfrage${dv.type === "agent" ? " bzw. dem nächsten Bericht des Agents" : ""}.</span></div>
     </form>`;
   const form = qs("[data-dset]", box);
-  const effective = (m) => findThr(global, m) || findThr(defs, m);
-  const ed = thresholdEditor(qs("[data-th]", form), dv.thresholds, effective, "Sonst gilt");
+  let prof = profiles.find((p) => p.id === dv.threshold_profile) || null;
+  const effective = (m) => (prof && findThr(prof.thresholds, m)) || findThr(global, m) || findThr(defs, m);
+  const ed = thresholdEditor(qs("[data-th]", form), dv.thresholds, effective, "Sonst gilt", { device: dv.id, empty: "Keine eigenen Schwellwerte – es gelten das Profil und die Werte für alle Geräte." });
+  const profSel = qs("[data-th-prof]", form);
+  searchSelect(profSel, { title: "Schwellwert-Profil", placeholder: "Profil suchen …" });
+  profSel.addEventListener("change", () => { prof = profiles.find((p) => p.id === profSel.value) || null; ed.set(ed.read()); }); // the fallback shown in the rows changes
   const known = [...new Map([...(st.checks || []), ...(st.hidden || [])].map((c) => [c.key, { key: c.key, name: c.name, group: c.group }])).values()];
   const ru = rulesEditor(qs("[data-rules]", form), dv.rules, known);
   if (evOS) {
@@ -3510,6 +3746,7 @@ async function deviceSettingsTab(box, dv, alive, reload, st = {}) {
       showErrors(form, null);
       const cur = (await GET(`/api/devices/${enc(dv.id)}`)).device;
       cur.thresholds = ed.read();
+      cur.threshold_profile = profSel.value;
       cur.rules = ru.read();
       if (dv.type === "agent") {
         const v = formValues(form), lines = (s) => String(s || "").split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
@@ -3635,9 +3872,10 @@ const chartCls = (list, i) => (list[i] && list[i].trend ? "st" : list[i] && list
 // (trend: true, dash: true) is one straight line into the future: to is then later than now, and
 // nowAt marks the present with a vertical line. win (a chartWindow) makes the chart zoomable:
 // dragging over it with the mouse zooms into the marked span, a double click or "−" zooms out,
-// "+" zooms in around the selected point.
-function drawChart(box, list, unit, from, to, step, nowAt, win) {
-  const W = Math.max(280, Math.round(box.clientWidth || 600)), H = W < 520 ? 190 : 230;
+// "+" zooms in around the selected point. thr {warn, crit, below, h} draws the limits of a threshold
+// as lines with the bands beyond them shaded (threshold preview); h overrides the height.
+function drawChart(box, list, unit, from, to, step, nowAt, win, thr) {
+  const W = Math.max(280, Math.round(box.clientWidth || 600)), H = thr && thr.h ? thr.h : W < 520 ? 190 : 230;
   const PL = 62, PR = 12, PT = 10, PB = 24;
   const iw = W - PL - PR, ih = H - PT - PB;
   const pts = list.map((s) => (s.points || []).filter((p) => p && isNum(p[0])).sort((a, b) => a[0] - b[0]));
@@ -3647,6 +3885,12 @@ function drawChart(box, list, unit, from, to, step, nowAt, win) {
     lo = Math.min(lo, p[1], isNum(p[2]) ? p[2] : p[1]);
     hi = Math.max(hi, p[1], isNum(p[3]) ? p[3] : p[1]);
   }));
+  const lims = thr ? [thr.warn, thr.crit].filter(isNum) : [];
+  lims.forEach((v) => { lo = Math.min(lo, v); hi = Math.max(hi, v); });
+  // a limit "unterhalb" is about the low values: values far above it are cut off at the top
+  const cap = thr && thr.below && lims.length && Math.max(...lims) > 0 ? Math.max(...lims) * 3 : Infinity;
+  const capped = hi > cap;
+  if (capped) hi = cap;
   if (!isFinite(lo)) { lo = 0; hi = 1; }
   if (lo >= 0 && unit !== "V" && unit !== "°C") lo = 0;
   if (unit === "%" && hi <= 100 && lo >= 0) hi = 100;
@@ -3667,7 +3911,21 @@ function drawChart(box, list, unit, from, to, step, nowAt, win) {
     if (x < PL - 0.5 || x > W - PR + 0.5) return;
     s += `<line class="gl gx" x1="${f1(x)}" x2="${f1(x)}" y1="${PT}" y2="${PT + ih}"/><text class="ax" x="${f1(Math.min(Math.max(x, PL + 14), W - PR - 14))}" y="${H - 6}" text-anchor="middle">${esc(timeLabel(t, tt.st, to - from))}</text>`;
   });
+  if (lims.length) {
+    const yc = (v) => Math.max(PT, Math.min(PT + ih, Y(v)));
+    const zone = (a, b, cls) => { const ya = yc(a), yb = yc(b); if (Math.abs(ya - yb) > 0.5) s += `<rect class="tz ${cls}" x="${PL}" y="${f1(Math.min(ya, yb))}" width="${iw}" height="${f1(Math.abs(ya - yb))}"/>`; };
+    const edge = thr.below ? y0 : y1;
+    if (isNum(thr.crit)) zone(thr.crit, edge, "crit");
+    if (isNum(thr.warn)) zone(thr.warn, isNum(thr.crit) ? thr.crit : edge, "warn");
+    for (const [v, cls, l] of [[thr.warn, "warn", "Warnung"], [thr.crit, "crit", "Kritisch"]]) {
+      if (!isNum(v)) continue;
+      const y = Y(v); // the label sits at the left (the recent values are at the right), inside the band
+      s += `<line class="tl ${cls}" x1="${PL}" x2="${W - PR}" y1="${f1(y)}" y2="${f1(y)}"/><text class="tlt ${cls}" x="${PL + 6}" y="${f1(Math.max(PT + 10, Math.min(PT + ih - 3, thr.below ? y + 13 : y - 5)))}">${esc(l)} ${thr.below ? "≤" : "≥"} ${esc(fmtVal(v, unit))}</text>`;
+    }
+  }
   if (isNum(nowAt) && nowAt > from && nowAt < to) { const x = f1(X(nowAt)); s += `<line class="nowl" x1="${x}" x2="${x}" y1="${PT}" y2="${PT + ih}"/>`; }
+  const clip = capped ? "cp-" + rid() : "";
+  if (clip) s += `<clipPath id="${clip}"><rect x="${PL}" y="${PT}" width="${iw}" height="${ih}"/></clipPath><g clip-path="url(#${clip})">`;
   pts.forEach((ps, i) => {
     const segs = [];
     let cur = [];
@@ -3689,7 +3947,9 @@ function drawChart(box, list, unit, from, to, step, nowAt, win) {
       else s += `<path class="ln ${c}${dash ? " dash" : ""}" d="M${g.map((p) => `${f1(X(p[0]))} ${f1(Y(p[1]))}`).join("L")}"/>`;
     });
   });
-  s += `<rect class="zsel" data-zsel x="0" y="${PT}" width="0" height="${ih}" visibility="hidden"/><line class="xh" data-xh x1="-10" x2="-10" y1="${PT}" y2="${PT + ih}" visibility="hidden"/><g data-dots></g></svg><div class="chart-tip" hidden></div>`;
+  if (clip) s += "</g>";
+  box.dataset.cut = capped ? y1 : "";
+  s += `<rect class="zsel" data-zsel x="0" y="${PT}" width="0" height="${ih}" visibility="hidden"/><line class="xh" data-xh x1="-10" x2="-10" y1="${PT}" y2="${PT + ih}" visibility="hidden"/><g data-dots${clip ? ` clip-path="url(#${clip})"` : ""}></g></svg><div class="chart-tip" hidden></div>`;
   box.innerHTML = s;
   const svg = qs("svg", box), tip = qs(".chart-tip", box), xh = qs("[data-xh]", box), dots = qs("[data-dots]", box), zsel = qs("[data-zsel]", box);
   let cur = null, drag = null;
@@ -3961,12 +4221,15 @@ function checkCharts(series, c) {
   return out.sort((a, b) => a.rank - b.rank || a.title.localeCompare(b.title, "de"));
 }
 // effThreshold returns the threshold that applies to a metric (see DESIGN.md "Evaluation"): device
-// with instance > device > global with instance > global > default; with its source.
-function effThreshold(dev, global, defs, n, inst) {
+// with instance > device > profile with instance > profile > global with instance > global >
+// default; with its source. prof: the device's threshold profile (profileOf) or null.
+function effThreshold(dev, global, defs, n, inst, prof) {
   const pick = (list) => (inst ? (list || []).find((t) => t.metric === `${n}:${inst}`) : null) || (list || []).find((t) => t.metric === n);
-  for (const [list, src] of [[dev, "Dieses Gerät"], [global, "Einstellungen"], [defs, "Standard"]]) { const t = pick(list); if (t) return { t, src }; }
+  for (const [list, src] of [[dev, "Dieses Gerät"], [prof && prof.thresholds, prof ? `Profil „${prof.name}“` : ""], [global, "Alle Geräte"], [defs, "Standard"]]) { const t = pick(list); if (t) return { t, src }; }
   return null;
 }
+// profileOf returns the threshold profile of a device from the settings, or null.
+const profileOf = (settings, dev) => ((settings && settings.threshold_profiles) || []).find((p) => dev && p.id === dev.threshold_profile) || null;
 
 // ---------- explanations (check page: "Was bedeutet das?") ----------
 // EXPLAIN: per metric what it measures, why a bad value matters and what to do. Texts for the
@@ -4015,7 +4278,7 @@ const EXPLAIN = {
   "mssql.log_usage": { what: "Wie viel Prozent der Logdatei gerade belegt sind (DBCC SQLPERF(LOGSPACE)).", why: "Ein volles Log kann meist wachsen; ist es fest begrenzt oder die Platte voll, stoppt die Datenbank alle Änderungen.", todo: ["Unter „Log wartet auf“ steht, was die Wiederverwendung blockiert (z. B. LOG_BACKUP = Protokollsicherung fehlt, ACTIVE_TRANSACTION = lange Transaktion).", "Protokollsicherungen einrichten oder das Wiederherstellungsmodell „Einfach“ verwenden."] },
   "mssql.data_size": { what: "Wie groß die Datendateien der Datenbank sind.", why: "Der Verlauf zeigt, wie schnell die Datenbank wächst – wichtig für Plattenplatz und Sicherungsdauer.", todo: ["Starkes Wachstum mit dem Hersteller der Anwendung klären (Protokolltabellen, Anhänge)."] },
   "ad.time_offset": { what: "Wie viele Sekunden die Uhr des Domänencontrollers vom PDC-Emulator abweicht.", why: "Kerberos lehnt Anmeldungen ab, wenn Uhren mehr als 5 Minuten auseinanderliegen.", todo: ["Mit „w32tm /query /status“ die Zeitquelle prüfen.", "Mit „w32tm /resync /rediscover“ neu synchronisieren.", "Auf virtuellen DCs die Zeitsynchronisierung des Hypervisors abschalten (Hyper-V: Integrationsdienst „Zeitsynchronisierung“)."] },
-  "forecast.days": { what: "In wie vielen Tagen der Speicher voll ist, wenn er so weiterwächst wie in den letzten 14 Tagen (Trend der Belegung; nach einer einmaligen Bereinigung zählt nur die Zeit danach; wird regelmäßig aufgeräumt – z. B. Garbage Collection eines Backup-Datastores –, zählt, ob der Stand vor jedem Aufräumen steigt).", why: "Die Warnung bei 85 % kommt bei schnell wachsenden Datenlaufwerken oft zu spät. Die Prognose meldet sich einen Monat vorher (Warnung unter 30, kritisch unter 7 Tagen).", todo: ["Prüfen, was wächst (Protokolle, Sicherungen, Papierkorb, Schattenkopien, Snapshots).", "Aufräumen oder den Speicher rechtzeitig vergrößern.", "Wächst der Speicher planmäßig, die Grenzen unter Einstellungen → Schwellwerte (Messwert forecast.days) am Gerät anpassen."] },
+  "forecast.days": { what: "In wie vielen Tagen der Speicher voll ist, wenn er so weiterwächst wie in den letzten 14 Tagen (Trend der Belegung; nach einer einmaligen Bereinigung zählt nur die Zeit danach; wird regelmäßig aufgeräumt – z. B. Garbage Collection eines Backup-Datastores –, zählt, ob der Stand vor jedem Aufräumen steigt).", why: "Die Warnung bei 85 % kommt bei schnell wachsenden Datenlaufwerken oft zu spät. Die Prognose meldet sich einen Monat vorher (Warnung unter 30, kritisch unter 7 Tagen).", todo: ["Prüfen, was wächst (Protokolle, Sicherungen, Papierkorb, Schattenkopien, Snapshots).", "Aufräumen oder den Speicher rechtzeitig vergrößern.", "Wächst der Speicher planmäßig, die Grenzen am Gerät (Bearbeiten → Schwellwerte) oder für alle unter „Schwellwerte“ anpassen (Messwert forecast.days)."] },
   "zfs.usage": { what: "Die Belegung des ZFS-Pools.",
     why: "ZFS wird ab etwa 80 % Belegung deutlich langsamer, weil es schwerer freie Blöcke findet. Bei 100 % können VMs hängen bleiben, und selbst das Löschen wird mühsam.",
     todo: ["Alte Snapshots und Sicherungen löschen.", "Nicht mehr genutzte VM-Festplatten entfernen.", "Den Pool erweitern."] },
@@ -4043,7 +4306,7 @@ const EXPLAIN = {
   "updates.security": { what: "Wie viele Sicherheitsupdates ausstehen.", why: "Offene Sicherheitslücken können angegriffen werden.", todo: ["Updates einspielen und, falls nötig, neu starten."] },
   "domain.days": { what: "Wie viele Tage die Domain noch registriert ist (laut Registry, abgefragt per RDAP).", why: "Läuft eine Domain ab, sind Webseite und E-Mail nicht mehr erreichbar – und nach der Schonfrist kann jemand anderes die Domain registrieren.", todo: ["Beim Provider oder Registrar prüfen, ob die automatische Verlängerung aktiv und die Zahlung hinterlegt ist.", "Die Domain rechtzeitig verlängern."] },
   "updates.age": { what: "Vor wie vielen Tagen Windows zuletzt ein Update installiert hat (Defender-Signaturen nicht mitgezählt).", why: "Microsoft veröffentlicht jeden Monat Sicherheitsupdates. Wer länger als einen Monat nicht patcht, hat bekannte Lücken offen – oft hängt Windows Update, ist per Richtlinie abgeschaltet oder der Server wurde nie neu gestartet.", todo: ["In „Einstellungen → Windows Update“ nach Updates suchen und Fehlermeldungen prüfen.", "Prüfen, ob WSUS oder eine Gruppenrichtlinie die Updates blockiert.", "Ein Wartungsfenster für den Patchday anlegen, damit Neustarts keine Alarme auslösen."] },
-  "backup.age": { what: "Wie viele Stunden die neueste Sicherung des Gasts alt ist (aus den Sicherungsspeichern von Proxmox).", why: "Ist die letzte Sicherung zu alt, fehlen bei einem Ausfall alle Änderungen seither.", todo: ["Im Protokoll des Sicherungsjobs nachsehen, warum der Gast nicht gesichert wurde.", "Bei wöchentlichen Sicherungen die Grenze am Gerät anpassen (Einstellungen → Schwellwerte, Messwert backup.age)."] },
+  "backup.age": { what: "Wie viele Stunden die neueste Sicherung des Gasts alt ist (aus den Sicherungsspeichern von Proxmox).", why: "Ist die letzte Sicherung zu alt, fehlen bei einem Ausfall alle Änderungen seither.", todo: ["Im Protokoll des Sicherungsjobs nachsehen, warum der Gast nicht gesichert wurde.", "Bei wöchentlichen Sicherungen die Grenze am Gerät anpassen (Bearbeiten → Schwellwerte, Messwert backup.age)."] },
   "job.age": { what: "Wie viele Stunden der letzte Lauf des Jobs zurückliegt (Veeam-Job oder Verify-, Sync-, Prune- und Garbage-Collection-Job des Proxmox Backup Servers).", why: "Nur zur Anzeige – ob ein Lauf fehlgeschlagen oder ausgefallen ist, zeigt der Check selbst.", todo: [] },
   "group.age": { what: "Wie viele Stunden die neueste Sicherung einer VM- oder Container-Gruppe auf dem Proxmox Backup Server alt ist.", why: "Nur zur Anzeige – ob ein Gast zu alt gesichert ist, bewertet Proxmox VE je Gast (Messwert backup.age). Sicherungen von Hosts (proxmox-backup-client) bewertet der Backup-Server selbst über backup.age.", todo: [] },
   "updates.failed": { what: "Wie viele Updates in den letzten 30 Tagen beim letzten Versuch nicht installiert werden konnten.", why: "Ein fehlgeschlagenes Update wiederholt Windows oft ohne Erfolg – die Lücke bleibt offen, und spätere kumulative Updates scheitern häufig ebenfalls.", todo: ["Im Updateverlauf den Fehlercode des Updates nachsehen.", "Freien Speicher auf C: prüfen und den Server neu starten.", "Bei wiederholtem Fehler „DISM /Online /Cleanup-Image /RestoreHealth“ und „sfc /scannow“ ausführen."] },
@@ -4208,7 +4471,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     if (settings === undefined) return;
     const was = qs("details.exp-more", explBox);
     const open = was ? was.open : false;
-    const thr = (n, inst) => (settings ? (effThreshold(data.device.thresholds, settings.thresholds, settings.defaults, n, inst) || {}).t || null : null);
+    const thr = (n, inst) => (settings ? (effThreshold(data.device.thresholds, settings.thresholds, settings.defaults, n, inst, profileOf(settings, data.device)) || {}).t || null : null);
     explBox.innerHTML = explainHTML(check().c, thr);
     const now = qs("details.exp-more", explBox);
     if (now && open) now.open = true;
@@ -4358,7 +4621,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
       const k = x.n + "|" + (x.i || "");
       if (seen.has(k)) continue;
       seen.add(k);
-      const e = effThreshold(data.device.thresholds, settings.thresholds, settings.defaults, x.n, x.i || "");
+      const e = effThreshold(data.device.thresholds, settings.thresholds, settings.defaults, x.n, x.i || "", profileOf(settings, data.device));
       if (e) rows.push([instLabel(x.n, x.i), e.t.disabled ? "aus" : thrText(e.t), e.src]);
     }
     thrBox.innerHTML = headH + (rows.length ? `<div class="table-wrap"><table class="ckd-thr"><thead><tr><th>Messwert</th><th>Grenze</th><th>Gilt aus</th></tr></thead><tbody>
@@ -4859,7 +5122,7 @@ PAGES["/backups"] = async (el, token) => {
         <div class="table-wrap"><table class="resp bak-table bak-jobs"><thead><tr><th>Zustand</th><th>Job</th><th>Quelle</th><th>Letzter Lauf</th><th>Letzte ${JOB_RUNS} Läufe</th><th>Ziel</th><th>Nächster Lauf</th></tr></thead><tbody>${jobBody}</tbody></table></div></div>` : "") +
       `<div class="rp-bar"><div class="seg" role="group" aria-label="Filter"><button type="button" data-bf="todo" aria-pressed="${filter === "todo"}">Handlungsbedarf <span class="seg-n">${backups.filter(todo).length}</span></button><button type="button" data-bf="all" aria-pressed="${filter === "all"}">Alle <span class="seg-n">${backups.length}</span></button></div></div>` +
       (list.length ? `<div class="panel flush"><div class="table-wrap"><table class="resp bak-table"><thead><tr><th>Zustand</th><th>Sicherung</th><th>Quelle</th><th>Letzte Sicherung</th><th>Ergebnis</th><th>Ziel</th><th class="num">Größe</th><th>Nächster Lauf</th></tr></thead><tbody>${body}</tbody></table></div></div>
-        <p class="muted small" style="margin:0 12px">Proxmox: neueste Sicherung je Gast aus den Sicherungsspeichern (Warnung ab 30, kritisch ab 54 Stunden – änderbar unter Einstellungen → Schwellwerte, Messwert „backup.age“; bei wöchentlichen Sicherungen am Gerät höher setzen). Veeam: letztes Ergebnis je Job, ein ausgefallener geplanter Lauf ist eine Warnung. Proxmox Backup Server: neueste Sicherung je Gruppe, fehlgeschlagene Verifizierung (kritisch), Verify-, Sync-, Prune- und Garbage-Collection-Jobs der letzten 7 Tage; Host-Sicherungen werden wie Gäste nach Alter bewertet.</p>`
+        <p class="muted small" style="margin:0 12px">Proxmox: neueste Sicherung je Gast aus den Sicherungsspeichern (Warnung ab 30, kritisch ab 54 Stunden – änderbar unter „Schwellwerte“, Messwert „backup.age“; bei wöchentlichen Sicherungen am Gerät höher setzen). Veeam: letztes Ergebnis je Job, ein ausgefallener geplanter Lauf ist eine Warnung. Proxmox Backup Server: neueste Sicherung je Gruppe, fehlgeschlagene Verifizierung (kritisch), Verify-, Sync-, Prune- und Garbage-Collection-Jobs der letzten 7 Tage; Host-Sicherungen werden wie Gäste nach Alter bewertet.</p>`
         : `<div class="panel">${empty(backups.length ? "Kein Handlungsbedarf" : "Noch keine Sicherungen", backups.length ? "Alle Sicherungen sind in Ordnung." : "Proxmox VE liefert die letzte Sicherung je Gast automatisch (der Token braucht dafür Leserechte auf die Sicherungsspeicher, Rolle PVEAuditor). Veeam-Server und Proxmox Backup Server fügst du oben rechts hinzu.", "", "archive")}</div>`) +
       (stores.length ? `<div class="panel flush mt"><div class="panel-head" style="padding:16px 16px 0"><div class="panel-title">Sicherungsziele</div></div><div class="table-wrap"><table class="resp bak-store"><thead><tr><th>Ziel</th><th>Server</th><th>Belegung</th><th>Frei</th></tr></thead><tbody>
         ${stores.map((s) => `<tr class="dt-row" data-href="${checkPath(s.device_id, s.check_key)}"><td data-l="Ziel"><a class="t-main" href="${checkPath(s.device_id, s.check_key)}" data-go>${esc(s.name)}</a>${s.state !== "ok" ? ` ${statePill(s.state)}` : ""}</td>
@@ -4928,7 +5191,7 @@ PAGES["/expiry"] = async (el, token) => {
         <td data-l="Restlaufzeit" class="nowrap">${left(r)}</td>
         <td data-l="Details" class="small">${esc(r.detail || "—")}</td></tr>`).join("")}
       </tbody></table></div></div>
-      <p class="muted small" style="margin:0 12px">Zertifikate prüfen HTTP(S)- und TLS-Checks, Domains der Check „Domain-Ablauf“ (unter Gerät → Bearbeiten → Netzwerk-Checks). Warnung ab 21 bzw. 30 Tagen, kritisch ab 7 bzw. 14 Tagen. Speicher: Prognose aus dem Trend der letzten 14 Tage (Festplatten, Proxmox-Speicher, ZFS, Repositories), Warnung unter 30, kritisch unter 7 Tagen. Microsoft 365: Geheimnisse und Zertifikate von App-Registrierungen (Warnung unter 30, kritisch unter 7 Tagen) sowie Testversionen und auslaufende Abonnements (14 bzw. 3 Tage). Alle Grenzen änderbar unter Einstellungen → Schwellwerte.</p>`
+      <p class="muted small" style="margin:0 12px">Zertifikate prüfen HTTP(S)- und TLS-Checks, Domains der Check „Domain-Ablauf“ (unter Gerät → Bearbeiten → Netzwerk-Checks). Warnung ab 21 bzw. 30 Tagen, kritisch ab 7 bzw. 14 Tagen. Speicher: Prognose aus dem Trend der letzten 14 Tage (Festplatten, Proxmox-Speicher, ZFS, Repositories), Warnung unter 30, kritisch unter 7 Tagen. Microsoft 365: Geheimnisse und Zertifikate von App-Registrierungen (Warnung unter 30, kritisch unter 7 Tagen) sowie Testversionen und auslaufende Abonnements (14 bzw. 3 Tage). Alle Grenzen änderbar unter „Schwellwerte“.</p>`
       : `<div class="panel">${empty("Nichts läuft ab", "Zertifikate und Domains erscheinen hier, sobald ein Gerät einen Netzwerk-Check „HTTP(S)“, „TLS-Zertifikat“ oder „Domain-Ablauf“ hat. Speicher erscheint, wenn er nach dem Trend der letzten 14 Tage in weniger als 90 Tagen voll ist.", "", "calendar")}</div>`);
   bindRowLinks(el);
 };
@@ -5864,11 +6127,198 @@ async function updatePanel(box, alive) {
   if (info.phase === "requested" || info.phase === "running") poll();
 }
 
+// ---------- Schwellwerte: notification timing, thresholds for all devices, profiles, own thresholds of devices ----------
+// Order of evaluation (core/eval.go findThreshold): device > its profile > all devices > default.
+PAGES["/thresholds"] = async (el, token) => {
+  let [set, dl] = await Promise.all([GET("/api/settings"), GET("/api/thresholds/devices")]);
+  if (token !== pageToken) return;
+  const g = set.general || {}, defs = set.defaults || [];
+  let profiles = set.threshold_profiles || [], devices = dl.devices || [];
+  const open = new Set(), editors = new Map(); // open profile cards; their editors by profile ID
+  const reloadDevices = async () => { devices = (await GET("/api/thresholds/devices")).devices || []; };
+  const members = (p) => devices.filter((d) => d.threshold_profile === p.id);
+  const devSub = (d) => [d.parent_id ? "Agent" : "", d.group].filter(Boolean).join(" · ");
+  el.innerHTML = pageHead("Schwellwerte", "Ab wann ein Wert auffällig ist und wann benachrichtigt wird. Es gilt der erste Treffer: eigene Schwellwerte des Geräts → sein Profil → alle Geräte → eingebauter Standard.") +
+    `<div class="panel"><div class="panel-head"><div class="panel-title">Benachrichtigung</div></div>
+      <p class="panel-intro">Ein Alarm erscheint immer sofort – auf der Übersicht, unter Alarme und bei den Ereignissen. Hier legst du fest, wann daraus eine Benachrichtigung (E-Mail, Webhook, Telegram) wird.</p>
+      <form class="form" data-alerting novalidate><div class="form-error" hidden></div><div class="form-grid">
+        ${field({ name: "notify_delay_min", label: "Benachrichtigen erst nach (Min.)", type: "number", min: 0, max: 1440, value: g.notify_delay_min ?? 0, hint: "Benachrichtigt wird nur, wenn der Alarm nach dieser Zeit noch offen ist. Ist das Problem vorher behoben oder der Alarm quittiert, kommt keine Nachricht – auch kein „Wieder OK“. 0 = sofort." })}
+        ${field({ name: "renotify_hours", label: "Erneut benachrichtigen nach (Std.)", type: "number", min: 0, value: g.renotify_hours ?? 0, hint: "Solange ein Alarm offen und nicht quittiert ist. 0 = nie. Mit Benachrichtigungsregeln erinnert die jeweilige Regel." })}
+      </div><div><button class="btn" type="submit">Speichern</button></div></form></div>
+    <div class="panel"><div class="panel-head"><div class="panel-title">Alle Geräte</div><div class="actions"><button class="btn gray sm" type="button" data-th-reset>${icon("restore")} Auf Standard zurücksetzen</button></div></div>
+      <p class="panel-intro">Gelten für jedes Gerät, solange weder das Gerät noch sein Profil einen eigenen Wert hat. Ohne Eintrag gelten die eingebauten Standardwerte (unten). „Unterhalb“: schlecht, wenn der Wert kleiner ist. „Anzahl“: so viele Werte in Folge, bevor der Zustand wechselt.</p>
+      <form class="form" data-thr novalidate><div class="form-error" hidden></div><div data-th></div>
+        <div class="flex"><button class="btn" type="submit">Speichern</button></div></form>
+      <details class="howto mt"><summary>Eingebaute Standardwerte</summary>
+        <div class="table-wrap"><table class="resp"><thead><tr><th>Messwert</th><th>Grenzen</th></tr></thead><tbody>
+          ${defs.map((t) => `<tr><td data-l="Messwert">${esc(metricLabel(splitMetric(t.metric)[0]))} <span class="muted mono small">${esc(t.metric)}</span></td><td data-l="Grenzen" class="small">${esc(thrText(t))}</td></tr>`).join("")}
+        </tbody></table></div></details></div>
+    <div class="panel" data-profiles></div>
+    <div class="panel" data-own></div>`;
+  formSubmit(qs("[data-alerting]", el), async (v) => {
+    await PUT("/api/settings", { general: { notify_delay_min: v.notify_delay_min, renotify_hours: v.renotify_hours } });
+    toast("Gespeichert.");
+  }, "general");
+  const thr = thresholdEditor(qs("[data-th]", el), set.thresholds || [], (m) => findThr(defs, m), "Standard");
+  formSubmit(qs("[data-thr]", el), async () => {
+    const r = await PUT("/api/settings", { thresholds: thr.read() });
+    set.thresholds = r.thresholds || [];
+    thr.set(set.thresholds);
+    toast("Schwellwerte gespeichert.");
+  });
+  qs("[data-th-reset]", el).onclick = async (e) => {
+    const btn = e.currentTarget;
+    if (await confirmDialog({ title: "Schwellwerte zurücksetzen?", text: "Alle Schwellwerte für alle Geräte werden entfernt; danach gelten die eingebauten Standardwerte. Profile und eigene Schwellwerte einzelner Geräte bleiben erhalten.", button: "Zurücksetzen", ic: "restore" }))
+      run(btn, async () => { await PUT("/api/settings", { thresholds: [] }); set.thresholds = []; thr.set([]); }, "Auf Standard zurückgesetzt.");
+  };
+
+  // saveProfiles stores the whole list; field errors of profile i come back without the prefix
+  const saveProfiles = async (list, i) => {
+    try { const r = await PUT("/api/settings", { threshold_profiles: list }); profiles = r.threshold_profiles || []; return r; }
+    catch (err) { throw i === undefined ? err : stripErr(err, `threshold_profiles.${i}`); }
+  };
+  const nameDialog = (p) => formDialog({
+    title: p ? "Profil umbenennen" : "Profil anlegen", ic: p ? "pencil" : "plus", cls: "",
+    text: p ? "" : "Ein Profil fasst Schwellwerte für eine Gruppe von Geräten zusammen, z. B. „Server“ oder „Clients“. Danach ordnest du ihm Geräte zu und trägst seine Werte ein.",
+    fields: [{ name: "name", label: "Name", required: true, value: p ? p.name : "", placeholder: "z. B. Server" }],
+    submit: async (v) => {
+      if (p) {
+        await saveProfiles(profiles.map((x) => (x.id === p.id ? { ...x, name: v.name } : x)), profiles.indexOf(p));
+        toast("Profil umbenannt.");
+      } else {
+        await saveProfiles([...profiles, { name: v.name, thresholds: [] }], profiles.length);
+        open.add(profiles[profiles.length - 1].id);
+        toast(`Profil „${profiles[profiles.length - 1].name}“ angelegt.`);
+      }
+      drawProfiles(); drawOwn();
+    },
+  });
+  const assignDialog = (p) => {
+    const mine = new Set(members(p).map((d) => d.id));
+    const other = (d) => d.threshold_profile && d.threshold_profile !== p.id ? (profiles.find((x) => x.id === d.threshold_profile) || {}).name : "";
+    formDialog({
+      title: `Geräte für „${p.name}“`, ic: "list", fields: [],
+      text: "Die Schwellwerte des Profils gelten für die gewählten Geräte. Jedes Gerät hat höchstens ein Profil – ein Gerät aus einem anderen Profil wechselt hierher.",
+      extra: `<div class="field"><div class="flex"><span class="fl grow">Geräte <span class="muted small" data-tcount></span></span><button class="btn gray sm" type="button" data-tall>Alle angezeigten auswählen</button></div>
+        <input type="search" data-tfind placeholder="Gerät oder Ordner suchen …" aria-label="Gerät oder Ordner suchen">
+        <div class="pick-list mw-pick">${devices.length ? devices.map((d) => `<label class="check" data-tl="${esc((d.name + " " + d.group).toLowerCase())}"><input type="checkbox" data-t="${esc(d.id)}" ${mine.has(d.id) ? "checked" : ""}><span><b>${esc(d.name)}</b>${devSub(d) ? ` <span class="muted small">${esc(devSub(d))}</span>` : ""}${other(d) ? ` <span class="muted small">· jetzt „${esc(other(d))}“</span>` : ""}</span></label>`).join("") : `<span class="muted">Noch keine Geräte.</span>`}</div></div>`,
+      onMount: (d) => {
+        const count = () => { const n = qsa("[data-t]:checked", d).length; qs("[data-tcount]", d).textContent = n ? `(${n} gewählt)` : ""; };
+        qsa("[data-t]", d).forEach((x) => x.addEventListener("change", count));
+        count();
+        qs("[data-tfind]", d).addEventListener("input", (e) => { const q = e.target.value.trim().toLowerCase(); qsa("[data-tl]", d).forEach((l) => { l.hidden = q && !l.dataset.tl.includes(q); }); });
+        qs("[data-tall]", d).onclick = () => { qsa("[data-tl]:not([hidden]) [data-t]", d).forEach((x) => { x.checked = true; }); count(); };
+        qs("[data-tfind]", d).focus();
+      },
+      submit: async (_, d) => {
+        const picked = new Set(qsa("[data-t]:checked", d).map((x) => x.dataset.t));
+        const add = [...picked].filter((id) => !mine.has(id)), drop = [...mine].filter((id) => !picked.has(id));
+        if (add.length) await POST("/api/thresholds/assign", { ids: add, profile: p.id });
+        if (drop.length) await POST("/api/thresholds/assign", { ids: drop, profile: "" });
+        await reloadDevices();
+        toast(add.length || drop.length ? "Zuordnung gespeichert." : "Nichts geändert.");
+        drawProfiles(); drawOwn();
+      },
+    });
+  };
+  const profCard = (p, i) => {
+    const m = members(p), n = p.thresholds.length;
+    const shown = m.slice(0, 12);
+    return `<details class="prof" data-pid="${esc(p.id)}" ${open.has(p.id) ? "open" : ""}>
+      <summary><span class="prof-name">${icon("chevron-right", "prof-chev")}<b>${esc(p.name)}</b></span>
+        <span class="muted small">${m.length} ${m.length === 1 ? "Gerät" : "Geräte"} · ${n ? `${n} ${n === 1 ? "Schwellwert" : "Schwellwerte"}` : "noch keine Schwellwerte"}</span></summary>
+      <div class="prof-body">
+        <div class="prof-bar"><div class="prof-devs">${m.length ? shown.map((d) => `<a class="chip" href="/devices/${enc(d.id)}#settings" data-go>${esc(d.name)}</a>`).join("") + (m.length > shown.length ? `<span class="muted small">und ${m.length - shown.length} weitere</span>` : "") : `<span class="muted small">Noch keine Geräte zugeordnet.</span>`}</div>
+          <div class="actions"><button class="btn gray sm" type="button" data-p-assign>${icon("list")} Geräte zuordnen</button><button class="ib" type="button" data-p-rename title="Umbenennen" aria-label="Profil ${esc(p.name)} umbenennen">${icon("pencil")}</button><button class="ib red" type="button" data-p-del title="Löschen" aria-label="Profil ${esc(p.name)} löschen">${icon("trash")}</button></div></div>
+        <form class="form" data-p-form novalidate><div class="form-error" hidden></div><div data-th></div>
+          <div class="flex"><button class="btn" type="submit">Speichern</button></div></form>
+      </div></details>`;
+  };
+  const drawProfiles = () => {
+    const box = qs("[data-profiles]", el);
+    editors.clear();
+    box.innerHTML = `<div class="panel-head"><div class="panel-title">Profile</div><div class="actions"><button class="btn gray sm" type="button" data-p-add>${icon("plus")} Profil anlegen</button></div></div>
+      <p class="panel-intro">Schwellwerte für Gruppen von Geräten, z. B. „Server“ oder „Clients“ – unabhängig von den Ordnern. Ein Profil geht den Werten für alle Geräte vor, die eigenen Werte eines Geräts gehen dem Profil vor. Jedes Gerät hat höchstens ein Profil; zuordnen kannst du hier oder am Gerät unter Einstellungen.</p>
+      ${profiles.length ? `<div class="prof-list">${profiles.map(profCard).join("")}</div>` : `<div class="muted small">Noch keine Profile.</div>`}`;
+    qs("[data-p-add]", box).onclick = () => nameDialog(null);
+    qsa("details.prof", box).forEach((det) => {
+      const p = profiles.find((x) => x.id === det.dataset.pid);
+      const init = () => {
+        if (editors.has(p.id)) return;
+        const ed = thresholdEditor(qs("[data-th]", det), p.thresholds, (m) => findThr(set.thresholds, m) || findThr(defs, m), "Sonst gilt", { profile: p.id, empty: "Noch keine Schwellwerte – es gelten die Werte für alle Geräte." });
+        editors.set(p.id, ed);
+        formSubmit(qs("[data-p-form]", det), async () => {
+          const cur = profiles.find((x) => x.id === p.id);
+          await saveProfiles(profiles.map((x) => (x.id === p.id ? { ...x, thresholds: ed.read() } : x)), profiles.indexOf(cur));
+          const now = profiles.find((x) => x.id === p.id);
+          ed.set(now.thresholds);
+          qs("summary .muted", det).textContent = `${members(now).length} ${members(now).length === 1 ? "Gerät" : "Geräte"} · ${now.thresholds.length ? `${now.thresholds.length} ${now.thresholds.length === 1 ? "Schwellwert" : "Schwellwerte"}` : "noch keine Schwellwerte"}`;
+          toast(`Profil „${now.name}“ gespeichert.`);
+        });
+      };
+      if (det.open) init();
+      det.addEventListener("toggle", () => { if (det.open) { open.add(p.id); init(); } else open.delete(p.id); });
+      qs("[data-p-assign]", det).onclick = () => assignDialog(p);
+      qs("[data-p-rename]", det).onclick = () => nameDialog(p);
+      qs("[data-p-del]", det).onclick = async (e) => {
+        const btn = e.currentTarget, n = members(p).length;
+        if (!(await confirmDialog({ title: `Profil „${p.name}“ löschen?`, text: n ? `${n} ${n === 1 ? "Gerät verliert" : "Geräte verlieren"} das Profil und ${n === 1 ? "folgt" : "folgen"} danach den Schwellwerten für alle Geräte (eigene Werte der Geräte bleiben).` : "Dem Profil sind keine Geräte zugeordnet." })) ) return;
+        run(btn, async () => {
+          await saveProfiles(profiles.filter((x) => x.id !== p.id));
+          open.delete(p.id);
+          await reloadDevices();
+          drawProfiles(); drawOwn();
+        }, "Profil gelöscht.");
+      };
+    });
+  };
+
+  // own thresholds of single devices, with "Übernehmen" to all devices or into a profile
+  const drawOwn = () => {
+    const box = qs("[data-own]", el);
+    const rows = devices.flatMap((d) => (d.thresholds || []).map((t) => ({ d, t })));
+    const pname = (id) => (profiles.find((x) => x.id === id) || {}).name || "";
+    box.innerHTML = `<div class="panel-head"><div class="panel-title">Eigene Werte einzelner Geräte</div></div>
+      <p class="panel-intro">Schwellwerte, die am Gerät unter Einstellungen eingetragen sind – sie gehen allem anderen vor. „Übernehmen“ verschiebt einen Wert zu allen Geräten oder in ein Profil; das Gerät folgt danach dem gemeinsamen Wert.</p>
+      ${rows.length ? `<div class="table-wrap"><table class="resp own-thr"><thead><tr><th>Gerät</th><th>Profil</th><th>Messwert</th><th>Grenzen</th><th></th></tr></thead><tbody>
+        ${rows.map(({ d, t }, k) => { const [n, inst] = splitMetric(t.metric); return `<tr>
+          <td data-l="Gerät"><a href="/devices/${enc(d.id)}#settings" data-go><b>${esc(d.name)}</b></a>${devSub(d) ? `<div class="muted small">${esc(devSub(d))}</div>` : ""}</td>
+          <td data-l="Profil">${d.threshold_profile ? esc(pname(d.threshold_profile)) : '<span class="muted">—</span>'}</td>
+          <td data-l="Messwert">${esc(metricLabel(n))}${inst ? ` <span class="mono small">${esc(inst)}</span>` : ""}<div class="muted mono small">${esc(n)}</div></td>
+          <td data-l="Grenzen" class="small">${esc(thrText(t))}</td>
+          <td class="nowrap"><button class="btn gray sm" type="button" data-own="${k}" aria-haspopup="menu" aria-expanded="false">${icon("arrow-right")} Übernehmen</button></td></tr>`; }).join("")}
+      </tbody></table></div>` : `<div class="muted small">Kein Gerät hat eigene Schwellwerte.</div>`}`;
+    qsa("[data-own]", box).forEach((btn) => btn.onclick = () => {
+      const { d, t } = rows[+btn.dataset.own];
+      const opts = [["*", "Alle Geräte", "globe", "Gilt dann für jedes Gerät ohne eigenen Wert oder Profilwert"], ...profiles.map((p) => [p.id, `Profil „${p.name}“`, "list", `${members(p).length} ${members(p).length === 1 ? "Gerät" : "Geräte"}${d.threshold_profile === p.id ? " · auch dieses" : ""}`])];
+      modeMenu(btn, { title: "Übernehmen nach", current: null, options: opts, onPick: (target) => promote(d, t, target === "*" ? "" : target) });
+    });
+  };
+  const promote = async (d, t, profile) => {
+    const p = profiles.find((x) => x.id === profile), [n, inst] = splitMetric(t.metric);
+    const what = `<b>${esc(metricLabel(n))}${inst ? " " + esc(inst) : ""}</b> (${esc(thrText(t))})`;
+    const where = p ? `für die Geräte im Profil „${esc(p.name)}“` : "für alle Geräte";
+    const warn = p && d.threshold_profile !== p.id ? ` ${esc(d.name)} ist nicht in diesem Profil und folgt danach seinem eigenen Profil bzw. den Werten für alle Geräte.` : !p && d.threshold_profile ? ` Hat das Profil von ${esc(d.name)} einen Wert dafür, gilt bei ${esc(d.name)} dieser.` : "";
+    if (!(await confirmDialog({ title: p ? `In Profil „${p.name}“ übernehmen?` : "Für alle Geräte übernehmen?", text: `${what} gilt danach ${where} – ein bestehender Eintrag für denselben Messwert wird ersetzt. Bei ${esc(d.name)} wird der eigene Wert entfernt.${warn}`, button: "Übernehmen", tone: "", ic: "arrow-right" }))) return;
+    try {
+      const r = await POST("/api/thresholds/promote", { device: d.id, metric: t.metric, profile });
+      set.thresholds = r.thresholds || []; profiles = r.threshold_profiles || [];
+      thr.set(set.thresholds);
+      await reloadDevices();
+      drawProfiles(); drawOwn();
+      toast("Übernommen.");
+    } catch (e) { toastErr(e); }
+  };
+  drawProfiles();
+  drawOwn();
+};
+
 // Settings tabs: key (URL hash), label, icon.
-const STABS = [["general", "Allgemein", "cog"], ["notify", "Benachrichtigungen", "bell"], ["thresholds", "Schwellwerte", "pulse"],
+const STABS = [["general", "Allgemein", "cog"], ["notify", "Benachrichtigungen", "bell"],
   ["agents", "Agents", "desktop"], ["api", "Schnittstellen", "link"], ["update", "Aktualisierung", "download"], ["account", "Konto", "user"]];
 
 PAGES["/settings"] = async (el, token) => {
+  if (location.hash === "#thresholds") { history.replaceState({}, "", "/thresholds"); render(); return; } // moved to its own page
   const [sys, set, tok] = await Promise.all([GET("/api/system"), GET("/api/settings"), GET("/api/tokens").catch(() => ({ tokens: [] }))]);
   if (token !== pageToken) return;
   const g = set.general || {}, n = set.notify || {}, cen = set.central || {}, agc = set.agent || {}, rpt = set.report || {};
@@ -5887,9 +6337,6 @@ PAGES["/settings"] = async (el, token) => {
           ${field({ name: "retention_raw_days", label: "Rohdaten (Tage)", type: "number", min: 1, value: g.retention_raw_days, hint: "Jeder einzelne Messwert." })}
           ${field({ name: "retention_5m_days", label: "5-Minuten-Werte (Tage)", type: "number", min: 1, value: g.retention_5m_days })}
           ${field({ name: "retention_1h_days", label: "Stundenwerte (Tage)", type: "number", min: 1, value: g.retention_1h_days, hint: "Für „1 Jahr“: mindestens 366." })}
-          </div></div>
-          <div class="section"><div class="section-title">Alarme</div><div class="form-grid">
-          ${field({ name: "renotify_hours", label: "Erneut benachrichtigen nach (Std.)", type: "number", min: 0, value: g.renotify_hours ?? 0, hint: "Solange ein Alarm offen und nicht quittiert ist. 0 = nie. Mit Benachrichtigungsregeln erinnert die jeweilige Regel." })}
           </div></div>
           <div><button class="btn" type="submit">Speichern</button></div></form></div>
       <div class="panel"><div class="panel-head"><div class="panel-title">System</div></div>
@@ -5945,16 +6392,6 @@ PAGES["/settings"] = async (el, token) => {
         </div><div class="flex"><button class="btn" type="submit">Speichern</button>
           <a class="btn gray" href="/api/report/mail" target="_blank" rel="noopener">${icon("eye")} Vorschau (Vormonat)</a>
           <button class="btn gray" type="button" data-report-send>${icon("bell")} Jetzt senden (Vormonat)</button></div></form></div>
-    </div>
-    <div class="set-pane" role="tabpanel" id="spane-thresholds" aria-labelledby="stab-thresholds" data-spane="thresholds" hidden>
-    <div class="panel"><div class="panel-head"><div class="panel-title">Schwellwerte</div><div class="actions"><button class="btn gray sm" type="button" data-th-reset>${icon("restore")} Auf Standard zurücksetzen</button></div></div>
-      <p class="panel-intro">Gelten für alle Geräte, solange ein Gerät keine eigenen hat. Ohne Eintrag gelten die eingebauten Standardwerte (unten). „Unterhalb“: schlecht, wenn der Wert kleiner ist. „Anzahl“: so viele Werte in Folge, bevor der Zustand wechselt.</p>
-      <form class="form" data-thr novalidate><div class="form-error" hidden></div><div data-th></div>
-        <div class="flex"><button class="btn" type="submit">Speichern</button></div></form>
-      <details class="howto mt"><summary>Eingebaute Standardwerte</summary>
-        <div class="table-wrap"><table class="resp"><thead><tr><th>Messwert</th><th>Grenzen</th></tr></thead><tbody>
-          ${(set.defaults || []).map((t) => `<tr><td data-l="Messwert">${esc(metricLabel(splitMetric(t.metric)[0]))} <span class="muted mono small">${esc(t.metric)}</span></td><td data-l="Grenzen" class="small">${esc(thrText(t))}</td></tr>`).join("")}
-        </tbody></table></div></details></div>
     </div>
     <div class="set-pane" role="tabpanel" id="spane-agents" aria-labelledby="stab-agents" data-spane="agents" hidden>
       <div class="panel"><div class="panel-head"><div class="panel-title">Agents</div></div>
@@ -6024,7 +6461,7 @@ PAGES["/settings"] = async (el, token) => {
 
   // Allgemein
   formSubmit(qs("[data-general]", el), async (v) => {
-    const r = await PUT("/api/settings", { general: { instance: v.instance.trim(), public_url: v.public_url.trim(), retention_raw_days: v.retention_raw_days, retention_5m_days: v.retention_5m_days, retention_1h_days: v.retention_1h_days, renotify_hours: v.renotify_hours } });
+    const r = await PUT("/api/settings", { general: { instance: v.instance.trim(), public_url: v.public_url.trim(), retention_raw_days: v.retention_raw_days, retention_5m_days: v.retention_5m_days, retention_1h_days: v.retention_1h_days } });
     const inst = (r.general || {}).instance ?? v.instance.trim();
     setInstance(inst);
     qs("[data-sys-instance]", el).textContent = inst || "—";
@@ -6073,20 +6510,6 @@ PAGES["/settings"] = async (el, token) => {
     try { await POST("/api/settings/test", nv()); toast("Testnachricht verschickt."); }
     catch (err) { showErrors(nf, stripErr(err, "notify")); }
   });
-
-  // Schwellwerte
-  const defs = set.defaults || [];
-  const thr = thresholdEditor(qs("[data-th]", el), set.thresholds || [], (m) => findThr(defs, m), "Standard");
-  formSubmit(qs("[data-thr]", el), async () => {
-    const r = await PUT("/api/settings", { thresholds: thr.read() });
-    if (r && r.thresholds) thr.set(r.thresholds);
-    toast("Schwellwerte gespeichert.");
-  });
-  qs("[data-th-reset]", el).onclick = async (e) => {
-    const btn = e.currentTarget;
-    if (await confirmDialog({ title: "Schwellwerte zurücksetzen?", text: "Alle globalen Schwellwerte werden entfernt; danach gelten die eingebauten Standardwerte. Eigene Schwellwerte einzelner Geräte bleiben erhalten.", button: "Zurücksetzen", ic: "restore" }))
-      run(btn, async () => { await PUT("/api/settings", { thresholds: [] }); thr.set([]); }, "Auf Standard zurückgesetzt.");
-  };
 
   // API-Token
   const drawTokens = (list) => {

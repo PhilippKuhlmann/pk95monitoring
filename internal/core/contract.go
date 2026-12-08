@@ -54,6 +54,9 @@ type GeneralSettings struct {
 	Retention5mDays  int    `json:"retention_5m_days"`  // default store.DefaultFiveDays
 	Retention1hDays  int    `json:"retention_1h_days"`  // default store.DefaultHourDays
 	RenotifyHours    int    `json:"renotify_hours"`     // 0 = never
+	// NotifyDelayMin holds back the notification of a new alert for that many minutes: an
+	// alert that ends before is shown (dashboard, alerts, events) but never notified. 0 = at once.
+	NotifyDelayMin int `json:"notify_delay_min"`
 }
 
 // CentralSettings configure the push of the summary to a central instance.
@@ -88,15 +91,45 @@ func (a AgentSettings) centralServices(os string) []string {
 	return nil
 }
 
+// ThresholdProfile is a named set of thresholds. Order of evaluation: device with instance >
+// device > profile with instance > profile > global with instance > global > default.
+type ThresholdProfile struct {
+	ID         string            `json:"id"`
+	Name       string            `json:"name"`
+	Thresholds []model.Threshold `json:"thresholds"`
+}
+
+// Profile returns the profile with the given ID.
+func (s Settings) Profile(id string) (ThresholdProfile, bool) {
+	for _, p := range s.Profiles {
+		if id != "" && p.ID == id {
+			return p, true
+		}
+	}
+	return ThresholdProfile{}, false
+}
+
+// SharedThresholds are the threshold lists that apply to d after its own ones: its profile
+// (if any) and the global thresholds.
+func (s Settings) SharedThresholds(d model.Device) [][]model.Threshold {
+	if p, ok := s.Profile(d.ThresholdProfile); ok {
+		return [][]model.Threshold{p.Thresholds, s.Thresholds}
+	}
+	return [][]model.Threshold{s.Thresholds}
+}
+
 // Settings are all persisted settings. Secrets (notify passwords/tokens, central token) are
 // returned in full by Settings(); the API redacts them.
 type Settings struct {
 	General    GeneralSettings   `json:"general"`
 	Notify     notify.Settings   `json:"notify"`
 	Thresholds []model.Threshold `json:"thresholds"` // global overrides of model.DefaultThresholds
-	Central    CentralSettings   `json:"central"`
-	Report     ReportSettings    `json:"report"`
-	Agent      AgentSettings     `json:"agent"`
+	// Profiles are named threshold sets ("Server", "Clients") for the devices assigned to them
+	// (Device.ThresholdProfile).
+	Profiles []ThresholdProfile `json:"threshold_profiles"`
+	Central  CentralSettings    `json:"central"`
+	Report   ReportSettings     `json:"report"`
+	Agent    AgentSettings      `json:"agent"`
 }
 
 // Counts per device state.

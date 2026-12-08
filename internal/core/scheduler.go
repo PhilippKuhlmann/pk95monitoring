@@ -234,8 +234,8 @@ func (c *Core) applyPoll(id string, collected []model.Check, cerr error, nets []
 	for _, cs := range rt.st.Checks {
 		prev[cs.Key] = cs
 	}
-	global := c.Settings().Thresholds
-	eval := func(ch model.Check) model.CheckStatus { return c.evaluate(d, rt, prev, ch, now, global) }
+	shared := c.Settings().SharedThresholds(d)
+	eval := func(ch model.Check) model.CheckStatus { return c.evaluate(d, rt, prev, ch, now, shared) }
 
 	var out []model.CheckStatus
 	switch d.Type {

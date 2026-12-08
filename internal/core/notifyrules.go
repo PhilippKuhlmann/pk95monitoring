@@ -291,8 +291,8 @@ func (c *Core) notifyTick() {
 	rules := c.enabledRules()
 	for _, oa := range c.open {
 		d, ok := c.devices[oa.a.DeviceID]
-		if !ok || muteReason(d, now.Unix()) != "" {
-			continue
+		if !ok || oa.a.Held || muteReason(d, now.Unix()) != "" {
+			continue // a held alert has not been notified yet (releaseHeld)
 		}
 		var remind, esc target
 		for _, r := range rules {

@@ -309,7 +309,9 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
 
 1. Collector returns `[]model.Check` with native State.
 2. For each metric the matching threshold is chosen: device threshold with instance > device
-   threshold by name > global (settings) with instance > global by name > `model.DefaultThresholds()`.
+   threshold by name > threshold profile of the device (`Device.ThresholdProfile`, settings
+   `threshold_profiles`) with instance > profile by name > global (settings) with instance > global by name >
+   `model.DefaultThresholds()` (`Settings.SharedThresholds`, `findThreshold`).
    `Disabled` switches it off. `Below` inverts the comparison (value ≤ warn → warn).
    Proxmox health defaults: `cpu.iowait` 10/25 % (5×), `disk.temp` 60/70 °C (2×), `disk.wearout` 90/98 %,
    `disk.spare` below 20/10 %, `disk.pending` 1/10, `disk.reallocated`, `disk.uncorrectable`, `disk.media_errors`
@@ -435,6 +437,16 @@ unattached one.
   exist and must not be an agent, a node must be a known node of a Proxmox parent (else German error, HTTP 400).
   The new or re-registered (same AgentID) agent device gets ParentID/Node; Node defaults for Proxmox parents to the
   PVE node whose name equals the short hostname. Re-registering without DeviceID keeps the attachment.
+
+## Notification delay
+
+`general.notify_delay_min` (0 … 1440, 0 = at once; page "Schwellwerte"): a new alert is opened, shown and logged at
+once but `held` (`model.Alert.Held`, column `alerts.held`): `syncAlerts` sends neither the alert nor its escalation,
+and when it ends while held no "Wieder OK". `releaseHeld` (every tick, before `renotify`) releases a held alert once
+it is `notify_delay_min` old and notifies it like a new one with its current state (with or without notification
+rules; quiet times and escalation of the rules count from then on, escalation after N minutes from the start); one
+acknowledged meanwhile is released without a notification, during a maintenance it waits. `renotify` and
+`notifyTick` skip held alerts. The flag survives a restart (store).
 
 ## Notification rules
 
@@ -880,6 +892,20 @@ Authenticated:
   buckets are `null`; 6 significant digits. `last` = latest value (full precision, `null` without one). At most 600
   series (the most recently updated ones win, `capped: true`; otherwise `capped: false`); one store query for all
   series (600 series × 6 h of 60 s samples: ≈ 0.2 s). An attached agent is queried with its own id.
+- `GET /api/thresholds/preview?metric=name[:instance]&device=&below=1&range=24h|7d|30d` (default 7d, windows as
+  `/metrics`) → `{from, to, step, total, series:[{device_id, device, instance, unit, points}]}`: the history of one
+  metric for the preview chart under a threshold row – the series of all devices (or of `device`, unknown → 404),
+  only `instance` when given. `total` = matching series; at most 8 are returned, the worst first: of the 40 with the
+  worst last value the highest peak (bucket max), with `below=1` the lowest (bucket min); series without points in
+  the window are left out. `profile=<id>` limits it to the devices of that threshold profile.
+- `GET /api/thresholds/devices` → `{devices:[{id, name, type, group, parent_id, threshold_profile, thresholds}]}`:
+  every device (attached agents included) with its profile and own thresholds, for the Schwellwerte page.
+- `POST /api/thresholds/assign {ids, profile}` puts devices into a threshold profile (`""` = none; unknown profile →
+  422 `profile`) → `{changed}`; event "Schwellwert-Profil geändert".
+- `POST /api/thresholds/promote {device, metric, profile}` moves a device's own threshold (`metric` exactly as stored,
+  `name[:instance]`) to all devices (`profile` `""`) or into a profile, replacing an entry for the same metric there,
+  and removes it from the device → the settings (as GET /api/settings); device without that threshold → 422 `metric`,
+  unknown device → 404; event "Schwellwert übernommen".
 - UI route `/devices/<id>/checks/<encodeURIComponent(check key)>` = check detail page (charts over time via
   `/series` + `/metrics`). The server answers every path below `/devices/` with `index.html`, even with a dot
   in it (keys like `svc:ssh.service`, `if:eth0.100`).
@@ -906,8 +932,11 @@ Authenticated:
 - `GET /api/events?severity=&before=&limit=` (limit default 50, max 500) → `{events, more}` (Event as in ProxBackup: `{id, ts, severity, source, title, body, details}`)
 - `GET /api/agents[?device=<id>&node=<node>]` → `{enroll_key, server_url, fingerprint, version, auto_update, linux_cmd, windows_cmd, binaries:[{os, arch, file, size, sha256, available}], agents:[DeviceRow]}` (`linux_cmd`/`windows_cmd` empty when the binary is missing; see Agent → one-liners; with `device` the commands include `--device <id> [--node <node>]`, 404 for an unknown device, 400 for an agent; `agents` = all agent devices incl. attached ones)
 - `POST /api/agents/key` → `{enroll_key}` (rotate)
-- `GET /api/settings` → `{general:{instance, public_url, retention_raw_days, retention_5m_days, retention_1h_days, renotify_hours}, notify: notify.Settings (redacted), thresholds:[Threshold], defaults:[Threshold], central:{enabled, url, has_token, interval}, agent:{auto_update, windows_services:[string], linux_services:[string], event_rules:[EventRule], event_ignore:[EventIgnore]}}` (service lists: names or patterns, ≤ 200 entries of ≤ 256 characters, never `null`; `event_rules` holds only changed built-in and own central rules – the UI edits them through `/api/eventlog`)
-- `PUT /api/settings` (same shape; missing sections unchanged) → same as GET
+- `GET /api/settings` → `{general:{instance, public_url, retention_raw_days, retention_5m_days, retention_1h_days, renotify_hours, notify_delay_min}, notify: notify.Settings (redacted), thresholds:[Threshold], threshold_profiles:[{id, name, thresholds:[Threshold]}], defaults:[Threshold], central:{enabled, url, has_token, interval}, agent:{auto_update, windows_services:[string], linux_services:[string], event_rules:[EventRule], event_ignore:[EventIgnore]}}` (service lists: names or patterns, ≤ 200 entries of ≤ 256 characters, never `null`; `event_rules` holds only changed built-in and own central rules – the UI edits them through `/api/eventlog`)
+- `PUT /api/settings` (same shape; missing sections unchanged) → same as GET. `threshold_profiles` replaces the whole
+  list: a profile without `id` gets one, names are required, unique (case-insensitive) and ≤ 60 characters (errors
+  `threshold_profiles.N.name`, `threshold_profiles.N.thresholds.M.field`), at most 50; devices of a removed profile
+  lose it (`threshold_profile` cleared). A device saved with an unknown profile → 422 `threshold_profile`.
 - `POST /api/settings/test {notify?}` → `{ok}` (unsaved form values; missing secrets from the store); `POST /api/settings/telegram/chats {token?}` → `{chats}`
 - `GET /api/tokens` → `{tokens:[{id, name, prefix, created, last_used}]}`; `POST /api/tokens {name}` → `{token, …}` (plain token only once); `DELETE /api/tokens/{id}`
 - `POST /api/account/password {old, new}` → `{ok}`
@@ -1144,8 +1173,23 @@ gets a new VM 108 "build01" and loses CT 203 "proxy", so the discovery sections 
   state/type filter opens all, the filtered folder and its parents stay open), selects all its devices and has a
   rename button. "Liste" is the flat list with the folder under the name. Checkboxes feed the sticky bar
   "In Ordner verschieben …" (suggests existing folders). The folder filter matches a folder and its subfolders.
+- Page `/thresholds` "Schwellwerte" (nav "Einrichtung", after Netzwerk-Scan): panel "Benachrichtigung"
+  (`general.notify_delay_min`, `general.renotify_hours`), "Alle Geräte" (the global thresholds editor and the
+  built-in defaults), "Profile" (one collapsible card per threshold profile: its devices as links, "Geräte zuordnen"
+  dialog with search and "Alle angezeigten auswählen", rename, delete, its thresholds editor with the preview limited
+  to its devices – created when the card is opened) and "Eigene Werte einzelner Geräte" (every own threshold of a
+  device; "Übernehmen" → menu "Alle Geräte" / "Profil „…“" → confirmation → `/api/thresholds/promote`). The device
+  settings choose the profile (`threshold_profile`, a `searchSelect`); the check page names the source of a limit
+  ("Dieses Gerät", "Profil „…“", "Alle Geräte", "Standard").
+  `/settings#thresholds` (old links) leads there. The metric of a threshold row is picked in `searchSelect` (styled
+  dropdown with a search field over label and key). Under each row (here and in the device settings) `thrPreview`
+  draws the history from `/api/thresholds/preview` with the limits of the row (`drawChart` option `thr`: dashed
+  lines, the bands beyond them shaded; for "unterhalb" the axis ends at 3× the highest limit, higher values cut off
+  and noted), a legend with the worst state each series would have reached (bucket min/max, without "Anzahl") and
+  a summary. Typed limits redraw at once; metric, instance, "unterhalb" and the range (24 Std. / 7 / 30 Tage)
+  reload. Both limits empty: the fallback (placeholders) is drawn and named.
 - Settings page `/settings`: one tab per area (`STABS`), the tab in the URL hash – Allgemein (instance, data
-  retention, re-notify; system info), `#notify` Benachrichtigungen, `#thresholds` Schwellwerte, `#agents` Agents
+  retention; system info), `#notify` Benachrichtigungen, `#agents` Agents
   (auto-update, central service lists), `#api` Schnittstellen (API tokens, central push), `#account` Konto
   (password). All panes are rendered at once and toggled, so every form keeps its own save button.
 - Device page, tab "Übersicht", view "Kacheln": every check as a card (name, primary value, second line, usage bar, 6 h

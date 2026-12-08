@@ -371,6 +371,10 @@ func (c *Core) validateDevice(d *model.Device, old *model.Device) map[string]str
 		d.Thresholds = []model.Threshold{}
 	}
 	validateThresholds(d.Thresholds, errs)
+	d.ThresholdProfile = strings.TrimSpace(d.ThresholdProfile)
+	if _, ok := c.Settings().Profile(d.ThresholdProfile); d.ThresholdProfile != "" && !ok {
+		errs["threshold_profile"] = "Unbekanntes Schwellwert-Profil."
+	}
 	if d.Rules == nil {
 		d.Rules = []model.CheckRule{}
 	}

@@ -219,6 +219,7 @@ func (c *Core) Run(ctx context.Context) {
 			c.applyWindows()
 			c.syncAllAlerts()
 			c.expireAcks()
+			c.releaseHeld()
 			c.renotify()
 			c.notifyTick()
 			c.updateTick(ctx)
@@ -305,6 +306,7 @@ func (c *Core) Settings() Settings {
 	if s.Thresholds == nil {
 		s.Thresholds = []model.Threshold{}
 	}
+	s.Profiles = cloneProfiles(s.Profiles)
 	s.Agent.WindowsServices = append([]string{}, s.Agent.WindowsServices...)
 	s.Agent.LinuxServices = append([]string{}, s.Agent.LinuxServices...)
 	s.Agent.EventRules = model.CloneEventRules(s.Agent.EventRules)
@@ -345,6 +347,9 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 	days("general.retention_1h_days", &g.Retention1hDays, store.DefaultHourDays, 1, 3650)
 	if g.RenotifyHours < 0 || g.RenotifyHours > 720 {
 		errs["general.renotify_hours"] = "0 (nie) oder 1 bis 720 Stunden."
+	}
+	if g.NotifyDelayMin < 0 || g.NotifyDelayMin > 1440 {
+		errs["general.notify_delay_min"] = "0 (sofort) oder 1 bis 1440 Minuten."
 	}
 
 	n := &s.Notify
@@ -411,6 +416,8 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 		s.Thresholds = []model.Threshold{}
 	}
 	validateThresholds(s.Thresholds, errs)
+	s.Profiles = cloneProfiles(s.Profiles)
+	validateProfiles(s.Profiles, errs)
 
 	ce := &s.Central
 	ce.URL = strings.TrimSpace(ce.URL)
@@ -455,6 +462,11 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 	c.smu.Lock()
 	c.settings = s
 	c.smu.Unlock()
+	if len(s.Profiles) < len(old.Profiles) {
+		if err := c.dropStaleProfiles(s); err != nil {
+			return nil, err
+		}
+	}
 	if s.Central != old.Central {
 		c.centralReset.Store(true) // push soon with the new settings, not after the old interval
 	}

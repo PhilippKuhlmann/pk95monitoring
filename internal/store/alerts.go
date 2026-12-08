@@ -13,15 +13,15 @@ import (
 
 // ---- alerts ----
 
-const alertCols = "id, device_id, device_name, check_key, check_name, severity, message, started, ended, acked_by, acked_at, ack_until, ack_note"
+const alertCols = "id, device_id, device_name, check_key, check_name, severity, message, started, ended, acked_by, acked_at, ack_until, ack_note, held"
 
 // OpenAlert stores a new active alert (Started 0 = now) and returns its id.
 func (s *Store) OpenAlert(a model.Alert) (int64, error) {
 	if a.Started == 0 {
 		a.Started = time.Now().Unix()
 	}
-	res, err := s.db.Exec(`INSERT INTO alerts (device_id, device_name, check_key, check_name, severity, message, started, ended)
-		VALUES (?, ?, ?, ?, ?, ?, ?, 0)`, a.DeviceID, a.DeviceName, a.CheckKey, a.CheckName, a.Severity, a.Message, a.Started)
+	res, err := s.db.Exec(`INSERT INTO alerts (device_id, device_name, check_key, check_name, severity, message, started, ended, held)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`, a.DeviceID, a.DeviceName, a.CheckKey, a.CheckName, a.Severity, a.Message, a.Started, a.Held)
 	if err != nil {
 		return 0, err
 	}
@@ -43,6 +43,11 @@ func affected(res sql.Result, err error) error {
 // UpdateAlert changes severity and message of an alert (e.g. escalation warn → crit).
 func (s *Store) UpdateAlert(id int64, severity, message string) error {
 	return affected(s.db.Exec("UPDATE alerts SET severity = ?, message = ? WHERE id = ?", severity, message, id))
+}
+
+// ReleaseAlert marks the notification of a held alert as due (sent or no longer needed).
+func (s *Store) ReleaseAlert(id int64) error {
+	return affected(s.db.Exec("UPDATE alerts SET held = 0 WHERE id = ?", id))
 }
 
 // CloseAlert ends an alert at time ended (0 = now). Closing an ended alert changes nothing.
@@ -78,7 +83,7 @@ func (s *Store) queryAlerts(ctx context.Context, q string, args ...any) ([]model
 	for rows.Next() {
 		var a model.Alert
 		if err := rows.Scan(&a.ID, &a.DeviceID, &a.DeviceName, &a.CheckKey, &a.CheckName, &a.Severity, &a.Message,
-			&a.Started, &a.Ended, &a.AckedBy, &a.AckedAt, &a.AckUntil, &a.AckNote); err != nil {
+			&a.Started, &a.Ended, &a.AckedBy, &a.AckedAt, &a.AckUntil, &a.AckNote, &a.Held); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
