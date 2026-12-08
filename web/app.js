@@ -4666,7 +4666,7 @@ PAGES["/updates"] = async (el, token) => {
   const sec = count((r) => (n(r.security) || 0) > 0), reboot = count((r) => r.reboot), old = count((r) => (n(r.age) ?? 0) >= 35), failed = count((r) => (n(r.failed) || 0) > 0);
   const stat = (label, v, sub, cls) => `<div class="panel rp-stat ${cls}"><div class="rp-stat-l">${esc(label)}</div><div class="rp-stat-v">${v}</div><div class="t-sub">${sub}</div></div>`;
   const draw = () => {
-    const list = filter === "todo" ? backups.filter(todo) : backups;
+    const list = filter === "todo" ? rows.filter(todo) : rows;
     const body = list.map((r) => {
       const pend = n(r.pending), secN = n(r.security), age = n(r.age), fail = n(r.failed);
       const st = r.acked ? pill("Quittiert", "green", true) : statePill(r.state);
