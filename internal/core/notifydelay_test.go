@@ -1,6 +1,7 @@
 package core
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -35,6 +36,7 @@ func TestNotifyDelay(t *testing.T) {
 	// still bad after the delay: one notification with the state it has then
 	e.clk.Add(time.Minute)
 	e.report(t, id, diskCheck(92))
+	started := e.clk.Now().Unix()
 	e.clk.Add(2 * time.Minute)
 	e.report(t, id, diskCheck(97))
 	e.c.releaseHeld()
@@ -50,6 +52,15 @@ func TestNotifyDelay(t *testing.T) {
 	e.wait()
 	if got := e.rec.titles(); len(got) != 1 || got[0] != "Kritisch: web01 – Festplatte /" {
 		t.Fatalf("after the delay: %v", got)
+	}
+	// "seit" is the start of the alert, not of its current state (crit, 2 minutes later)
+	m := e.rec.msgs[0]
+	facts := map[string]string{}
+	for _, f := range m.Details.Facts {
+		facts[f.Label] = f.Value
+	}
+	if facts["seit"] != e.c.fmtTime(started) || !strings.Contains(m.Details.Note, "Benachrichtigungs-Verzögerung von 5 Min.") {
+		t.Fatalf("released message: %v %q", facts, m.Details.Note)
 	}
 	if active, _ := e.st.ActiveAlerts(); len(active) != 1 || active[0].Held {
 		t.Fatalf("released alert: %+v", active)

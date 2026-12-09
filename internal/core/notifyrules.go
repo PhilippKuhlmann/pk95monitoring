@@ -343,11 +343,11 @@ func (c *Core) notifyTick() {
 		sev := sevName(oa.a.Severity)
 		if !remind.empty() {
 			title := fmt.Sprintf("Weiterhin %s: %s – %s", stateWord(oa.a.Severity), name, oa.a.CheckName)
-			c.sendTarget(c.message(sev, name, title, oa.a.Message, c.alertDetails(d, rt, cs, "")), remind)
+			c.sendTarget(c.message(sev, name, title, oa.a.Message, c.alertDetails(d, rt, cs, "", oa.a.Started)), remind)
 		}
 		if !esc.empty() {
 			title := fmt.Sprintf("Eskalation: %s – %s seit %s nicht quittiert", name, oa.a.CheckName, durText(now.Unix()-oa.a.Started))
-			det := c.alertDetails(d, rt, cs, "")
+			det := c.alertDetails(d, rt, cs, "", oa.a.Started)
 			det.Note = "Diese Meldung geht an die Eskalation, weil der Alarm nicht rechtzeitig quittiert wurde."
 			c.sendTarget(c.message(sev, name, title, oa.a.Message, det), esc)
 		}

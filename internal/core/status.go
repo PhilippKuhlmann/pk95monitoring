@@ -254,8 +254,10 @@ func alertLink(deviceID, key string) string {
 	return "/devices/" + url.PathEscape(deviceID) + "/checks/" + url.PathEscape(key)
 }
 
-// alertDetails are the facts of an alert notification. Caller holds c.mu.
-func (c *Core) alertDetails(d model.Device, rt *devState, cs model.CheckStatus, status string) *notify.Details {
+// alertDetails are the facts of an alert notification; "seit" is since (the start of the
+// alert, which a state change within it does not move) or, with since 0, the start of the
+// check's state. Caller holds c.mu.
+func (c *Core) alertDetails(d model.Device, rt *devState, cs model.CheckStatus, status string, since int64) *notify.Details {
 	dev := c.displayName(d)
 	if d.Host != "" && d.Host != d.Name {
 		dev += " (" + d.Host + ")"
@@ -266,8 +268,11 @@ func (c *Core) alertDetails(d model.Device, rt *devState, cs model.CheckStatus, 
 	} else if r := checkReason(cs); r != "" {
 		facts = append(facts, notify.Fact{Label: "Wert", Value: r})
 	}
-	if cs.Since > 0 {
-		facts = append(facts, notify.Fact{Label: "seit", Value: c.fmtTime(cs.Since)})
+	if since <= 0 {
+		since = cs.Since
+	}
+	if since > 0 {
+		facts = append(facts, notify.Fact{Label: "seit", Value: c.fmtTime(since)})
 	}
 	return &notify.Details{Status: status, Facts: facts, Link: alertLink(d.ID, cs.Key)}
 }
@@ -325,7 +330,7 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 				a.ID = id
 				oa = &openAlert{a: a, notified: now, peak: cs.State}
 				c.open[k] = oa
-				det := c.alertDetails(d, rt, cs, "")
+				det := c.alertDetails(d, rt, cs, "", a.Started)
 				c.Event(sevName(cs.State), name, title, body, det, false)
 				if !a.Held {
 					c.notifyAlert(oa, d, c.message(sevName(cs.State), name, title, body, det), sevName(cs.State), false)
@@ -351,14 +356,14 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 						oa.a.AckedBy, oa.a.AckedAt, oa.a.AckUntil, oa.a.AckNote = "", 0, 0, ""
 					}
 				}
-				det := c.alertDetails(d, rt, cs, "")
+				det := c.alertDetails(d, rt, cs, "", oa.a.Started)
 				c.Event(sevName(cs.State), name, title, body, det, false)
-				if !oa.a.Held { // a held alert is notified with its worst state when the delay is over
+				if !oa.a.Held { // a held alert is notified with the state it has when the delay is over
 					oa.notified, oa.peak = now, model.Worst(oa.peak, cs.State)
 					c.notifyAlert(oa, d, c.message(sevName(cs.State), name, title, body, det), sevName(cs.State), false)
 				}
 			} else {
-				c.Event("info", name, title, body, c.alertDetails(d, rt, cs, ""), false)
+				c.Event("info", name, title, body, c.alertDetails(d, rt, cs, "", oa.a.Started), false)
 			}
 		}
 	}
@@ -384,7 +389,7 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 			}
 			// Gate by the worst state that was notified: who got "Kritisch" also gets
 			// "Wieder OK", even when the alert went back to warn before it closed.
-			det := c.alertDetails(d, rt, cs, "ok")
+			det := c.alertDetails(d, rt, cs, "ok", 0)
 			c.Event("info", name, title, body, det, false)
 			if muted == "" && !oa.a.Held { // fixed during maintenance or within the delay: logged, not notified
 				c.notifyAlert(oa, d, c.message("info", name, title, body, det), sevName(model.Worst(oa.peak, oa.a.Severity)), true)
@@ -467,7 +472,7 @@ func (c *Core) expireAcks() {
 		title := fmt.Sprintf("Quittierung abgelaufen: %s – %s", name, oa.a.CheckName)
 		body := "Die Quittierung von " + by + " ist abgelaufen, der Alarm ist wieder offen (" + stateWord(oa.a.Severity) + "): " + oa.a.Message
 		sev := sevName(oa.a.Severity)
-		det := c.alertDetails(d, rt, cs, "")
+		det := c.alertDetails(d, rt, cs, "", oa.a.Started)
 		c.Event(sev, name, title, body, det, false)
 		if muteReason(d, now) == "" {
 			oa.notified = now
@@ -514,7 +519,10 @@ func (c *Core) releaseHeld() {
 		}
 		name := c.displayName(d)
 		title := fmt.Sprintf("%s: %s – %s", stateWord(oa.a.Severity), name, oa.a.CheckName)
-		c.notifyAlert(oa, d, c.message(sevName(oa.a.Severity), name, title, oa.a.Message, c.alertDetails(d, rt, cs, "")), sevName(oa.a.Severity), false)
+		det := c.alertDetails(d, rt, cs, "", oa.a.Started)
+		det.Note = fmt.Sprintf("Diese Meldung kommt verzögert: Der Alarm besteht seit %s, länger als die Benachrichtigungs-Verzögerung von %d Min.",
+			c.fmtTime(oa.a.Started), delay/60)
+		c.notifyAlert(oa, d, c.message(sevName(oa.a.Severity), name, title, oa.a.Message, det), sevName(oa.a.Severity), false)
 	}
 }
 
@@ -548,7 +556,7 @@ func (c *Core) renotify() {
 		}
 		name := c.displayName(d)
 		title := fmt.Sprintf("Weiterhin %s: %s – %s", stateWord(oa.a.Severity), name, oa.a.CheckName)
-		c.send(c.message(sevName(oa.a.Severity), name, title, oa.a.Message, c.alertDetails(d, rt, cs, "")), sevName(oa.a.Severity))
+		c.send(c.message(sevName(oa.a.Severity), name, title, oa.a.Message, c.alertDetails(d, rt, cs, "", oa.a.Started)), sevName(oa.a.Severity))
 	}
 }
 
