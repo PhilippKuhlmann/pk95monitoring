@@ -473,7 +473,8 @@ rule exists, only the enabled rules decide (alerts no rule matches are not sent;
   `notify_digests` remembers the last one; caught up for 6 h after a server restart): every alert of the rule
   that started in the quiet time with its state – "Behoben um 01:00 Uhr" (duration) or "Noch offen" (quittiert
   von …) – as `notify.Details.Rows`; title "Ruhezeit 22:00–07:00 Uhr: 3 Alarme, 1 noch offen". No alerts = no
-  message. Alerts held without digest are sent as "Weiterhin …" when the quiet time ends.
+  message. Alerts still `held` by the notification delay (ended within it, or within it at the end) are left out.
+  Alerts held without digest are sent as "Weiterhin …" when the quiet time ends.
 - Events "Benachrichtigungsregel angelegt/geändert/gelöscht", "Zusammenfassung der Ruhezeit gesendet".
 
 ## System logs (Windows event log, Linux journal)

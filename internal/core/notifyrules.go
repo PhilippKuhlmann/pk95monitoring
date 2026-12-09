@@ -380,7 +380,8 @@ func (c *Core) notifyTick() {
 }
 
 // sendDigest summarises the alerts of a rule that started in the quiet time [from, to): what
-// happened and whether it is fixed. Nothing is sent when there were none.
+// happened and whether it is fixed. Nothing is sent when there were none. Alerts that are
+// still held by the notification delay are left out.
 func (c *Core) sendDigest(r NotifyRule, from, to time.Time) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -395,7 +396,9 @@ func (c *Core) sendDigest(r NotifyRule, from, to time.Time) {
 	open := 0
 	for _, a := range alerts {
 		d, ok := c.devices[a.DeviceID]
-		if !ok || a.Started < from.Unix() || !atLeast(a.Severity, r.MinSeverity) || !c.ruleMatches(r, d, a.CheckKey) {
+		// a held alert ended within the notification delay (or is still within it and is
+		// notified on its own when the delay is over): it is not summarised either
+		if !ok || a.Held || a.Started < from.Unix() || !atLeast(a.Severity, r.MinSeverity) || !c.ruleMatches(r, d, a.CheckKey) {
 			continue
 		}
 		row := notify.Row{Kind: stateWord(a.Severity), ID: a.DeviceName, Name: a.CheckName, Time: a.Started}

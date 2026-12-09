@@ -884,6 +884,7 @@ entscheiden nur sie – je Regel:
 - **Eskalation:** nach N Minuten ohne Quittung einmal zusätzlich an andere Empfänger (z. B. den Chef).
 - **Ruhezeit:** z. B. 22–7 Uhr an Werktagen. Meldungen werden zurückgehalten; am Ende kommt eine Zusammenfassung
   mit allen Alarmen der Nacht und ob sie schon wieder behoben sind. Kritische Alarme auf Wunsch trotzdem sofort.
+  Alarme, die innerhalb der Benachrichtigungs-Verzögerung wieder weg waren, fehlen auch in der Zusammenfassung.
 
 Wer über mehrere Regeln dran ist, bekommt jede Meldung nur einmal. Systemmeldungen gehen immer an alle Wege.
 

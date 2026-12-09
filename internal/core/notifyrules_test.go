@@ -166,6 +166,61 @@ func TestNotifyRulesRouting(t *testing.T) {
 	}
 }
 
+// The summary of a quiet time leaves out the alerts that ended within the notification delay:
+// they were never notified during the day either.
+func TestNotifyQuietDigestDelay(t *testing.T) {
+	e, s := notifyEnv(t)
+	pc := e.agentDevice(t, "pc", nil)
+	e.c.settings.General.NotifyDelayMin = 5
+	day := time.Date(2026, 11, 11, 0, 0, 0, 0, time.Local) // Wednesday
+	if _, errs, err := e.c.SaveNotifyRule(NotifyRule{Name: "Nacht", Enabled: true, MinSeverity: model.StateWarn, Mail: true,
+		QuietStart: "22:00", QuietEnd: "07:00", QuietDays: []int{1, 2, 3, 4, 5}, Digest: true}); err != nil || len(errs) > 0 {
+		t.Fatalf("rule: %v %v", errs, err)
+	}
+	cpu := func(state string) model.Check {
+		return model.Check{Key: "cpu", Name: "CPU", Group: "System", State: state, Message: "CPU " + state}
+	}
+	// 23:00–23:02: a short warning within the delay
+	e.at(day.Add(23 * time.Hour))
+	e.report(t, pc, svcState(model.StateWarn), cpu(model.StateOK))
+	e.at(day.Add(23*time.Hour + 2*time.Minute))
+	e.c.releaseHeld()
+	e.report(t, pc, svcState(model.StateOK), cpu(model.StateOK))
+	// 01:00–01:20: a warning longer than the delay
+	e.at(day.Add(25 * time.Hour))
+	e.report(t, pc, svcState(model.StateOK), cpu(model.StateWarn))
+	e.at(day.Add(25*time.Hour + 10*time.Minute))
+	e.c.releaseHeld()
+	e.c.notifyTick()
+	e.at(day.Add(25*time.Hour + 20*time.Minute))
+	e.report(t, pc, svcState(model.StateOK), cpu(model.StateOK))
+	// 06:58: a warning still within the delay when the quiet time ends
+	e.at(day.Add(30*time.Hour + 58*time.Minute))
+	e.report(t, pc, svcState(model.StateWarn), cpu(model.StateOK))
+	e.wait()
+	if l := s.take(); len(l) != 0 {
+		t.Fatalf("at night: %+v", l)
+	}
+
+	e.at(day.Add(31*time.Hour + 30*time.Second))
+	e.c.notifyTick()
+	e.wait()
+	l := s.take()
+	if len(l) != 1 || l[0].title != "Ruhezeit 22:00–07:00 Uhr: 1 Alarm" {
+		t.Fatalf("digest: %+v", l)
+	}
+	if rows := l[0].m.Details.Rows; len(rows) != 1 || rows[0].Name != "CPU" || rows[0].Status != "ok" {
+		t.Fatalf("rows: %+v", rows)
+	}
+	// the warning from 06:58 is notified on its own once the delay is over
+	e.at(day.Add(31*time.Hour + 4*time.Minute))
+	e.c.releaseHeld()
+	e.wait()
+	if l := s.take(); len(l) != 1 || !strings.HasPrefix(l[0].title, "Warnung: pc – App") {
+		t.Fatalf("after the delay: %+v", l)
+	}
+}
+
 func TestNotifyQuietDigest(t *testing.T) {
 	e, s := notifyEnv(t)
 	pc := e.agentDevice(t, "pc", nil)
