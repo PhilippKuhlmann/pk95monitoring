@@ -823,10 +823,17 @@ function setupPage() {
 const SEV = { info: ["Info", "blue"], warning: ["Warnung", "amber"], critical: ["Kritisch", "rose"] };
 const STATUS = { ok: ["Erfolgreich", "green"], warning: ["Warnung", "amber"], error: ["Fehler", "rose"] };
 
-// eventItem is the short form of an event for the dashboard: status dot, title, source and age.
-function eventItem(ev) {
-  const st = ev.details && ev.details.status ? ev.details.status : { critical: "error", warning: "warning" }[ev.severity] || "ok";
-  return `<a class="row ev-item" href="/events" data-go title="${esc(ev.body || "")}"><span class="sdot ${esc(st)}"></span><div class="grow"><div class="title">${esc(ev.title)}</div><div class="t-sub">${esc(ev.source)} · ${esc(fmtAgo(ev.ts))}</div></div></a>`;
+// dashEvent is an event as a line of the dashboard table. Alert titles read "Warnung: web01 – Dienst":
+// state and device have their own columns, so only the rest stays.
+function dashEvent(ev) {
+  const d = ev.details || {}, href = String(d.link || "").startsWith("/") ? d.link : "/events";
+  const m = /^(Kritisch|Warnung|Wieder OK|Alarm beendet): (.+)$/s.exec(ev.title);
+  const tone = { Kritisch: "rose", Warnung: "amber", "Wieder OK": "green" };
+  let title = m ? m[2] : ev.title;
+  if (m && title.startsWith(`${ev.source} – `)) title = title.slice(ev.source.length + 3);
+  const st = m ? pill(m[1] === "Alarm beendet" ? "Beendet" : m[1], tone[m[1]] || "") : ev.severity === "info" ? pill("Info") : sevPill(ev.severity === "critical" ? "crit" : "warn");
+  return `<tr class="row-link" data-href="${esc(href)}">${td("", st, "ds-st")}${td("", `<b>${esc(ev.source)}</b>`, "ds-dev")}${td("", `<a class="t-main row-main" href="${esc(href)}" data-go>${esc(title)}</a>`, "ds-name")}
+    ${td("", `<div class="ds-clamp" title="${esc(ev.body || "")}">${esc(ev.body || "")}</div>`, "ds-msg")}${td("", `<span title="${esc(fmtTime(ev.ts, true))}">${esc(fmtAgo(ev.ts))}</span>`, "ds-when")}<td class="act"></td></tr>`;
 }
 
 // eventRow renders an event; with details (facts, rows, log) they open on click.
@@ -894,13 +901,48 @@ function bindAck(root, after) {
 
 // ---------- overview ----------
 
+// The dashboard answers one question first. Two groups of badges count the devices (online green,
+// offline red) and the services (OK green, warning yellow, critical red); an offline device is only
+// counted as a device, its services are left out. Yellow and red filter the table below.
+const DASH_EVENTS = 15; // events shown before "Alle Ereignisse"; open problems are always all there
+// the row of small fields below the badges: did the backups run, what runs out next, pending updates.
+// A field leads to its page and is gray as long as there is nothing to do; without data it is missing.
+function outlookRow(o) {
+  const days = (n) => `${n} ${n === 1 ? "Tag" : "Tage"}`, inDays = (n) => `${n} ${n === 1 ? "Tag" : "Tagen"}`;
+  const tile = (href, ic, label, state, value, sub, more = 0) => `<a class="otile ${state === "crit" || state === "warn" ? state : ""}" href="${href}" data-go>
+    <span class="ot-ic">${icon(ic)}</span><span class="ot-tx"><span class="ot-l">${label}</span><span class="ot-v">${value}${more ? ` <span class="ot-m" title="${more} weitere">+${more}<span class="sr-only"> weitere</span></span>` : ""}</span><span class="ot-s" title="${esc(sub)}">${esc(sub)}</span></span></a>`;
+  const tiles = [], b = o.backups, st = o.storage, ex = o.expiry, u = o.updates;
+  if (b) {
+    const rest = [b.crit && b.warn ? `${int(b.warn)} ${b.warn === 1 ? "Warnung" : "Warnungen"}` : "", `${int(b.ok)} von ${int(b.total)} OK`].filter(Boolean).join(" · ");
+    tiles.push(tile("/backups", "archive", "Sicherungen", b.state, b.crit ? `${int(b.crit)} fehlgeschlagen` : b.warn ? `${int(b.warn)} ${b.warn === 1 ? "Warnung" : "Warnungen"}` : b.ok === b.total ? "Alle OK" : "Nichts offen", rest));
+  }
+  const what = (r) => `${r.device} · ${r.name}`, handled = (n) => `${int(n)} quittiert oder nur Anzeige`;
+  if (st) {
+    const r = st.next, d = r && Math.round(r.days);
+    tiles.push(r ? tile("/expiry", "database", "Speicher", st.state, d < 1 ? "voll in unter einem Tag" : `voll in ${inDays(d)}`, what(r), int(st.more))
+      : tile("/expiry", "database", "Speicher", "", st.handled ? "Nichts offen" : "Nichts läuft voll", st.handled ? handled(st.handled) : "in den nächsten 90 Tagen"));
+  }
+  if (ex) {
+    const r = ex.next, d = r && Math.round(r.days);
+    tiles.push(r ? tile("/expiry", "calendar", "Ablaufdaten", ex.state, d < 0 ? `seit ${inDays(-d)} abgelaufen` : d === 0 ? "läuft heute ab" : `noch ${days(d)}`, what(r), int(ex.more))
+      : tile("/expiry", "calendar", "Ablaufdaten", "", ex.handled ? "Nichts offen" : "Kein Datum bekannt", ex.handled ? handled(ex.handled) : `${int(ex.total)} überwacht`));
+  }
+  if (u) {
+    const n = int(u.pending), todo = u.state === "warn" || u.state === "crit";
+    tiles.push(tile("/updates", "shield", "Updates", u.state, n ? `${n} ${n === 1 ? "System" : "Systeme"} offen` : todo ? "Bitte prüfen" : "Alle aktuell",
+      u.security ? `${int(u.security)} mit Sicherheitsupdates` : n ? `von ${int(u.total)}, keine Sicherheitsupdates` : todo ? "Neustart, Fehler oder lange nicht gepatcht" : `${int(u.total)} ${u.total === 1 ? "System" : "Systeme"}`));
+  }
+  return tiles.length ? `<nav class="outlook" aria-label="Sicherungen, Speicher, Ablaufdaten und Updates">${tiles.join("")}</nav>` : "";
+}
+
 PAGES["/"] = async (el, token) => {
   let evFilter = lsGet("pk95mon-dash-ev") === "warn" ? "warn" : "all";
+  let only = "", ackedOpen = false; // filter ("offline", "warn", "crit"), acknowledged part
   const draw = async (fresh) => {
     const r = fresh || Date.now() - state.ovAt > 5000 || !state.ov ? await loadOverview() : state.ov;
     if (token !== pageToken) return;
     const devs = r.devices || [], alerts = r.alerts || [];
-    const head = (sub) => pageHead("Übersicht", sub, `<button class="btn gray" type="button" data-refresh>${icon("refresh")} Aktualisieren</button><button class="btn" type="button" data-add>${icon("plus")} Gerät hinzufügen</button>`);
+    const head = (sub) => pageHead("Übersicht", sub, `<button class="ib" type="button" data-refresh title="Aktualisieren" aria-label="Aktualisieren">${icon("refresh")}</button><button class="btn" type="button" data-add>${icon("plus")} Gerät hinzufügen</button>`);
     if (!devs.length) {
       el.innerHTML = `<div class="dash">` + head("Noch nichts eingerichtet.") +
         empty("Noch keine Geräte", "Proxmox VE (über die API), SNMP-Geräte wie Switches, USVs und Drucker sowie Netzwerk-Checks fügst du hier hinzu. Linux- und Windows-Server meldest du mit dem Agent an.",
@@ -918,71 +960,90 @@ PAGES["/"] = async (el, token) => {
     // acknowledged problems count as OK: they are listed apart (green "Quittiert"), not as errors
     const open = problems.filter((p) => !p.acked), ackedProb = problems.filter((p) => p.acked);
     const openOff = offline.filter((p) => !p.acked), ackedOff = offline.filter((p) => p.acked);
-    const ackedN = ackedProb.length + ackedOff.length;
     const nCrit = open.filter((p) => p.state === "crit").length, nWarn = open.length - nCrit;
-    const tone = openOff.length || nCrit ? "error" : nWarn ? "warning" : "ok";
+    if (only && !{ offline: offline.length, warn: nWarn, crit: nCrit }[only]) only = "";
     const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-    const headline = tone === "ok" ? "Alles in Ordnung" : [openOff.length ? `${plural(openOff.length, "Gerät", "Geräte")} offline` : "", nCrit ? plural(nCrit, "Fehler", "Fehler") : "", nWarn ? plural(nWarn, "Warnung", "Warnungen") : ""].filter(Boolean).join(" · ");
     const lastPoll = devs.reduce((a, d) => Math.max(a, d.last_poll || 0), 0);
     // the open alert of a line (device and check), to acknowledge it from here
     const alertOf = new Map(alerts.map((a) => [`${a.device_id}|${a.check_key}`, a]));
-    const ackBtn = (p) => { const a = alertOf.get(`${p.device_id}|${p.key}`); return a && !a.acked_by ? `<button class="btn gray sm" type="button" data-ack="${esc(a.id)}" data-ack-label="${esc(`${p.device} · ${p.key === "reach" ? "Erreichbarkeit" : p.name}`)}">${icon("check")} Quittieren</button>` : ""; };
+    const ackBtn = (p) => { const a = alertOf.get(`${p.device_id}|${p.key}`); return a && !a.acked_by ? `<button class="ib" type="button" title="Quittieren" aria-label="${esc(`${p.device} · ${p.key === "reach" ? "Erreichbarkeit" : p.name} quittieren`)}" data-ack="${esc(a.id)}" data-ack-label="${esc(`${p.device} · ${p.key === "reach" ? "Erreichbarkeit" : p.name}`)}">${icon("check")}</button>` : ""; };
     const devLabel = (p) => `${icon(TYPE_ICONS[p.device_type] || "box", "sm")}<b>${esc(p.device)}</b>`;
-    const fact = (label, value, sub) => `<div class="hero-fact"><dt>${esc(label)}</dt><dd>${value}</dd>${sub ? `<div class="hero-fact-sub">${sub}</div>` : ""}</div>`;
-    const hero = `<section class="hero ${tone}" aria-live="polite">
-        <div class="hero-main"><span class="hero-ic">${icon(tone === "ok" ? "check" : tone === "error" ? "x" : "warn")}</span>
-          <div class="hero-text"><h2>${esc(headline)}</h2>
-            <p>${tone === "ok" ? (ackedN ? "Keine offenen Probleme." : "Alle Geräte sind erreichbar, alle Dienste liegen innerhalb der Schwellwerte.") : "Details unten – offline Geräte zuerst, dann die Dienste mit Fehler oder Warnung."}${ackedN ? ` ${plural(ackedN, "Problem ist", "Probleme sind")} quittiert.` : ""}</p></div></div>
-        <dl class="hero-facts">
-          ${fact("Geräte überwacht", String(int(t.devices)), int(t.agents) ? `davon ${int(t.agents)} mit Agent` : "")}
-          ${fact("Dienste überwacht", String(int(t.checks)), `${int(t.checks_ok)} in Ordnung`)}
-          ${fact("Letzte Prüfung", esc(fmtAgo(lastPoll)), esc(fmtTime(lastPoll, true)))}
-        </dl></section>`;
-    const tile = (n, ic, label, tn, href, title) => `<a class="tile ${n ? tn : ""}" href="${href}" ${href.startsWith("#") ? "data-jump" : "data-go"} title="${esc(title)}"><span class="ti">${icon(ic)}</span><span class="tx"><span class="tv">${n}</span><span class="tl">${label}</span></span></a>`;
-    const tiles = `<div class="tiles six">
-      ${tile(openOff.length, "power", "Geräte offline", "red", "#dash-offline", "Geräte, die nicht erreichbar sind (nicht quittiert)")}
-      ${tile(nCrit, "x", "Dienste mit Fehler", "red", "#dash-problems", "Offene Fehler (nicht quittiert)")}
-      ${tile(nWarn, "warn", "Dienste mit Warnung", "amber", "#dash-problems", "Offene Warnungen (nicht quittiert)")}
-      ${tile(int(t.checks_unknown), "info", "Dienste unbekannt", "", "/devices", "Dienste ohne aktuelle Werte")}
-      ${tile(int(t.maintenance), "wrench", "Geräte in Wartung", "blue", "/devices?state=maintenance", "Geräte in Wartung")}
-      ${tile(int(t.disabled), "power", "Geräte deaktiviert", "", "/devices?state=disabled", "Abgeschaltete Geräte")}</div>`;
+    // key "" = a link to the devices, otherwise the filter; gray = nothing to do (0, or all acknowledged)
+    const badge = (key, tone, ic, n, word, sub, gray) => {
+      const inner = `<span class="sb-ic">${icon(ic)}</span><span class="sb-n">${n}</span><span class="sb-tx"><span class="sb-w">${word}</span><span class="sb-s">${sub}</span></span>`;
+      if (!key) return `<a class="sbadge ${tone} ${gray ? "zero" : ""}" href="/devices" data-go title="Alle Geräte ansehen">${inner}</a>`;
+      return `<button class="sbadge ${tone} ${gray ? "zero" : ""}" type="button" data-only="${key}" aria-pressed="${only === key}" ${n ? "" : "disabled"} title="${only === key ? "Wieder alle Probleme zeigen" : `Nur „${word}“ zeigen`}">${inner}</button>`;
+    };
+    const nOff = int(t.offline), offAtt = nOff - int(t.devices_offline);
+    const offSub = [ackedOff.length ? `${ackedOff.length === nOff ? "" : ackedOff.length + " "}quittiert` : "", offAtt > 0 ? `${offAtt} angehängt` : ""].filter(Boolean).join(", ") || "nicht erreichbar";
+    const badges = `<div class="sgroups">
+      <section class="sgroup two"><h2>${plural(int(t.devices), "Gerät", "Geräte")}</h2><div class="sbadges">
+        ${badge("", "ok", "check", int(t.online), "Online", "erreichbar", !int(t.online))}
+        ${badge("offline", "crit", "power", nOff, "Offline", offSub, !openOff.length)}</div></section>
+      <section class="sgroup three"><h2>${plural(int(t.checks), "Dienst", "Dienste")}</h2><div class="sbadges">
+        ${badge("", "ok", "check", int(t.checks_ok), "OK", "in Ordnung", !int(t.checks_ok))}
+        ${badge("warn", "warn", "warn", nWarn, "Warnung", "beobachten", !nWarn)}
+        ${badge("crit", "crit", "x", nCrit, "Kritisch", "mit Fehler", !nCrit)}</div></section></div>`;
+    // the monitoring itself has a problem: everything may look green while no alert arrives
+    const failed = r.notify_failed || [];
+    const notice = failed.length ? callout("red", `Benachrichtigungen kommen nicht an: ${failed.map((f) => f.channel).join(", ")}`,
+      failed.map((f) => `${failed.length > 1 ? `<b>${esc(f.channel)}</b> ` : ""}Seit ${esc(fmtTime(f.since))}: ${esc(f.error)}`).join("<br>"), `<a class="btn gray sm" href="/settings#notify" data-go>Einstellungen prüfen</a>`) : "";
+    const noData = int(t.devices) - int(t.online) - int(t.devices_offline) - int(t.maintenance);
+    // what is neither good nor bad: one quiet line, only what there is
+    const more = [
+      noData > 0 ? `<span title="Noch nicht abgefragt oder noch keine Meldung seit dem Start">${plural(noData, "Gerät", "Geräte")} ohne Daten</span>` : "",
+      int(t.checks_unknown) ? `<span title="Dienste ohne aktuelle Werte">${plural(int(t.checks_unknown), "Dienst", "Dienste")} ohne Werte</span>` : "",
+      int(t.maintenance) ? `<a href="/devices?state=maintenance" data-go>${plural(int(t.maintenance), "Gerät", "Geräte")} in Wartung</a>` : "",
+      int(t.disabled) ? `<a href="/devices?state=disabled" data-go>${plural(int(t.disabled), "Gerät", "Geräte")} deaktiviert</a>` : "",
+    ].filter(Boolean);
 
-    // an acknowledged line: green "Quittiert", what it is and who acknowledged it
-    const ackedRow = (p, what, title) => { const a = alertOf.get(`${p.device_id}|${p.key}`);
-      return `<div class="row al-row dash-acked"><span class="al-sev">${pill("Quittiert", "green")}</span><div class="grow">
-        <div class="title"><a href="${title ? checkPath(p.device_id, p.key) : `/devices/${enc(p.device_id)}`}" data-go class="dash-dev">${devLabel(p)}${title ? ` · ${esc(p.name)}` : ""}</a></div>
-        ${p.message ? `<div class="body">${esc(p.message)}</div>` : ""}
-        <div class="t-sub">${esc(what)} <span title="Seit ${esc(fmtTime(p.since, true))}">${esc(fmtSince(p.since))}</span> · quittiert${a && a.acked_by ? ` von ${esc(a.acked_by)} ${esc(ackWhen(a))}` : ""}</div>${ackNoteHTML(a)}</div></div>`; };
-    const ackedPart = (rows) => (rows.length ? `<div class="row dash-sub">${icon("check", "sm")} Quittiert · ${rows.length}</div>${rows.join("")}` : "");
-    const offRows = openOff.map((p) => `<div class="row al-row"><span class="al-sev">${pill("Offline", "rose")}</span><div class="grow">
-        <div class="title"><a href="/devices/${enc(p.device_id)}" data-go class="dash-dev">${devLabel(p)}</a>${p.folder ? ` <span class="muted small">${esc(p.folder)}</span>` : ""}</div>
-        ${p.message ? `<div class="body">${esc(p.message)}</div>` : ""}
-        <div class="t-sub"><span title="Seit ${esc(fmtTime(p.since, true))}">${esc(fmtSince(p.since))}</span>${p.last_ok ? ` · letzter Kontakt <span title="${esc(fmtTime(p.last_ok, true))}">${esc(fmtAgo(p.last_ok))}</span>` : ""}</div></div>${ackBtn(p)}</div>`).join("");
-    const probRows = open.map((p) => `<div class="row al-row"><span class="al-sev">${sevPill(p.state)}</span><div class="grow">
-        <div class="title"><a href="${checkPath(p.device_id, p.key)}" data-go class="dash-dev">${devLabel(p)} · ${esc(p.name)}</a></div>
-        ${p.message ? `<div class="body">${esc(p.message)}</div>` : ""}
-        <div class="t-sub"><span title="Seit ${esc(fmtTime(p.since, true))}">${esc(fmtSince(p.since))}</span>${p.group ? ` · ${esc(p.group)}` : ""}</div></div>${ackBtn(p)}</div>`).join("");
-    const offAcked = ackedPart(ackedOff.map((p) => ackedRow(p, "Offline", false)));
-    const probAcked = ackedPart(ackedProb.map((p) => ackedRow(p, p.state === "crit" ? "Fehler" : "Warnung", true)));
+    // a problem as a table line; an acknowledged one says who acknowledged it instead of the button
+    const HEAD = (cols) => `<thead><tr>${cols.map((c) => `<th>${c}</th>`).join("")}<th><span class="sr-only">Aktion</span></th></tr></thead>`;
+    const line = (p, done) => {
+      const off = p.key === "reach", a = alertOf.get(`${p.device_id}|${p.key}`), href = off ? `/devices/${enc(p.device_id)}` : checkPath(p.device_id, p.key);
+      const what = off ? "Offline" : p.state === "crit" ? "Kritisch" : "Warnung";
+      const name = off ? "Gerät nicht erreichbar" : p.name;
+      const note = done ? `<div class="t-sub">${what} · quittiert${a && a.acked_by ? ` von ${esc(a.acked_by)} ${esc(ackWhen(a))}` : ""}</div>${ackNoteHTML(a)}` : "";
+      return `<tr class="row-link ${done ? "ds-done" : ""}" data-href="${href}">${td("", done ? pill("Quittiert", "green") : off ? pill("Offline", "rose") : sevPill(p.state), "ds-st")}
+        ${td("", `<a href="/devices/${enc(p.device_id)}" data-go class="dash-dev">${devLabel(p)}</a>`, "ds-dev")}${td("", `<a class="t-main row-main" href="${href}" data-go>${esc(name)}</a>`, "ds-name")}
+        ${td("", `<div class="ds-clamp" title="${esc(p.message || "")}">${esc(p.message || "")}</div>${note}`, "ds-msg")}
+        ${td("", `<span title="Seit ${esc(fmtTime(p.since, true))}${p.last_ok ? `, letzter Kontakt ${esc(fmtTime(p.last_ok, true))}` : ""}">${esc(fmtSince(p.since))}</span>`, "ds-when")}<td class="act">${done ? "" : ackBtn(p)}</td></tr>`;
+    };
+    const shown = (offs, probs) => [...(!only || only === "offline" ? offs : []), ...probs.filter((p) => !only || p.state === only)];
+    const lines = shown(openOff, open), acked = shown(ackedOff, ackedProb);
+    const table = (cols, rows) => `<table class="dash-tab">${HEAD(cols)}<tbody>${rows.join("")}</tbody></table>`;
+    // offline devices first, then critical, then warnings, each under its own heading
+    const groups = [["Offline", "error", lines.filter((p) => p.key === "reach")], ["Kritisch", "error", lines.filter((p) => p.key !== "reach" && p.state === "crit")], ["Warnung", "warning", lines.filter((p) => p.key !== "reach" && p.state !== "crit")]].filter(([, , l]) => l.length);
+    const probTable = () => `<div class="dash-scroll" tabindex="0" role="region" aria-label="Offene Probleme"><table class="dash-tab">${HEAD(PCOLS)}${groups.map(([word, dot, l]) =>
+      `<tbody>${only ? "" : `<tr class="ds-group"><th colspan="6" scope="rowgroup"><span class="sdot ${dot}" aria-hidden="true"></span>${word} <span class="muted">${l.length}</span></th></tr>`}${l.map((p) => line(p, false)).join("")}</tbody>`).join("")}</table></div>`;
+    const PCOLS = ["Status", "Gerät", "Dienst", "Meldung", "Seit"];
+    const probPanel = `<div class="panel flush"><div class="panel-head"><div class="panel-title">${{ offline: "Geräte offline", warn: "Warnungen", crit: "Kritisch" }[only] || "Offene Probleme"} <span class="muted small">${lines.length || (only ? acked.length : 0)}</span></div>
+        ${only ? `<button class="btn gray sm" type="button" data-only="">${icon("x")} Filter aufheben</button>` : `<a class="btn gray sm" href="/alerts" data-go>Alle Alarme</a>`}</div>
+        ${lines.length ? probTable()
+    : only ? "" : `<div class="dash-ok">${icon("check")}<b>Alles in Ordnung</b><span>${acked.length ? "Es gibt keine offenen Probleme." : "Alle Geräte sind erreichbar, kein Dienst hat ein Problem."}</span></div>`}
+        ${acked.length ? `<details class="dash-ackd" ${ackedOpen || (only && !lines.length) ? "open" : ""}><summary>${icon("chevron-down", "sm")} Quittiert <span class="muted">${acked.length}</span></summary>${table(PCOLS, acked.map((p) => line(p, true)))}</details>` : ""}</div>`;
     const evList = recent.filter((ev) => evFilter === "all" || ["warning", "critical"].includes(ev.severity));
     const evPanel = `<div class="panel flush"><div class="panel-head"><div class="panel-title">Letzte 12 Stunden <span class="muted small">${evList.length}</span></div>
-        <div class="actions"><div class="seg" role="group" aria-label="Ereignisse filtern">${[["all", "Alle"], ["warn", "Warnungen und Fehler"]].map(([k, l]) => `<button type="button" data-evf="${k}" aria-pressed="${evFilter === k}">${l}</button>`).join("")}</div><a class="btn gray sm" href="/events" data-go>Alle</a></div></div>
-        <div class="rows dash-events">${evList.map((ev) => eventRow(ev, true)).join("") || `<div class="row muted">${recent.length ? "Keine Warnungen oder Fehler in den letzten 12 Stunden." : "In den letzten 12 Stunden ist nichts passiert."}</div>`}</div></div>`;
+        <div class="seg" role="group" aria-label="Ereignisse filtern">${[["all", "Alle"], ["warn", "Nur Probleme"]].map(([k, l]) => `<button type="button" data-evf="${k}" aria-pressed="${evFilter === k}">${l}</button>`).join("")}</div></div>
+        ${evList.length ? table(["Status", "Gerät", "Ereignis", "Details", "Zeit"], evList.slice(0, DASH_EVENTS).map(dashEvent)) : `<div class="rows"><div class="row muted">${recent.length ? "Keine Warnungen oder Fehler in den letzten 12 Stunden." : "In den letzten 12 Stunden ist nichts passiert."}</div></div>`}
+        <a class="dash-more" href="/events" data-go>Alle Ereignisse</a></div>`;
 
-    el.innerHTML = `<div class="dash">` + head(`${state.instance ? esc(state.instance) + " · " : ""}Stand ${fmtTime(Math.floor(state.ovAt / 1000))} · aktualisiert sich alle 15 Sekunden`) + hero + tiles +
-      `<div class="dash-cols">
-        <div class="dash-col">
-          <div class="panel flush" id="dash-offline"><div class="panel-head"><div class="panel-title">Geräte offline <span class="muted small">${openOff.length}</span></div><a class="btn gray sm" href="/devices" data-go>Alle Geräte</a></div>
-            <div class="rows">${offRows || `<div class="row muted">${icon("check", "sm")} ${ackedOff.length ? "Kein offener Ausfall." : "Alle Geräte sind erreichbar."}</div>`}${offAcked}</div></div>
-          <div class="panel flush" id="dash-problems"><div class="panel-head"><div class="panel-title">Dienste mit Fehler oder Warnung <span class="muted small">${open.length}</span></div><a class="btn gray sm" href="/alerts" data-go>Alarme</a></div>
-            <div class="rows">${probRows || `<div class="row muted">${icon("check", "sm")} ${ackedProb.length ? "Keine offenen Fehler oder Warnungen." : "Kein Dienst hat eine Warnung oder einen Fehler."}</div>`}${probAcked}</div></div>
-        </div>
-        <div class="dash-col">${evPanel}</div></div></div>`;
-    qsa("[data-evf]", el).forEach((b) => b.onclick = () => { evFilter = b.dataset.evf; lsSet("pk95mon-dash-ev", evFilter); draw(false); });
-    qsa("[data-jump]", el).forEach((a) => a.onclick = (e) => { e.preventDefault(); const x = qs(a.getAttribute("href"), el); if (x) x.scrollIntoView({ behavior: "smooth", block: "start" }); });
+    // a refresh keeps the place in the list (and the keyboard focus on it); another filter starts at the top
+    const was = qs(".dash-scroll", el), top = was && was.dataset.only === only ? was.scrollTop : 0, focused = !!was && document.activeElement === was;
+    el.innerHTML = `<div class="dash">` + head(`${state.instance ? esc(state.instance) + " · " : ""}<span title="${esc(fmtTime(lastPoll, true))}">Zuletzt geprüft ${esc(fmtAgo(lastPoll))}</span>`) + notice + badges +
+      (more.length ? `<div class="dash-meta">${more.join('<span aria-hidden="true">·</span>')}</div>` : "") + outlookRow(r.outlook || {}) + probPanel + evPanel + `</div>`;
+    const box = qs(".dash-scroll", el);
+    if (box) { box.dataset.only = only; box.scrollTop = top; if (focused) box.focus({ preventScroll: true }); }
+    // redraw after a click and keep the keyboard focus on the control (or on the first badge button)
+    const redraw = async (sel) => { await draw(false); const x = qs(sel, el) || qs(".sbadge:not(:disabled)", el); if (x) x.focus({ preventScroll: true }); };
+    qsa("[data-only]", el).forEach((b) => b.onclick = () => { const prev = only; only = b.dataset.only === only ? "" : b.dataset.only; redraw(`.sbadge[data-only="${only || prev}"]`); });
+    const ad = qs(".dash-ackd", el);
+    if (ad) qs("summary", ad).onclick = () => { ackedOpen = !ad.open; }; // not ontoggle: a filter opens it too
+    qsa("[data-evf]", el).forEach((b) => b.onclick = () => { evFilter = b.dataset.evf; lsSet("pk95mon-dash-ev", evFilter); redraw(`[data-evf="${evFilter}"]`); });
     qs("[data-refresh]", el).onclick = (e) => run(e.currentTarget, () => draw(true));
     qs("[data-add]", el).onclick = () => addDevice();
     bindAck(el, () => draw(true));
+    bindRowLinks(el);
   };
   el.innerHTML = pageHead("Übersicht", "Lade …");
   await draw(false);

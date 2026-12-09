@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/smtp"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -78,22 +79,81 @@ var rank = map[string]int{"info": 0, "warning": 1, "critical": 2}
 // Wants reports whether a message of that severity should be sent.
 func (s Settings) Wants(sev string) bool { return rank[sev] >= rank[s.MinSeverity] }
 
-// Send delivers the message to all enabled channels and joins their errors.
+// The channels, named as in the UI.
+const (
+	ChannelMail     = "E-Mail"
+	ChannelHook     = "Webhook"
+	ChannelTelegram = "Telegram"
+)
+
+// Channels lists the enabled channels.
+func (s Settings) Channels() []string {
+	var out []string
+	if s.MailEnabled {
+		out = append(out, ChannelMail)
+	}
+	if s.HookEnabled {
+		out = append(out, ChannelHook)
+	}
+	if s.TelegramEnabled {
+		out = append(out, ChannelTelegram)
+	}
+	return out
+}
+
+// Channel returns only the settings that decide whether a channel can deliver, to compare them.
+func (s Settings) Channel(name string) Settings {
+	switch name {
+	case ChannelMail:
+		return Settings{MailEnabled: s.MailEnabled, SMTPHost: s.SMTPHost, SMTPPort: s.SMTPPort, SMTPSec: s.SMTPSec,
+			SMTPUser: s.SMTPUser, SMTPPass: s.SMTPPass, MailFrom: s.MailFrom, MailTo: s.MailTo}
+	case ChannelHook:
+		return Settings{HookEnabled: s.HookEnabled, HookKind: s.HookKind, HookURL: s.HookURL, HookToken: s.HookToken}
+	case ChannelTelegram:
+		return Settings{TelegramEnabled: s.TelegramEnabled, TelegramToken: s.TelegramToken, TelegramChat: s.TelegramChat}
+	}
+	return Settings{}
+}
+
+// ChannelError is the error of one channel.
+type ChannelError struct {
+	Channel string
+	Err     error
+}
+
+func (e *ChannelError) Error() string { return e.Channel + ": " + e.Err.Error() }
+func (e *ChannelError) Unwrap() error { return e.Err }
+
+// ChannelErrors returns the channels that failed in an error of Send.
+func ChannelErrors(err error) []*ChannelError {
+	if ce, ok := err.(*ChannelError); ok {
+		return []*ChannelError{ce}
+	}
+	var out []*ChannelError
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, e := range j.Unwrap() {
+			out = append(out, ChannelErrors(e)...)
+		}
+	}
+	return out
+}
+
+// Send delivers the message to all enabled channels and joins their errors (ChannelErrors).
 func Send(ctx context.Context, s Settings, m Message) error {
 	var errs []error
 	if s.MailEnabled {
 		if err := sendMail(s, m); err != nil {
-			errs = append(errs, fmt.Errorf("E-Mail: %w", err))
+			errs = append(errs, &ChannelError{ChannelMail, err})
 		}
 	}
 	if s.HookEnabled {
 		if err := sendHook(ctx, s, m); err != nil {
-			errs = append(errs, fmt.Errorf("Webhook: %w", err))
+			errs = append(errs, &ChannelError{ChannelHook, err})
 		}
 	}
 	if s.TelegramEnabled {
 		if err := sendTelegram(ctx, s, m); err != nil {
-			errs = append(errs, fmt.Errorf("Telegram: %w", err))
+			errs = append(errs, &ChannelError{ChannelTelegram, err})
 		}
 	}
 	return errors.Join(errs...)
@@ -233,7 +293,12 @@ func sendHook(ctx context.Context, s Settings, m Message) error {
 	}
 	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
 	if err != nil {
-		return err
+		// The URL may contain a token (Gotify): never pass it on in the error.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return fmt.Errorf("%s nicht erreichbar: %w", req.URL.Host, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {

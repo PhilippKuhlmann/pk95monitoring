@@ -202,6 +202,9 @@ type Overview struct {
 	Events   []store.Event `json:"events"` // the last 10
 	Recent   []store.Event `json:"recent"` // the last 12 hours (at most 300)
 	Groups   []string      `json:"groups"`
+	Outlook  Outlook       `json:"outlook"`
+	// NotifyFailed: channels that cannot deliver at the moment, usually empty.
+	NotifyFailed []NotifyFailure `json:"notify_failed"`
 }
 
 // Core is the engine. Fields are set by New; collectors may be replaced (demo, tests)
@@ -268,7 +271,8 @@ type Core struct {
 
 	wake         chan struct{}
 	tm           timings
-	notifyFail   atomic.Bool // a notification failed and the warning event was written
+	nmu          sync.Mutex
+	notifyFail   map[string]NotifyFailure // by channel: the last message failed (guarded by nmu)
 	notifyWG     sync.WaitGroup
 	centralFail  atomic.Bool
 	centralNext  time.Time   // next central push (Run goroutine only)

@@ -628,7 +628,7 @@ certificate, port 8007). Changing or deleting the device drops the cached client
 
 ## Storage forecast (`core/forecast.go`)
 
-`forecastTick` (Run loop, every hour, first run at the first silence tick) reads the series `disk.usage`,
+`UpdateForecasts` (in `core.New`, then every hour by `forecastTick` in the Run loop) reads the series `disk.usage`,
 `storage.usage` and `zfs.usage` with a check key and a sample in the last day (`store.LatestSeries`) and their hourly
 averages of the last 28 days (`store.Query`, chunks of 200 series). `growthRate` looks for drops of more than 3
 percentage points (consecutive ones are one cleanup): none – the last 14 days; one (a one-time cleanup or resize) –
@@ -645,6 +645,7 @@ that fills them in `fakepbs.Store.FullInDays` (`Server.Growth`). Check page: a f
 `forecast.days` gets an amber dashed trend series (`trend: true`, label "Prognose", legend "voll in N Tagen") from
 the last value with the same rate, up to half the range into the future (`drawChart` widens the time axis and marks
 now with a dotted line; the tooltip interpolates the line).
+The first run is part of `core.New`, before any report or poll: otherwise a restart would resolve the forecast alerts and raise them again.
 
 ## Status page (`core/statuspage.go`)
 
@@ -818,17 +819,32 @@ Public:
   60 requests per minute and client like the external API). `web/status.js` renders it and reloads every minute.
 
 Authenticated:
-- `GET /api/overview` → `{counts:{ok,warn,crit,unknown,maintenance,disabled}, totals:Totals, offline:[DashCheck], problems:[DashCheck], devices:[DeviceRow], alerts:[Alert active], events:[Event ×10], recent:[Event of the last 12 h, ≤300], groups:[string]}`
-  (`core/dashboard.go`). `Totals` = `{devices, agents, disabled, checks, checks_ok, checks_warn, checks_crit, checks_unknown, offline, maintenance}`:
-  devices as in the device list (enabled, attached agents belong to their device), checks of all enabled devices
-  without `reach` and `discovery` (quiet ones included). `DashCheck` = `{device_id, device, device_type, folder?, key, name, group?, state, message, since, last_ok?, acked?}`:
+- `GET /api/overview` → `{counts:{ok,warn,crit,unknown,maintenance,disabled}, totals:Totals, offline:[DashCheck], problems:[DashCheck], devices:[DeviceRow], alerts:[Alert active], events:[Event ×10], recent:[Event of the last 12 h, ≤300], groups:[string], outlook:Outlook, notify_failed:[{channel, error, since}]}`
+  (`core/dashboard.go`). `Totals` = `{devices, online, devices_offline, agents, disabled, checks, checks_ok, checks_warn, checks_crit, checks_unknown, offline, maintenance}`:
+  devices as in the device list (enabled, attached agents belong to their device) = `online` + `devices_offline` +
+  `maintenance` + those without data yet; `offline` also counts unreachable attached devices. Checks of all enabled
+  devices without `reach` and `discovery` (quiet ones included); an offline device's checks are stale and not counted. `DashCheck` = `{device_id, device, device_type, folder?, key, name, group?, state, message, since, last_ok?, acked?}`:
   `offline` = devices whose `reach` is crit (open before acknowledged, longest outage first); `problems` = warn/crit checks in mode alert
   (inventory included), open before acknowledged, crit before warn, newest first. Devices that are disabled or in
   maintenance are counted but not listed; the checks of an offline device are left out (stale).
-  The Übersicht page shows these (no device cards): totals, offline devices, problem checks with "Quittieren"
-  (via the open alert of device and check) and the last 12 hours of events (filter all / warnings and errors).
-  Acknowledged lines count as OK there: not in the headline, tone, tiles or panel counts, but listed below the open
-  ones under "Quittiert · n" with a green "Quittiert" pill, what it was (Offline/Fehler/Warnung) and who acknowledged.
+  The Übersicht page starts with two groups of status badges (`.sbadge`): devices (green "Online", red "Offline") and
+  services (green "OK", yellow "Warnung", red "Kritisch"), each under its total. An offline device counts only as a
+  device. "Offline", "Warnung" and "Kritisch" filter the table below; a badge with nothing to do (0, or every outage
+  acknowledged) is gray. Unknown checks, devices without data, in maintenance and disabled ones follow as one quiet line,
+  only when there are any. Then the row `.outlook` from `Outlook` = `{backups:{total, ok, warn, crit, state}, storage:Due,
+  expiry:Due, updates:{total, pending, security, state}}` with `Due` = `{total, next:ExpiryRow|null, more, handled, state}`
+  (`internal/core/outlook.go`): small links to "Sicherungen", "Ablaufdaten" and "Updates" with the numbers of those pages,
+  gray unless `state` is warn or crit, missing when nothing is monitored (null). `next` is the worst `level`, then the
+  soonest; acknowledged and quiet rows do not count (`handled`). `notify_failed` lists the enabled channels whose last
+  message failed (`internal/core/notifyhealth.go`, kept in memory per channel until a delivery, a successful test with the
+  saved settings or a change of the channel); the page shows it as a red notice at the very top.
+  Below, over the full width and with the same column widths: the table "Offene Probleme"
+  (always all of them, scrolling inside the table, under the headings offline, critical, warning; a refresh keeps the
+  scroll position) with "Quittieren" (via the open alert of device and
+  check), and the table "Letzte 12 Stunden" (15 events, filter all / problems only; `dashEvent` splits alert titles
+  "Warnung: web01 – Dienst" into the columns). Narrow screens show the lines as cards.
+  Acknowledged lines do not count as warning or critical there: they are in the collapsed part "Quittiert n" with a
+  green "Quittiert" pill, what it was (Offline/Kritisch/Warnung) and who acknowledged.
 - `DeviceRow` = `{id, name, type, host, group, enabled, no_alerts, maintenance_until, state, message, since, last_poll, os, platform, agent_version, checks:{ok,warn,crit,unknown}, cpu, mem, disk, parent_id?, parent_name?, attached, attached_types?}` (cpu/mem/disk: latest % or null; disk = max disk.usage; a parent without own values shows the highest of its agents; `attached` = number of attached agents, `attached_types` their device types)
 - `GET /api/devices` → `{devices:[DeviceRow], groups:[string]}` (overview and list: top-level devices only, see "Attached agents")
 - `POST /api/devices` (Device) → Device; `PUT /api/devices/{id}` → Device; `DELETE /api/devices/{id}` → `{ok}`
@@ -870,7 +886,7 @@ Authenticated:
   link (copy, "Neuer Link"), the services (dialog with mode and folder/device pick list, order arrows) and a
   preview drawn by `PK95Status.render` from `status.js` (loaded by index.html too).
 - `GET /api/updates` → `{rows:[UpdateRow]}`: every `updates` / `pve:updates:<node>` check of the enabled devices,
-  worst first – `{device_id, device, name, check_key, group, type, os, platform, state, acked, message, pending,
+  worst first – `{device_id, device, name, check_key, group, type, os, platform, state, acked, mode, message, pending,
   security, age, failed (null when not reported), reboot, last_install, titles, updated}`.
 - `GET /api/backups` → `{rows:[BackupRow], jobs:[BackupJob], storages:[BackupStorage], servers:[BackupServer]}`; jobs =
   the Proxmox backup jobs (from `pve:backup`, state and message of their last run, raise no alert of their own; disabled:
@@ -887,8 +903,8 @@ Authenticated:
 - `GET /api/expiry` → `{rows:[ExpiryRow]}`: every check with `cert.days` or `domain.days` (and domain checks
   without a date) and every check with `forecast.days` ≤ 90 (kind storage, the smallest one), soonest first –
   `{device_id, device, group, check_key, name, kind: cert|domain|storage, days (null = unknown), until (storage:
-  fact "Voll voraussichtlich"), detail (issuer / registrar / "<usage> belegt · Zuwachs <rate> % pro Tag"), state,
-  acked, message}`.
+  fact "Voll voraussichtlich"), detail (issuer / registrar / "<usage> belegt · Zuwachs <rate> % pro Tag"), state, level
+  (ok|warn|crit: the threshold verdict on `days` alone, not the state of the whole check), acked, mode, message}`.
 - `GET /api/update` → UpdateInfo `{current, latest, tag, available, notes, url, published, checked, error, auto_check,
   helper, helper_mode, phase (requested|running|done|failed), phase_tag, started, finished, log, can_install, reason,
   repo}`; `PUT /api/update {auto_check}`; `POST /api/update/check` (502 with the reason when GitHub fails);

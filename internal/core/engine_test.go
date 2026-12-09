@@ -566,7 +566,9 @@ func TestDashboard(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt := ov.Totals
-	if tt.Devices != 4 || tt.Agents != 4 || tt.Disabled != 1 || tt.Maintenance != 1 || tt.Offline != 1 || tt.Checks != 5 || tt.ChecksCrit != 1 || tt.ChecksWarn != 1 || tt.ChecksUnknown != 2 {
+	// the silent device counts as offline, its (stale) check no longer as a check
+	if tt.Devices != 4 || tt.Online != 2 || tt.DevOffline != 1 || tt.Agents != 4 || tt.Disabled != 1 || tt.Maintenance != 1 || tt.Offline != 1 ||
+		tt.Checks != 4 || tt.ChecksOK != 1 || tt.ChecksCrit != 1 || tt.ChecksWarn != 1 || tt.ChecksUnknown != 1 {
 		t.Fatalf("totals %+v", tt)
 	}
 	if len(ov.Offline) != 1 || ov.Offline[0].DeviceID != silent || ov.Offline[0].LastOK == 0 {
@@ -595,5 +597,32 @@ func TestDashboard(t *testing.T) {
 	e.clk.Add(13 * time.Hour)
 	if ov, _ = e.c.Overview(context.Background()); len(ov.Recent) != 0 {
 		t.Fatalf("events older than 12 hours: %+v", ov.Recent)
+	}
+}
+
+// An unreachable attached agent is listed as offline, but its device still counts as one device
+// and is not offline itself.
+func TestDashboardAttachedOffline(t *testing.T) {
+	e := newEnv(t, Options{})
+	other := e.agentDevice(t, "other", nil)
+	if err := e.c.ImportDevice(model.Device{ID: "pve", Name: "pve", Type: model.TypeSNMP, Host: "10.0.0.1", Enabled: true,
+		Created: e.clk.Now().Unix(), SNMP: &model.SNMPConfig{Community: "public"}}); err != nil {
+		t.Fatal(err)
+	}
+	ag := e.agentDevice(t, "ag", nil)
+	if _, errs, err := e.c.Attach("pve", ag, ""); err != nil || len(errs) > 0 {
+		t.Fatalf("attach: %v %v", errs, err)
+	}
+	e.report(t, ag, diskCheck(10))
+	e.clk.Add(4 * time.Minute)
+	e.report(t, other, diskCheck(10))
+	e.c.checkSilence()
+	ov, err := e.c.Overview(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// "pve" was never polled: neither online nor offline
+	if tt := ov.Totals; tt.Devices != 2 || tt.Online != 1 || tt.DevOffline != 0 || tt.Offline != 1 || tt.Checks != 1 || len(ov.Offline) != 1 {
+		t.Fatalf("totals %+v offline %+v", tt, ov.Offline)
 	}
 }

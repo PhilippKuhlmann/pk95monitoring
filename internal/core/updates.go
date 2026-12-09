@@ -20,6 +20,7 @@ type UpdateRow struct {
 	Platform string `json:"platform,omitempty"`
 	State    string `json:"state"`
 	Acked    bool   `json:"acked,omitempty"`
+	Mode     string `json:"mode,omitempty"`
 	Message  string `json:"message"`
 	// Pending, Security, Age (days since the last installation) and Failed are nil when the
 	// system does not report them.
@@ -53,7 +54,7 @@ func (c *Core) Updates() []UpdateRow {
 				continue
 			}
 			r := UpdateRow{DeviceID: id, Device: c.displayName(d), Name: cs.Name, CheckKey: cs.Key, Group: d.Group, Type: d.Type,
-				State: cs.State, Acked: cs.Acked, Message: cs.Message, Updated: rt.st.LastPoll,
+				State: cs.State, Acked: cs.Acked, Mode: cs.Mode, Message: cs.Message, Updated: rt.st.LastPoll,
 				Reboot:      strings.HasPrefix(cs.Message, "Neustart erforderlich"),
 				LastInstall: cs.Facts["Letzte Installation"], Titles: cs.Facts["Ausstehend"]}
 			if p, ok := c.parentOf(d); ok && r.Group == "" {
@@ -113,8 +114,12 @@ type ExpiryRow struct {
 	Until    string   `json:"until,omitempty"`
 	Detail   string   `json:"detail,omitempty"` // issuer, registrar or growth
 	State    string   `json:"state"`
-	Acked    bool     `json:"acked,omitempty"`
-	Message  string   `json:"message"`
+	// Level judges the days alone (ok, warn, crit): the state of a web check is also crit when
+	// the site is down, however long its certificate is valid.
+	Level   string `json:"level"`
+	Acked   bool   `json:"acked,omitempty"`
+	Mode    string `json:"mode,omitempty"`
+	Message string `json:"message"`
 }
 
 // forecastListDays: storage that is full within this many days is listed on "Ablaufdaten".
@@ -123,6 +128,7 @@ const forecastListDays = 90
 // Expiry lists the certificates and domains of all enabled devices and the storage that is
 // full within forecastListDays (forecast.go), soonest first (unknown dates last).
 func (c *Core) Expiry() []ExpiryRow {
+	set := c.Settings()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	out := []ExpiryRow{}
@@ -133,23 +139,24 @@ func (c *Core) Expiry() []ExpiryRow {
 		}
 		for _, cs := range rt.st.Checks {
 			r := ExpiryRow{DeviceID: id, Device: c.displayName(d), Group: d.Group, CheckKey: cs.Key, Name: cs.Name,
-				State: cs.State, Acked: cs.Acked, Message: cs.Message}
-			fwLicense := false // a firewall subscription (license.days), not Microsoft 365
+				State: cs.State, Level: model.StateOK, Acked: cs.Acked, Mode: cs.Mode, Message: cs.Message}
+			var days model.Metric // the metric behind r.Days
+			fwLicense := false    // a firewall subscription (license.days), not Microsoft 365
 			for _, m := range cs.Metrics {
 				switch {
 				case m.Name == "cert.days" || m.Name == "domain.days":
 					v := m.Value
-					r.Days, r.Kind = &v, strings.TrimSuffix(m.Name, ".days")
+					r.Days, r.Kind, days = &v, strings.TrimSuffix(m.Name, ".days"), m
 				case m.Name == "m365.cred_days":
 					v := m.Value
-					r.Days, r.Kind = &v, "app"
+					r.Days, r.Kind, days = &v, "app", m
 				case m.Name == "m365.sub_days" || m.Name == "license.days":
 					v := m.Value
-					r.Days, r.Kind = &v, "license"
+					r.Days, r.Kind, days = &v, "license", m
 					fwLicense = m.Name == "license.days"
 				case m.Name == forecastMetric && m.Value <= forecastListDays && (r.Days == nil || m.Value < *r.Days):
 					v := m.Value
-					r.Days, r.Kind = &v, "storage"
+					r.Days, r.Kind, days = &v, "storage", m
 				}
 			}
 			if _, ok := cs.Facts["RDAP-Server"]; ok {
@@ -184,6 +191,12 @@ func (c *Core) Expiry() []ExpiryRow {
 				}
 			default:
 				continue
+			}
+			if r.Days != nil {
+				lists := append(append([][]model.Threshold{d.Thresholds}, set.SharedThresholds(d)...), model.DefaultThresholds())
+				if t, ok := findThreshold(days, lists...); ok {
+					r.Level, _ = judge(t, days.Value)
+				}
 			}
 			out = append(out, r)
 		}

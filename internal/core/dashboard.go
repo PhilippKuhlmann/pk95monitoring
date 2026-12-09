@@ -19,18 +19,21 @@ const (
 )
 
 // Totals are the general numbers of the dashboard. Devices counts what the device list shows
-// (attached agents belong to their device); checks count every device's checks except the
-// reachability and the inventory, quiet ones included.
+// (attached agents belong to their device): online, offline, in maintenance or without data yet.
+// Checks count every device's checks except the reachability and the inventory, quiet ones
+// included; those of an unreachable device are stale and not counted.
 type Totals struct {
-	Devices       int `json:"devices"`  // enabled devices
-	Agents        int `json:"agents"`   // enabled agents (attached ones included)
-	Disabled      int `json:"disabled"` // switched off
+	Devices       int `json:"devices"`         // enabled devices
+	Online        int `json:"online"`          // of these: reachable, not in maintenance
+	DevOffline    int `json:"devices_offline"` // of these: unreachable, not in maintenance
+	Agents        int `json:"agents"`          // enabled agents (attached ones included)
+	Disabled      int `json:"disabled"`        // switched off
 	Checks        int `json:"checks"`
 	ChecksOK      int `json:"checks_ok"`
 	ChecksWarn    int `json:"checks_warn"`
 	ChecksCrit    int `json:"checks_crit"`
 	ChecksUnknown int `json:"checks_unknown"`
-	Offline       int `json:"offline"`     // unreachable, not in maintenance
+	Offline       int `json:"offline"`     // DevOffline and unreachable attached devices
 	Maintenance   int `json:"maintenance"` // devices in maintenance
 }
 
@@ -94,15 +97,28 @@ func (c *Core) dashboard(now int64) (Totals, []DashCheck, []DashCheck) {
 		bad := func(cs model.CheckStatus) bool {
 			return !maint && cs.Mode == "" && (cs.State == model.StateWarn || cs.State == model.StateCrit)
 		}
+		reach, hasReach := rt.check(reachKey)
+		if hasReach && reach.State == model.StateCrit && !maint {
+			// the checks of an unreachable device are stale: its offline line says it all
+			t.Offline++
+			if top {
+				t.DevOffline++
+			}
+			l := line(reach)
+			l.LastOK = rt.st.LastOK
+			offline = append(offline, l)
+			continue
+		}
+		known := len(rt.st.Checks) > 0 // network checks have no reachability of their own
+		if hasReach {
+			known = reach.State == model.StateOK || reach.State == model.StateWarn
+		}
+		if top && !maint && known {
+			t.Online++
+		}
 		for _, cs := range rt.st.Checks {
 			switch cs.Key {
 			case reachKey:
-				if cs.State == model.StateCrit && !maint {
-					t.Offline++
-					l := line(cs)
-					l.LastOK = rt.st.LastOK
-					offline = append(offline, l)
-				}
 				continue
 			case model.DiscoveryKey:
 				if bad(cs) {
@@ -126,12 +142,6 @@ func (c *Core) dashboard(now int64) (Totals, []DashCheck, []DashCheck) {
 			}
 		}
 	}
-	// the checks of an unreachable device are stale: its offline line says it all
-	off := map[string]bool{}
-	for _, o := range offline {
-		off[o.DeviceID] = true
-	}
-	problems = slices.DeleteFunc(problems, func(p DashCheck) bool { return off[p.DeviceID] })
 	slices.SortFunc(offline, func(a, b DashCheck) int { // open before acknowledged, longest outage first
 		if a.Acked != b.Acked {
 			if a.Acked {

@@ -43,9 +43,12 @@ Go-Programm mit SQLite und eigener Weboberfläche (dieselbe Optik wie PK95 ProxB
 - **Sicherungen:** letzte Sicherung jedes Proxmox-Gasts (auch auf PBS), Proxmox Backup Server direkt (Datastores,
   Verifizierung, Sicherungsgruppen, Sync-/Prune-/Verify-Jobs), Veeam Backup & Replication (Jobs, ausgefallene Läufe,
   Repositories) und eine eigene Seite mit allen Sicherungen.
-- **Übersicht (Dashboard):** wie viele Geräte und Dienste überwacht werden, welche Geräte offline sind, welche
-  Dienste eine Warnung oder einen Fehler haben (direkt quittierbar) und was in den letzten 12 Stunden passiert ist.
-  Quittierte Probleme zählen dort nicht mehr als Fehler: Sie stehen grün als „Quittiert“ unter den offenen.
+- **Übersicht (Dashboard):** oben farbige Status-Badges, getrennt nach Geräten (online, offline) und Diensten (Grün =
+  OK, Gelb = Warnung, Rot = Kritisch). Ein Gerät, das offline ist, zählt nur bei den Geräten, seine Dienste zählen
+  solange nicht mit. Darunter vier kleine Felder: Sicherungen, Speicher, der bald voll ist, das nächste Ablaufdatum und
+  offene Updates – grau, solange nichts zu tun ist. Kommen Benachrichtigungen nicht an, steht das ganz oben in Rot. Ein Klick auf „Offline“, „Warnung“ oder „Kritisch“ filtert die Tabelle der offenen Probleme
+  (immer vollständig, sortiert nach Offline, Kritisch, Warnung; direkt quittierbar); darunter steht als zweite Tabelle, was in den letzten 12 Stunden passiert ist.
+  Quittierte Probleme stehen eingeklappt unter „Quittiert“ und zählen nicht als Warnung oder Kritisch.
 - **Übersichten:** Update-Stand aller Server, Systemprotokolle (Windows und Linux) mit Regeln und Ausnahmen, Ablaufdaten aller Zertifikate und Domains samt Speicherprognose („voll in 23 Tagen“), Verfügbarkeitsberichte
   (auch als Monatsbericht per E-Mail).
 - **Alarme und Benachrichtigungen** per E-Mail, Telegram, ntfy, Gotify oder Webhook – mit Schwellwerten,

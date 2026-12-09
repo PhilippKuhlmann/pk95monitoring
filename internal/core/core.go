@@ -75,7 +75,8 @@ func New(st *store.Store, opt Options) (*Core, error) {
 		St: st, Opt: opt, Started: time.Now().Unix(),
 		Agents:  agentdist.NewCatalog(opt.AgentDir, opt.Version),
 		Proxmox: proxmox.New(), SNMP: snmp.New(), NUT: nut.New(), Veeam: veeam.New(), PBS: pbs.New(), Redfish: redfish.New(), M365: m365.New(), UniFi: unifi.New(), OPNsense: opnsense.New(),
-		Notify: notify.Send, Mail: notify.SendMail, Now: time.Now, Scanner: netscan.Scan,
+		notifyFail: map[string]NotifyFailure{},
+		Notify:     notify.Send, Mail: notify.SendMail, Now: time.Now, Scanner: netscan.Scan,
 		devices: map[string]model.Device{}, rt: map[string]*devState{}, open: map[string]*openAlert{},
 		windows: map[string]MaintWindow{}, winActive: map[string]int64{},
 		nrules: map[string]NotifyRule{}, digests: map[string]int64{},
@@ -182,6 +183,11 @@ func New(st *store.Store, opt Options) (*Core, error) {
 			continue
 		}
 		c.open[k] = &openAlert{a: a, notified: a.Started, peak: a.Severity}
+	}
+	// Before the first report or poll: without the growth rates the open forecast alerts would be
+	// resolved and raised again after every restart.
+	if err := c.UpdateForecasts(); err != nil {
+		log.Printf("forecast: %v", err)
 	}
 	return c, nil
 }
@@ -467,6 +473,7 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 			return nil, err
 		}
 	}
+	c.forgetFailures(old.Notify, s.Notify)
 	if s.Central != old.Central {
 		c.centralReset.Store(true) // push soon with the new settings, not after the old interval
 	}
@@ -576,7 +583,9 @@ func (c *Core) TestNotify(ctx context.Context, s notify.Settings) error {
 	}
 	m := c.message("info", "PK95 Monitoring", "Testnachricht",
 		"Diese Testnachricht bestätigt, dass die Benachrichtigungen ankommen.", nil)
-	return c.Notify(ctx, s, m)
+	err := c.Notify(ctx, s, m)
+	c.noteTest(s, err)
+	return err
 }
 
 // ---- events and notifications ----
@@ -618,8 +627,8 @@ func (c *Core) message(severity, source, title, body string, d *notify.Details) 
 }
 
 // send delivers m in the background when a channel is on and gate passes the filter.
-// The first failure becomes a warning event; further ones are only logged until a
-// notification succeeds again.
+// The first failure of a channel becomes a warning event; further ones are only logged until a
+// notification succeeds over it again.
 func (c *Core) send(m notify.Message, gate string) {
 	ns := c.Settings().Notify
 	if !channelsOn(ns) || !ns.Wants(gate) {
@@ -636,12 +645,12 @@ func (c *Core) deliver(ns notify.Settings, m notify.Message) {
 		ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
 		defer cancel()
 		err := c.Notify(ctx, ns, m)
+		fresh := c.noteDelivery(ns, err)
 		if err == nil {
-			c.notifyFail.Store(false)
 			return
 		}
 		log.Printf("notify: %v", err)
-		if c.notifyFail.CompareAndSwap(false, true) {
+		if fresh {
 			ev := store.Event{TS: c.Now().Unix(), Severity: "warning", Source: "Benachrichtigung",
 				Title: "Benachrichtigung fehlgeschlagen", Body: err.Error()}
 			if _, err := c.St.AddEvent(ev); err != nil {

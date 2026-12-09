@@ -4,6 +4,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/store"
@@ -126,6 +127,33 @@ func TestForecast(t *testing.T) {
 	if len(rows) != 1 || rows[0].Kind != "storage" || rows[0].CheckKey != "disk:E:" || math.Abs(*rows[0].Days-10) > 0.5 ||
 		rows[0].Until == "" || !strings.Contains(rows[0].Detail, "2 % pro Tag") {
 		t.Fatalf("expiry %+v", rows)
+	}
+}
+
+// After a restart the first report already has the forecast: its alert is not resolved and raised again.
+func TestForecastAfterRestart(t *testing.T) {
+	e := newEnv(t, Options{})
+	e.clk.t = time.Now() // New uses the real time
+	id := e.agentDevice(t, "fs", nil)
+	now := e.clk.Now().Unix()
+	disk := func(pct float64) model.Check {
+		return model.Check{Key: "disk:E:", Name: "Festplatte E:", Group: "Festplatten", State: model.StateOK,
+			Metrics: []model.Metric{{Name: "disk.usage", Instance: "E:", Value: pct, Unit: "%"}}}
+	}
+	for ts := now - 7*86400; ts < now; ts += 1800 {
+		if err := e.st.WriteMetrics(id, ts, []model.Check{disk(80 - 2*float64(now-ts)/86400)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c2, err := New(e.st, Options{AgentDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2.Now, c2.Notify = e.clk.Now, e.rec.send
+	e.c = c2
+	e.report(t, id, disk(80))
+	if cs, _ := findCheck(c2.Status(id), "disk:E:"); cs.State != model.StateWarn {
+		t.Fatalf("first report after the restart: %+v", cs)
 	}
 }
 
