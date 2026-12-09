@@ -42,7 +42,7 @@ func TestMigrateFromEmpty(t *testing.T) {
 		t.Fatalf("user_version = %d, want %d", v, len(migrations))
 	}
 	for _, table := range []string{"settings", "objects", "users", "sessions", "events", "series", "samples",
-		"rollups", "alerts", "statuses", "api_tokens", "agent_tokens"} {
+		"rollups", "alerts", "statuses", "api_tokens", "agent_tokens", "passkeys"} {
 		if n := count(t, s, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table); n != 1 {
 			t.Errorf("table %s missing", table)
 		}
@@ -115,10 +115,10 @@ func TestUsersSessionsEvents(t *testing.T) {
 	if u, err := s.UserByName("admin"); err != nil || u.ID != id {
 		t.Fatalf("UserByName case-insensitive: %+v %v", u, err)
 	}
-	if err := s.CreateSession("tok1", id, time.Hour); err != nil {
+	if err := s.CreateSession("tok1", id, 0, time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CreateSession("tok2", id, time.Hour); err != nil {
+	if err := s.CreateSession("tok2", id, 0, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetPassword(id, "h2", "tok1"); err != nil {

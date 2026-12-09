@@ -189,6 +189,27 @@ Der Proxy reicht alles weiter, auch `/agent/` (Installation, Downloads und Meldu
 der Server nur von lokalen bzw. privaten Adressen aus (wie sie ein Proxy auf demselben Host oder im selben Netz
 hat). Ein vollständiges Beispiel steht auskommentiert in der `docker-compose.yml` (`kunde-c`).
 
+## Anmeldung mit Passkey
+
+Statt mit Benutzername und Passwort kannst du dich mit einem Passkey anmelden: Fingerabdruck, Gesicht, Geräte-PIN,
+Passwortmanager oder Sicherheitsschlüssel. Einrichten unter **Einstellungen → Konto → Passkey hinzufügen** (Name und
+aktuelles Passwort angeben); danach zeigt die Anmeldeseite „Mit Passkey anmelden“. Mehrere Passkeys je Konto sind
+möglich. Das Passwort funktioniert immer weiter, aussperren kannst du dich damit also nicht.
+
+Voraussetzungen (vom Browser vorgegeben):
+
+- Die Oberfläche wird über einen **Hostnamen** geöffnet, nicht über eine IP-Adresse.
+- **HTTPS mit einem Zertifikat, dem der Browser vertraut.** Mit dem selbst erzeugten Zertifikat geht es nicht, auch
+  nicht nach „Trotzdem fortfahren“ – am einfachsten ist ein [Reverse Proxy](#hinter-einem-reverse-proxy-empfohlen-mit-eigenem-zertifikat).
+  Ausnahme: `localhost`.
+- Der Reverse Proxy reicht den Hostnamen weiter (`Host` oder `X-Forwarded-Host`; Caddy und Traefik tun das von
+  selbst, nginx mit `proxy_set_header Host $http_host;`), oder `PK95MON_PUBLIC_URL` ist die Adresse, die im Browser steht.
+
+Geht es an einer Adresse nicht, steht der Grund in der Oberfläche. Ein Passkey gilt nur für den Hostnamen, unter dem er
+eingerichtet wurde: Nach einer Umbenennung mit dem Passwort anmelden und ihn neu einrichten. Ist ein Gerät verloren,
+den Passkey in der Liste entfernen – damit gestartete Sitzungen enden sofort. Eine Passwortänderung lässt Passkeys
+bestehen.
+
 ## Umgebungsvariablen
 
 | Variable | Standard (Image) | Bedeutung |
@@ -978,7 +999,9 @@ Die Datenbank wird beim Start automatisch migriert. Die Agents ziehen mit automa
 ## Sicherheit
 
 - HTTPS mit selbst erzeugtem Zertifikat (`/data/cert.pem`, `key.pem` – durch eigene ersetzbar).
-- Anmeldung mit Sitzungscookie, ändernde Anfragen brauchen einen eigenen Header (CSRF-Schutz).
+- Anmeldung mit Sitzungscookie, ändernde Anfragen brauchen einen eigenen Header (CSRF-Schutz). Nach 10 Fehlversuchen
+  (Passwort oder Passkey) ist eine Adresse 15 Minuten gesperrt.
+- Passkeys verlangen immer PIN oder Biometrie des Geräts; der Server speichert nur den öffentlichen Schlüssel.
 - Proxmox und Agents pinnen Zertifikate per **SHA-256-Fingerabdruck**; Agent-Downloads werden per SHA-256 geprüft.
 - Secrets (Proxmox-Token, SNMP-Community und -Passwörter, NUT-Passwort, Benachrichtigungs-Token) werden nie an den Browser
   zurückgegeben. API- und Agent-Tokens liegen nur als Hash in der Datenbank.

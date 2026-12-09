@@ -21,7 +21,7 @@ the overview for them. Shared types: `internal/model/model.go` (read it first �
 | `main.go` | server entry: env → `app.Config` → `app.Run` |
 | `cmd/pk95agent/` | agent entry (CLI: install, uninstall, run, once, version) |
 | `internal/model` | shared types (no deps) |
-| `internal/store` | SQLite: settings, objects (JSON docs), users, sessions, events, metrics, rollups, alerts, statuses, API tokens, agent tokens |
+| `internal/store` | SQLite: settings, objects (JSON docs), users, sessions, passkeys, events, metrics, rollups, alerts, statuses, API tokens, agent tokens |
 | `internal/notify` | e-mail / Telegram / ntfy / Gotify / webhook (copied from ProxBackup, done) |
 | `internal/collect/proxmox` | Proxmox VE API client + collector |
 | `internal/collect/snmp` | SNMP collector (gosnmp); profiles incl. `unifi` and `sophos` (SFOS-FIREWALL-MIB), switch MIBs (LLDP, PoE) |
@@ -90,6 +90,35 @@ host>`. The proxy forwards everything incl. `/agent/`. `X-Forwarded-*` headers a
 from a loopback/private peer (`api.fromProxy`): without TLS the rate limits take the client from
 the last `X-Forwarded-For` entry, and the session cookie is `Secure` when
 `X-Forwarded-Proto: https`.
+
+## Passkeys (WebAuthn)
+
+`internal/api/passkeys.go`, library `github.com/go-webauthn/webauthn` (server only, CGO-free; the agent does not
+link it). ProxBackup has no passkeys yet; this is the pattern to copy.
+
+- Discoverable credentials (`residentKey: required`, no user name at sign-in), `userVerification: required`,
+  attestation `none`. There is no other second factor: a passkey with user verification is device + PIN/biometrics
+  and replaces user name and password. The password always stays as the fallback.
+- RP ID = host name of the page, origin = the browser's `Origin` header (`passkeyOrigin`). It must equal the address
+  the request was sent to (`Host`, or `X-Forwarded-Host` from a loopback/private peer) or the public URL. The public
+  URL alone does not decide because it is the agents' address and may be an IP. Refused with a German reason: IP
+  addresses, HTTP except localhost, a proxy that hides the host name. The origin is compared with its port, the RP ID
+  has none: instances on one host with different ports see each other's passkeys in the browser's list but cannot
+  use them. Hence the random user handle (`users.passkey_handle`; with the user ID the authenticator would overwrite
+  the passkey of the other instance) and the instance in the account name ("admin (Musterkunde)").
+- Ceremonies (`ceremonies`): in memory, 5 minutes, single use (taken before the check, so a failed attempt uses the
+  challenge up too), at most 30 per client and 5000 in all (the oldest go). A restart drops them.
+- Adding one needs the current password (like changing the password), so a stolen session does not become permanent
+  access. At most 20 per account.
+- Sign counter: not increasing (and not 0 on both sides, as with synced passkeys) = refused, plus a warning event
+  "Passkey „…“ abgelehnt"; the stored counter stays. `UsePasskey` updates only if the counter is still the one read.
+- Failures count for the same limit as wrong passwords. Adding and removing write an event; successful sign-ins write
+  none, like with the password (`last_used` shows them).
+- Removing one ends the sessions started with it (`sessions.passkey_id`, cascade) except the caller's own. Changing
+  the password ends the other sessions but keeps the passkeys.
+- Browsers refuse WebAuthn on pages with certificate errors, even after the warning was accepted, and a page cannot
+  detect that beforehand: the account page shows a note when the server's own certificate is self-signed
+  (`self_signed`), and `passkeyFail` in `web/app.js` translates the browser's error.
 
 ## Docker
 
@@ -756,6 +785,8 @@ run automatically on start), plus:
 - `statuses(device_id PK, data TEXT)` – persisted DeviceStatus JSON
 - `api_tokens(id PK, name, token_hash UNIQUE, prefix, created, last_used)`
 - `agent_tokens(device_id PK, token_hash UNIQUE, created)`
+- `passkeys(id PK, user_id, name, rp_id, credential_id UNIQUE, data, sign_count, created, last_used)` – `data` = credential
+  record of the library (JSON, public key only); `users.passkey_handle`, `sessions.passkey_id` (all migration 5)
 
 Query picks the source by range: ≤ 48 h raw, ≤ 35 d 5-min rollups, else hourly, and buckets
 into the requested step (avg/min/max per bucket).
@@ -777,8 +808,11 @@ notify passwords/tokens, central token) are never sent back: they come as `""` p
 `snmp.has_priv_pass`, `nut.has_password`); on save an empty secret keeps the stored one.
 
 Public:
-- `GET /api/session` → `{setup, version, instance, user?}` (`user` only with a valid session)
+- `GET /api/session` → `{setup, version, instance, passkeys, user?}` (`passkeys`: there is at least one; `user` only with a valid session)
 - `POST /api/login {username, password}` → `{user}` (rate limited: 10 failures / 15 min per client); `POST /api/logout` → `{ok}`; `POST /api/setup {code, username, password}` → `{user}`
+- `POST /api/login/passkey/begin` → `{id, options}` (`options` = `PublicKeyCredentialRequestOptions`, binary values base64url;
+  409 with the reason when passkeys cannot work on this address or none exists for it); `POST /api/login/passkey {id,
+  credential}` → `{user}` (401 refused; same rate limit as the password). Both need `X-PK95: 1`.
 - `GET /status/{token}` → `web/status.html` (404 with the same page for an unknown token or a switched-off page;
   `X-Robots-Tag: noindex`, `Referrer-Policy: no-referrer`); `GET /api/status/{token}` → PublicStatus (404 likewise;
   60 requests per minute and client like the external API). `web/status.js` renders it and reloads every minute.
@@ -941,6 +975,9 @@ Authenticated:
 - `POST /api/settings/test {notify?}` → `{ok}` (unsaved form values; missing secrets from the store); `POST /api/settings/telegram/chats {token?}` → `{chats}`
 - `GET /api/tokens` → `{tokens:[{id, name, prefix, created, last_used}]}`; `POST /api/tokens {name}` → `{token, …}` (plain token only once); `DELETE /api/tokens/{id}`
 - `POST /api/account/password {old, new}` → `{ok}`
+- `GET /api/passkeys` → `{passkeys:[{id, name, rp_id, created, last_used}], self_signed}` (own account only); `POST
+  /api/passkeys/begin {name, password}` → `{id, options}` (`PublicKeyCredentialCreationOptions`; 422 `name`/`password`, 409
+  as above); `POST /api/passkeys {id, credential}` → the passkey; `DELETE /api/passkeys/{id}` → `{ok}`
 - `GET /api/system` → `{version, instance, started, db_size, devices, series, data_dir, demo}`
 
 Agent endpoints (no session; TLS):
@@ -1192,7 +1229,7 @@ gets a new VM 108 "build01" and loses CT 203 "proxy", so the discovery sections 
 - Settings page `/settings`: one tab per area (`STABS`), the tab in the URL hash – Allgemein (instance, data
   retention; system info), `#notify` Benachrichtigungen, `#agents` Agents
   (auto-update, central service lists), `#api` Schnittstellen (API tokens, central push), `#account` Konto
-  (password). All panes are rendered at once and toggled, so every form keeps its own save button.
+  (passkeys, password). All panes are rendered at once and toggled, so every form keeps its own save button.
 - Device page, tab "Übersicht", view "Kacheln": every check as a card (name, primary value, second line, usage bar, 6 h
   sparkline from `GET /api/devices/{id}/sparks`, reason), grouped as before; attached agents get their own
   card section (sparks requested with the agent's id). Proxmox nodes, guests and storage, switch ports and

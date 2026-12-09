@@ -59,6 +59,8 @@ type Server struct {
 	fails map[string][]time.Time // failed logins, setup codes and enrollment keys per IP
 	hits  map[string]*window     // external API requests per IP
 
+	ceremonies ceremonies // open passkey registrations and sign-ins
+
 	setupMu sync.Mutex // serializes POST /api/setup, so two requests cannot both create a first user
 
 	// routeList records every route with its access class (see routes); used by the tests to
@@ -105,6 +107,8 @@ func (s *Server) routes() {
 	// public
 	pub("GET /api/session", s.getSession)
 	pub("POST /api/login", s.login)
+	pub("POST /api/login/passkey/begin", s.loginPasskeyBegin)
+	pub("POST /api/login/passkey", s.loginPasskey)
 	pub("POST /api/logout", s.logout)
 	pub("POST /api/setup", s.setup)
 	// status page behind its secret link
@@ -191,6 +195,10 @@ func (s *Server) routes() {
 	a("POST /api/tokens", s.createToken)
 	a("DELETE /api/tokens/{id}", s.deleteToken)
 	a("POST /api/account/password", s.changePassword)
+	a("GET /api/passkeys", s.listPasskeys)
+	a("POST /api/passkeys/begin", s.addPasskeyBegin)
+	a("POST /api/passkeys", s.addPasskey)
+	a("DELETE /api/passkeys/{id}", s.deletePasskey)
 	a("GET /api/system", s.system)
 
 	// agents (no session): scripts and binaries are public, registration needs the enrollment
@@ -371,7 +379,8 @@ func (s *Server) setupCode() string {
 
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	n, _ := s.C.St.UserCount()
-	resp := map[string]any{"setup": n == 0, "version": s.C.Opt.Version, "instance": s.C.InstanceName()}
+	passkeys, _ := s.C.St.HasPasskeys("") // the login page offers them only when there are any
+	resp := map[string]any{"setup": n == 0, "version": s.C.Opt.Version, "instance": s.C.InstanceName(), "passkeys": passkeys}
 	if c, err := r.Cookie(cookieName); err == nil {
 		if u, err := s.auths.SessionUser(c.Value); err == nil {
 			resp["user"] = u.Username
@@ -428,9 +437,10 @@ func (s *Server) secureCookie(r *http.Request) bool {
 	return s.Opt.Secure || (fromProxy(r) && strings.EqualFold(firstValue(r.Header.Get("X-Forwarded-Proto")), "https"))
 }
 
-func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID int64) error {
+// startSession signs the user in; passkeyID is the passkey used, 0 for a password.
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID, passkeyID int64) error {
 	tok := randomToken(32)
-	if err := s.C.St.CreateSession(tok, userID, sessionTTL); err != nil {
+	if err := s.C.St.CreateSession(tok, userID, passkeyID, sessionTTL); err != nil {
 		return err
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", HttpOnly: true, Secure: s.secureCookie(r),
@@ -459,7 +469,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "Benutzername oder Passwort falsch.")
 		return
 	}
-	if err := s.startSession(w, r, u.ID); err != nil {
+	if err := s.startSession(w, r, u.ID, 0); err != nil {
 		fail(w, err)
 		return
 	}
@@ -535,7 +545,7 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = os.Remove(SetupCodePath(s.C.Opt.DataDir))
-	_ = s.startSession(w, r, id)
+	_ = s.startSession(w, r, id, 0)
 	s.C.Event("info", "System", "Einrichtung abgeschlossen", "Konto „"+req.Username+"“ angelegt.", nil, false)
 	writeJSON(w, http.StatusOK, map[string]any{"user": req.Username})
 }

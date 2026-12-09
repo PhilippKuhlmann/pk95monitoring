@@ -671,7 +671,7 @@ async function render() {
   if (!state.user) {
     try {
       const s = await GET("/api/session");
-      state.setup = s.setup; state.version = s.version || ""; state.user = s.user || null;
+      state.setup = s.setup; state.passkeys = !!s.passkeys; state.version = s.version || ""; state.user = s.user || null;
       setInstance(s.instance);
     } catch (e) {
       app.innerHTML = `<div class="sheet-page"><div class="sheet"><div class="sheet-body">${esc(e.message)}</div></div></div>`;
@@ -713,6 +713,45 @@ function every(ms, token, fn) {
   pageTimer = setTimeout(tick, ms);
 }
 
+// ---------- passkeys (WebAuthn) ----------
+// passkeyProblem explains why passkeys cannot work on this address or in this browser ("" = they can).
+function passkeyProblem() {
+  const h = location.hostname;
+  if (/^[\d.]+$/.test(h) || h.startsWith("[")) return `Passkeys brauchen einen Hostnamen. Diese Seite ist über eine IP-Adresse geöffnet (${h}); rufe sie über ihren Namen auf, z. B. https://monitoring.example.de.`;
+  if (!window.isSecureContext) return "Passkeys funktionieren nur über HTTPS. Diese Seite ist über HTTP geöffnet.";
+  if (!window.PublicKeyCredential || !navigator.credentials) return "Dieser Browser unterstützt keine Passkeys.";
+  return "";
+}
+// The API carries binary values as base64url. (PublicKeyCredential.toJSON and parse…FromJSON do the
+// same, but are missing in older browsers and broken by some password managers.)
+const b64uEnc = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const b64uDec = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const credList = (list) => (list || []).map((c) => ({ ...c, id: b64uDec(c.id) }));
+const credBase = (c, response) => ({ id: c.id, rawId: b64uEnc(c.rawId), type: c.type, clientExtensionResults: {}, response });
+async function passkeyCreate(o) {
+  const c = await navigator.credentials.create({ publicKey: { ...o, challenge: b64uDec(o.challenge), user: { ...o.user, id: b64uDec(o.user.id) }, excludeCredentials: credList(o.excludeCredentials) } }).catch(passkeyFail);
+  const r = c.response;
+  return credBase(c, { clientDataJSON: b64uEnc(r.clientDataJSON), attestationObject: b64uEnc(r.attestationObject), transports: r.getTransports ? r.getTransports() : [] });
+}
+async function passkeyGet(o) {
+  const c = await navigator.credentials.get({ publicKey: { ...o, challenge: b64uDec(o.challenge), allowCredentials: credList(o.allowCredentials) } }).catch(passkeyFail);
+  const r = c.response;
+  return credBase(c, { clientDataJSON: b64uEnc(r.clientDataJSON), authenticatorData: b64uEnc(r.authenticatorData), signature: b64uEnc(r.signature), userHandle: r.userHandle ? b64uEnc(r.userHandle) : "" });
+}
+// passkeyFail turns the browser's error into a German one.
+function passkeyFail(e) {
+  if (/certificate/i.test(e.message || "")) throw new Error("Der Browser vertraut dem Zertifikat dieser Seite nicht und lässt deshalb keine Passkeys zu.");
+  throw new Error({
+    NotAllowedError: "Abgebrochen, oder es wurde kein passender Passkey gefunden.",
+    AbortError: "Abgebrochen.",
+    InvalidStateError: "Auf diesem Gerät oder in diesem Passwortmanager gibt es schon einen Passkey für dieses Konto.",
+    SecurityError: "Der Browser lässt Passkeys für diese Adresse nicht zu.",
+    NotSupportedError: "Dieses Gerät unterstützt keine passenden Passkeys.",
+  }[e.name] || `Der Browser meldet einen Fehler: ${e.message || e.name}`);
+}
+// deviceName suggests a name for a new passkey.
+const deviceName = () => ([[/iPhone/, "iPhone"], [/iPad/, "iPad"], [/Android/, "Android"], [/Windows/, "Windows-PC"], [/Mac/, "Mac"], [/Linux/, "Linux-PC"]].find(([re]) => re.test(navigator.userAgent)) || [0, ""])[1];
+
 // ---------- login & setup (x-anmeldeblatt) ----------
 const NET_SVG = `<svg class="net-bg" viewBox="0 0 800 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2">
   <path d="M470 150h120v90h110M590 240v130h-80M510 370h-60v110M700 240v170h-90"/>
@@ -730,7 +769,7 @@ function loginPage() {
       <div class="form-error" hidden></div>
       ${field({ name: "username", label: "Benutzername", autocomplete: "username" })}
       ${field({ name: "password", label: "Passwort", type: "password", autocomplete: "current-password" })}
-      <button class="btn block" type="submit">Anmelden</button></form>`, "Überwachung für Proxmox VE, Linux- und Windows-Server, SNMP-Geräte und Netzwerkdienste.");
+      <button class="btn block" type="submit">Anmelden</button>${passkeyLogin()}</form>`, "Überwachung für Proxmox VE, Linux- und Windows-Server, SNMP-Geräte und Netzwerkdienste.");
   qs("[data-theme-icon]").onclick = setTheme;
   const form = qs("form");
   qs("input", form).focus();
@@ -740,7 +779,27 @@ function loginPage() {
     try { const r = await POST("/api/login", v); state.user = r.user || v.username; app.innerHTML = ""; render(); }
     catch (err) { showErrors(form, err); }
   };
+  const pk = qs("[data-passkey]", form);
+  if (pk) pk.onclick = async () => {
+    pk.disabled = true;
+    showErrors(form, null);
+    try {
+      const b = await POST("/api/login/passkey/begin");
+      const r = await POST("/api/login/passkey", { id: b.id, credential: await passkeyGet(b.options) });
+      state.user = r.user; app.innerHTML = ""; render();
+    } catch (err) { showErrors(form, err); }
+    finally { pk.disabled = false; }
+  };
 }
+// passkeyLogin is the passkey part of the login page: nothing while no passkey exists, the reason
+// instead of the button where the browser cannot use them.
+function passkeyLogin() {
+  if (!state.passkeys) return "";
+  const problem = passkeyProblem();
+  return problem ? `<p class="hint sheet-hint">${esc(problem)}</p>`
+    : `<div class="sheet-or"><span>oder</span></div><button class="btn gray block" type="button" data-passkey>${icon("key")} Mit Passkey anmelden</button>`;
+}
+
 function setupPage() {
   app.innerHTML = sheet("Ersteinrichtung", `<form novalidate>
       <p class="muted" style="font-size:14px">Willkommen! Den <b>Einrichtungscode</b> findest du im Protokoll des Containers: <code>docker logs &lt;container&gt;</code> (bei Docker Compose: <code>docker compose logs</code>).</p>
@@ -6319,11 +6378,12 @@ const STABS = [["general", "Allgemein", "cog"], ["notify", "Benachrichtigungen",
 
 PAGES["/settings"] = async (el, token) => {
   if (location.hash === "#thresholds") { history.replaceState({}, "", "/thresholds"); render(); return; } // moved to its own page
-  const [sys, set, tok] = await Promise.all([GET("/api/system"), GET("/api/settings"), GET("/api/tokens").catch(() => ({ tokens: [] }))]);
+  const [sys, set, tok, pks] = await Promise.all([GET("/api/system"), GET("/api/settings"), GET("/api/tokens").catch(() => ({ tokens: [] })), GET("/api/passkeys").catch(() => ({ passkeys: [] }))]);
   if (token !== pageToken) return;
   const g = set.general || {}, n = set.notify || {}, cen = set.central || {}, agc = set.agent || {}, rpt = set.report || {};
   const has = (k) => !!(n["has_" + k] || set["has_" + k]);
   const origin = location.origin;
+  const pkProblem = passkeyProblem();
   el.innerHTML = pageHead("Einstellungen", "Für diese Instanz – Geräte stellst du am jeweiligen Gerät ein.") +
     `<div class="tabs set-tabs" role="tablist" aria-label="Bereiche">${STABS.map(([k, l, ic]) => `<button type="button" role="tab" id="stab-${k}" aria-controls="spane-${k}" data-stab="${k}" aria-selected="false" tabindex="-1">${icon(ic)}${l}</button>`).join("")}</div>
     <div class="set-pane" role="tabpanel" id="spane-general" aria-labelledby="stab-general" data-spane="general" hidden><div class="grid set-grid">
@@ -6427,10 +6487,15 @@ PAGES["/settings"] = async (el, token) => {
     <div class="set-pane" role="tabpanel" id="spane-account" aria-labelledby="stab-account" data-spane="account" hidden>
       <div class="panel"><div class="panel-head"><div class="panel-title">Konto</div></div>
         <table class="kv"><tr><td>Angemeldet als</td><td><b>${esc(state.user)}</b></td></tr></table></div>
+      <div class="panel flush"><div class="panel-head"><div class="panel-title">Passkeys</div>${pkProblem ? "" : `<div class="actions"><button class="btn" type="button" data-pk-add>${icon("plus")} Passkey hinzufügen</button></div>`}</div>
+        <p class="panel-intro">Ohne Benutzername und Passwort anmelden: mit Fingerabdruck, Gesicht, Geräte-PIN oder Sicherheitsschlüssel. Das Passwort funktioniert weiterhin.</p>
+        ${pkProblem ? `<div class="pk-note">${callout("yellow", "Hier nicht möglich", esc(pkProblem))}</div>`
+      : pks.self_signed ? `<div class="pk-note">${callout("yellow", "Selbst signiertes Zertifikat", "Browser lassen Passkeys nur zu, wenn sie dem Zertifikat der Seite vertrauen. Eine bestätigte Zertifikatswarnung reicht nicht: Es braucht ein gültiges Zertifikat, z. B. über einen Reverse Proxy.")}</div>` : ""}
+        <div data-passkeys></div></div>
       <div class="panel"><div class="panel-head"><div class="panel-title">Passwort ändern</div></div>
         <form class="form" data-pw novalidate><div class="form-error" hidden></div><div class="form-grid">
           ${field({ name: "old", label: "Aktuelles Passwort", type: "password", autocomplete: "current-password" })}
-          ${field({ name: "new", label: "Neues Passwort", type: "password", hint: "Mindestens 10 Zeichen.", autocomplete: "new-password" })}
+          ${field({ name: "new", label: "Neues Passwort", type: "password", hint: "Mindestens 10 Zeichen. Andere Sitzungen werden abgemeldet, Passkeys bleiben gültig.", autocomplete: "new-password" })}
         </div><div><button class="btn" type="submit">Passwort ändern</button></div></form></div>
     </div>`;
   // tabs: #notify, #thresholds … in the address (shareable, survives a reload)
@@ -6559,6 +6624,32 @@ PAGES["/settings"] = async (el, token) => {
   }, "agent");
 
   // Konto
+  const drawPasskeys = (list) => {
+    qs("[data-passkeys]", el).innerHTML = list.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>Name</th><th>Gilt für</th><th>Erstellt</th><th>Zuletzt benutzt</th><th></th></tr></thead><tbody>
+      ${list.map((p) => `<tr><td data-l="Name" class="t-main">${esc(p.name)}</td><td data-l="Gilt für" class="mono small">${esc(p.rp_id)}</td>
+        <td data-l="Erstellt" class="small nowrap">${esc(fmtTime(p.created, true))}</td><td data-l="Zuletzt benutzt" class="small nowrap">${p.last_used ? esc(fmtAgo(p.last_used)) : '<span class="muted">nie</span>'}</td>
+        <td class="act"><button class="ib red" type="button" title="Entfernen" aria-label="Passkey ${esc(p.name)} entfernen" data-pk-del="${esc(p.id)}">${icon("trash")}</button></td></tr>`).join("")}
+      </tbody></table></div>` : `<div style="padding:0 16px 16px" class="muted small">Noch kein Passkey.</div>`;
+    qsa("[data-pk-del]", el).forEach((b) => b.onclick = async () => {
+      const p = list.find((x) => String(x.id) === b.dataset.pkDel);
+      if (await confirmDialog({ title: `Passkey „${p ? p.name : ""}“ entfernen?`, text: "Anmelden ist damit nicht mehr möglich, und andere Sitzungen, die damit gestartet wurden, enden. Auf dem Gerät oder im Passwortmanager löschst du ihn bei Bedarf selbst.", button: "Entfernen" }))
+        run(b, async () => { await DEL(`/api/passkeys/${enc(b.dataset.pkDel)}`); drawPasskeys((await GET("/api/passkeys")).passkeys || []); }, "Passkey entfernt.");
+    });
+  };
+  drawPasskeys(pks.passkeys || []);
+  const pkAdd = qs("[data-pk-add]", el);
+  if (pkAdd) pkAdd.onclick = () => formDialog({
+    title: "Passkey hinzufügen", ic: "key", button: "Weiter", cls: "",
+    text: `Danach fragt der Browser, wo der Passkey gespeichert werden soll. Er gilt für <b>${esc(location.hostname)}</b>.`,
+    fields: [{ name: "name", label: "Name", required: true, value: deviceName(), placeholder: "z. B. Laptop", hint: "Damit du ihn in der Liste wiedererkennst.", wide: true },
+      { name: "password", label: "Aktuelles Passwort", type: "password", required: true, autocomplete: "current-password", wide: true }],
+    submit: async (v) => {
+      const b = await POST("/api/passkeys/begin", { name: v.name.trim(), password: v.password });
+      await POST("/api/passkeys", { id: b.id, credential: await passkeyCreate(b.options) });
+      drawPasskeys((await GET("/api/passkeys")).passkeys || []);
+      toast("Passkey eingerichtet.");
+    },
+  });
   const pf = qs("[data-pw]", el);
   formSubmit(pf, async (v) => { await POST("/api/account/password", { old: v.old, new: v.new }); pf.reset(); toast("Passwort geändert. Andere Sitzungen wurden abgemeldet."); });
 };

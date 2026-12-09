@@ -132,6 +132,22 @@ UPDATE series SET instance = substr(check_key, 5) WHERE check_key LIKE 'net:%' A
 	`
 ALTER TABLE alerts ADD COLUMN held INTEGER NOT NULL DEFAULT 0;
 `,
+	// passkeys (WebAuthn); removing one ends the sessions started with it
+	`
+CREATE TABLE passkeys (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	user_id       INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+	name          TEXT    NOT NULL,
+	rp_id         TEXT    NOT NULL,
+	credential_id BLOB    NOT NULL UNIQUE,
+	data          BLOB    NOT NULL,
+	sign_count    INTEGER NOT NULL DEFAULT 0,
+	created       INTEGER NOT NULL,
+	last_used     INTEGER NOT NULL DEFAULT 0
+);
+ALTER TABLE users    ADD COLUMN passkey_handle BLOB;
+ALTER TABLE sessions ADD COLUMN passkey_id INTEGER REFERENCES passkeys (id) ON DELETE CASCADE;
+`,
 }
 
 // ErrNotFound is returned when an object does not exist.
@@ -346,11 +362,12 @@ func hashToken(token string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// CreateSession stores a new session token.
-func (s *Store) CreateSession(token string, userID int64, ttl time.Duration) error {
+// CreateSession stores a new session token. passkeyID is the passkey used to sign in, 0 for a
+// password; the session ends when that passkey is removed (and cannot start once it is gone).
+func (s *Store) CreateSession(token string, userID, passkeyID int64, ttl time.Duration) error {
 	now := time.Now()
-	_, err := s.db.Exec("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-		hashToken(token), userID, now.Unix(), now.Add(ttl).Unix())
+	_, err := s.db.Exec("INSERT INTO sessions (token_hash, user_id, passkey_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+		hashToken(token), userID, sql.NullInt64{Int64: passkeyID, Valid: passkeyID != 0}, now.Unix(), now.Add(ttl).Unix())
 	return err
 }
 
