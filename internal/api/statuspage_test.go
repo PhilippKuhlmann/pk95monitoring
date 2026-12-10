@@ -30,18 +30,23 @@ func TestStatusPageHTTP(t *testing.T) {
 	ui.must("POST", "/api/setup", map[string]string{"code": "abcd-efgh", "username": "admin", "password": "geheim-geheim"}, nil)
 
 	var out statusPageOut
-	ui.must("GET", "/api/statuspage", nil, &out)
-	if out.Path != "" || out.Page.Enabled || out.Preview.State != core.PubUnknown {
+	ui.must("GET", "/api/statuspages", nil, &out)
+	if out.Pages == nil || len(out.Pages) != 0 {
 		t.Fatalf("initial %+v", out)
 	}
+	ui.must("POST", "/api/statuspages", map[string]any{"name": "Kunde", "range": "24h"}, &out)
+	if len(out.Pages) != 1 || out.Page.Enabled || out.Page.Range != core.StatusDay24 || out.Preview.State != core.PubUnknown {
+		t.Fatalf("created %+v", out)
+	}
+	api := "/api/statuspages/" + out.Page.ID
 	var fe struct {
 		Fields map[string]string `json:"fields"`
 	}
-	if code := ui.do("PUT", "/api/statuspage", map[string]any{"enabled": true, "components": []map[string]any{{"name": ""}}}, &fe); code != 422 ||
+	if code := ui.do("PUT", api, map[string]any{"name": "Kunde", "enabled": true, "components": []map[string]any{{"name": ""}}}, &fe); code != 422 ||
 		fe.Fields["components.0.name"] == "" || fe.Fields["components.0.targets"] == "" {
 		t.Fatalf("invalid page: %d %v", code, fe)
 	}
-	ui.must("PUT", "/api/statuspage", map[string]any{"enabled": true, "title": "Muster GmbH",
+	ui.must("PUT", api, map[string]any{"name": "Kunde", "enabled": true, "title": "Muster GmbH",
 		"components": []map[string]any{{"name": "Dateiablage", "folders": []string{"Server"}}}}, &out)
 	if !strings.HasPrefix(out.Path, "/status/") || out.Preview.Components[0].Members != 1 {
 		t.Fatalf("saved %+v", out)
@@ -80,16 +85,24 @@ func TestStatusPageHTTP(t *testing.T) {
 	if code := anon.do("GET", "/api/status/wrong-token", nil, nil); code != 404 {
 		t.Errorf("wrong token data: %d", code)
 	}
-	if code := anon.do("GET", "/api/statuspage", nil, nil); code != 401 {
+	if code := anon.do("GET", api, nil, nil); code != 401 {
 		t.Errorf("configuration without login: %d", code)
 	}
 
 	// a new link invalidates the old one
-	ui.must("POST", "/api/statuspage/token", nil, &out)
+	ui.must("POST", api+"/token", nil, &out)
 	if code := anon.do("GET", "/api/status/"+token, nil, nil); code != 404 {
 		t.Errorf("old token after rotate: %d", code)
 	}
 	if resp, _ := get(out.Path); resp.StatusCode != 200 {
 		t.Errorf("new link: %d", resp.StatusCode)
+	}
+
+	if code := ui.do("GET", "/api/statuspages/gone", nil, nil); code != 404 {
+		t.Errorf("unknown page: %d", code)
+	}
+	ui.must("DELETE", api, nil, nil)
+	if resp, _ := get(out.Path); resp.StatusCode != 404 {
+		t.Errorf("link of a deleted page: %d", resp.StatusCode)
 	}
 }

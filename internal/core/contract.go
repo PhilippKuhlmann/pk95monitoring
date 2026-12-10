@@ -255,10 +255,9 @@ type Core struct {
 	fcNext    time.Time   // next forecast run (Run goroutine only)
 	fcRunning atomic.Bool // a forecast run is in progress
 
-	spMu    sync.Mutex    // guards status, spCache and spAt; never held together with mu
-	status  StatusPage    // statuspage.go
-	spCache *PublicStatus // last public view, computed at spAt
-	spAt    time.Time
+	spMu    sync.Mutex            // guards status and spCache; never held together with mu
+	status  []StatusPage          // statuspage.go; replaced, never changed in place
+	spCache map[string]statusView // last public view by page ID
 
 	scanMu     sync.Mutex // guards the scan fields; never held together with mu
 	scanRun    scanRun

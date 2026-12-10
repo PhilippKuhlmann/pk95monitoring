@@ -539,7 +539,7 @@ const NAV = [
   { path: "/discover", label: "Netzwerk-Scan", icon: "search" },
   { path: "/thresholds", label: "Schwellwerte", icon: "pulse" },
   { path: "/maintenance", label: "Wartungsfenster", icon: "wrench" },
-  { path: "/statuspage", label: "Statusseite", icon: "globe" },
+  { path: "/statuspage", label: "Statusseiten", icon: "globe" },
   { path: "/agents", label: "Agents", icon: "download" },
   { path: "/settings", label: "Einstellungen", icon: "cog" },
 ];
@@ -6088,7 +6088,7 @@ function statusComponentDialog(cp, devices, groups, save) {
         const t = pickedTargets(dl);
         if (!t.devices.length && !t.folders.length) { box.innerHTML = `<span class="muted small">Erst oben Geräte oder Ordner wählen.</span>`; return; }
         box.innerHTML = `<span class="spinner"></span>`;
-        const r = await GET(`/api/statuspage/checks?devices=${enc(t.devices.join(","))}&folders=${enc(t.folders.join(","))}`);
+        const r = await GET(`/api/statuspages/checks?devices=${enc(t.devices.join(","))}&folders=${enc(t.folders.join(","))}`);
         if (my !== seq) return;
         // Selections from templates (a group on every device, a pattern like net:*) become ticks
         // on the devices listed; only what matches nothing stays a chip.
@@ -6148,7 +6148,7 @@ function statusComponentDialog(cp, devices, groups, save) {
 }
 
 // statusTemplateDialog adds a ready-made service.
-function statusTemplateDialog(templates, done) {
+function statusTemplateDialog(pageId, templates, done) {
   const ready = templates.filter((t) => t.ready), notReady = templates.filter((t) => !t.ready);
   return formDialog({
     title: "Dienst aus Vorlage", ic: "sparkles", button: "Hinzufügen",
@@ -6164,35 +6164,78 @@ function statusTemplateDialog(templates, done) {
       show();
     },
     submit: async (v) => {
-      const r = await POST("/api/statuspage/template", { id: v.tpl, url: v.tpl === "website" ? v.url : "" });
+      const r = await POST(`/api/statuspages/${enc(pageId)}/template`, { id: v.tpl, url: v.tpl === "website" ? v.url : "" });
       toast(r.message || "Dienst angelegt.");
       await done(r);
     },
   });
 }
 
+// ST_RANGES: the periods a status page can show.
+const ST_RANGES = [["1h", "Letzte Stunde"], ["24h", "Letzte 24 Stunden"], ["30d", "Letzte 30 Tage"]];
+const stRange = (k) => (ST_RANGES.find(([x]) => x === k) || ST_RANGES[2])[1];
+
+// statusPageNew creates a status page, empty or with the services and texts of another one.
+function statusPageNew(pages, cur, done) {
+  const free = ["30d", "24h", "1h"].find((k) => !pages.some((p) => p.range === k)) || "30d";
+  return formDialog({
+    title: "Neue Statusseite", ic: "globe", button: "Anlegen", cls: "",
+    text: "Jede Statusseite hat ihren eigenen Link, ihre eigenen Dienste und ihren eigenen Zeitraum.",
+    fields: [
+      { name: "range", label: "Zeitraum", type: "select", value: free, options: ST_RANGES, wide: true },
+      { name: "name", label: "Name", value: "", placeholder: "Leer = wie der Zeitraum", wide: true, hint: "Nur für dich, steht nicht auf der Seite." },
+      ...(pages.length ? [{ name: "from", label: "Dienste und Texte", type: "select", value: cur, options: [...pages.map((p) => [p.id, `Kopie von „${p.name}“`]), ["", "Leere Seite"]], wide: true, hint: "Die Kopie ist danach eigenständig: Änderungen an einer Seite gelten nicht für die andere." }] : []),
+    ],
+    submit: async (v) => {
+      const src = v.from ? (await GET(`/api/statuspages/${enc(v.from)}`)).page : {};
+      const r = await POST("/api/statuspages", { title: src.title, intro: src.intro, notice: src.notice, notice_level: src.notice_level, components: src.components || [],
+        name: v.name.trim() || stRange(v.range), range: v.range, enabled: false });
+      toast("Statusseite angelegt – noch ausgeschaltet.");
+      done(r);
+    },
+  });
+}
+
 PAGES["/statuspage"] = async (el, token) => {
-  let [data, dv] = await Promise.all([GET("/api/statuspage"), GET("/api/devices")]);
+  const [list, dv] = await Promise.all([GET("/api/statuspages"), GET("/api/devices")]);
   if (token !== pageToken) return;
   const devices = (dv.devices || []).slice().sort(byName);
   const names = Object.fromEntries(devices.map((d) => [d.id, d.name]));
+  let data = null;
+  const url = () => `/api/statuspages/${enc(data.page.id)}`;
+  // show draws the answer of a page; the address keeps the selected one
+  const show = (r) => {
+    if (token !== pageToken) return;
+    data = r;
+    history.replaceState({}, "", "/statuspage?page=" + enc(r.page.id));
+    draw();
+  };
+  const intro = "Öffentliche Seiten für deine Kunden: ob ihre Dienste laufen, wie die letzte Zeit aussah und welche Wartung ansteht – ohne Gerätenamen, Adressen oder Details.";
+  const drawEmpty = () => {
+    history.replaceState({}, "", "/statuspage");
+    el.innerHTML = pageHead("Statusseiten", intro) + empty("Noch keine Statusseite", "Lege eine Seite an und wähle, ob sie die letzte Stunde, die letzten 24 Stunden oder die letzten 30 Tage zeigt.", `<button class="btn" type="button" data-sp-new>${icon("plus")} Statusseite anlegen</button>`, "globe");
+    qs("[data-sp-new]", el).onclick = () => statusPageNew([], "", show);
+  };
   // put stores the page with changed components (idx: the edited one, for its field errors).
   const put = async (body, idx) => {
-    try { data = await PUT("/api/statuspage", body); }
+    try { data = await PUT(url(), body); }
     catch (err) { throw idx === undefined ? err : stripErr(err, `components.${idx}`); }
     if (token === pageToken) draw();
   };
   const saveComponents = (list, idx) => put({ ...data.page, components: list }, idx);
   const draw = () => {
-    const p = data.page, comps = p.components || [];
-    const link = data.path ? (data.url || location.origin + data.path) : "";
-    el.innerHTML = pageHead("Statusseite", "Eine öffentliche Seite für deine Kunden: ob ihre Dienste laufen, wie die letzten 30 Tage aussahen und welche Wartung ansteht – ohne Gerätenamen, Adressen oder Details.",
-      link && p.enabled ? `<a class="btn gray" href="${esc(link)}" target="_blank" rel="noopener">${icon("external")} Statusseite öffnen</a>` : "") +
+    const p = data.page, comps = p.components || [], pages = data.pages || [];
+    const link = data.url || location.origin + data.path;
+    el.innerHTML = pageHead("Statusseiten", intro,
+      `${p.enabled ? `<a class="btn gray" href="${esc(link)}" target="_blank" rel="noopener">${icon("external")} Statusseite öffnen</a>` : ""}<button class="btn" type="button" data-sp-new>${icon("plus")} Neue Statusseite</button>`) +
+      `<div class="tabs sp-tabs" role="tablist" aria-label="Statusseiten">${pages.map((x) => `<button type="button" role="tab" data-sp="${esc(x.id)}" aria-selected="${x.id === p.id}" tabindex="${x.id === p.id ? 0 : -1}"><span class="dot ${x.enabled ? "green" : ""}"></span>${esc(x.name)}${x.name === stRange(x.range) ? "" : ` <span class="muted small">${esc(stRange(x.range))}</span>`}<span class="sr-only">${x.enabled ? " (öffentlich)" : " (aus)"}</span></button>`).join("")}</div>` +
       `<div class="grid set-grid"><div>
-        <div class="panel"><div class="panel-head"><div class="panel-title">Seite</div><div class="actions">${p.enabled ? pill("Öffentlich", "green", true) : pill("Aus")}</div></div>
+        <div class="panel"><div class="panel-head"><div class="panel-title">Seite</div><div class="actions">${p.enabled ? pill("Öffentlich", "green", true) : pill("Aus")}<button class="ib" type="button" data-sp-del title="Statusseite löschen" aria-label="Statusseite ${esc(p.name)} löschen">${icon("trash")}</button></div></div>
           <form class="form" data-spform novalidate><div class="form-error" hidden></div>
             <div class="form-grid">
               ${field({ name: "enabled", label: "Statusseite einschalten", type: "checkbox", value: p.enabled, wide: true, hint: "Wer den Link kennt, sieht die Seite – ohne Anmeldung. Ausgeschaltet zeigt der Link nichts an." })}
+              ${field({ name: "range", label: "Zeitraum", type: "select", value: p.range, options: ST_RANGES, hint: "Für den Verlauf und die Verfügbarkeit der Dienste." })}
+              ${field({ name: "name", label: "Name", value: p.name, required: true, hint: "Nur für dich, steht nicht auf der Seite." })}
               ${field({ name: "title", label: "Überschrift", value: p.title, placeholder: state.instance || "Systemstatus", wide: true, hint: "Leer = der Instanzname." })}
               ${field({ name: "intro", label: "Einleitung (optional)", type: "textarea", rows: 2, value: p.intro, placeholder: "z. B. Bei Störungen erreichen Sie uns unter 0123 456789.", wide: true })}
               ${field({ name: "notice", label: "Aktueller Hinweis (optional)", type: "textarea", rows: 3, value: p.notice, placeholder: "z. B. Der Internetanbieter hat eine Störung. Wir sind dran und melden uns.", wide: true, hint: p.notice_at ? `Steht seit ${fmtTime(p.notice_at, true)} oben auf der Seite. Leeren, um ihn zu entfernen.` : "Steht oben auf der Seite, bis du ihn wieder leerst." })}
@@ -6202,8 +6245,7 @@ PAGES["/statuspage"] = async (el, token) => {
             <div class="flex"><button class="btn" type="submit">Speichern</button></div>
           </form>
           <div class="section mt"><div class="section-title">Link</div>
-            ${link ? `${codeBlock(link)}<div class="flex mt"><button class="btn gray sm" type="button" data-rotate>${icon("refresh")} Neuer Link</button><span class="muted small">Macht den bisherigen Link ungültig.</span></div>`
-              : `<p class="muted small">Der Link entsteht beim ersten Speichern.</p>`}
+            ${codeBlock(link)}<div class="flex mt"><button class="btn gray sm" type="button" data-rotate>${icon("refresh")} Neuer Link</button><span class="muted small">Macht den bisherigen Link ungültig.</span></div>
           </div></div>
         <div class="panel"><div class="panel-head"><div class="panel-title">Dienste</div><div class="actions"><button class="btn gray sm" type="button" data-sc-tpl>${icon("sparkles")} Vorlage</button><button class="btn sm" type="button" data-sc-new>${icon("plus")} Dienst</button></div></div>
           ${comps.length ? `<p class="panel-intro">In dieser Reihenfolge auf der Seite. Wartungsfenster erscheinen dort, wenn sie „Auf der Statusseite ankündigen“ haben (<a href="/maintenance" data-go>Wartungsfenster</a>).</p>
@@ -6219,13 +6261,30 @@ PAGES["/statuspage"] = async (el, token) => {
     bindCopy(el);
     if (window.PK95Status) window.PK95Status.render(qs("[data-sp-preview]", el), data.preview, { preview: true });
     formSubmit(qs("[data-spform]", el), async (v) => {
-      await put({ ...p, enabled: v.enabled, title: v.title, intro: v.intro, notice: v.notice, notice_level: v.notice_level, components: comps });
+      await put({ ...p, enabled: v.enabled, name: v.name, range: v.range, title: v.title, intro: v.intro, notice: v.notice, notice_level: v.notice_level, components: comps });
       toast(v.enabled ? "Gespeichert – die Statusseite ist über ihren Link erreichbar." : "Gespeichert.");
     });
+    qsa("[data-sp]", el).forEach((b) => {
+      b.onclick = () => { if (b.dataset.sp !== p.id) run(b, async () => { show(await GET(`/api/statuspages/${enc(b.dataset.sp)}`)); const n = qs('.sp-tabs [aria-selected="true"]', el); if (n) n.focus(); }); };
+      b.onkeydown = (e) => {
+        const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key], all = qsa("[data-sp]", el);
+        if (d) { e.preventDefault(); all[(all.indexOf(b) + d + all.length) % all.length].click(); }
+      };
+    });
+    qs("[data-sp-new]", el).onclick = () => statusPageNew(pages, p.id, show);
+    const del = qs("[data-sp-del]", el);
+    del.onclick = async () => {
+      if (!await confirmDialog({ title: `Statusseite „${p.name}“ löschen?`, text: "Ihr Link funktioniert danach nicht mehr. Die Geräte und ihre Daten bleiben." })) return;
+      await run(del, async () => {
+        await DEL(url());
+        const rest = pages.filter((x) => x.id !== p.id);
+        if (rest.length) show(await GET(`/api/statuspages/${enc(rest[0].id)}`)); else if (token === pageToken) drawEmpty();
+      }, "Statusseite gelöscht.");
+    };
     const rot = qs("[data-rotate]", el);
-    if (rot) rot.onclick = async () => {
+    rot.onclick = async () => {
       if (!await confirmDialog({ title: "Neuen Link erzeugen?", text: "Der bisherige Link funktioniert danach nicht mehr – wer ihn hat, braucht den neuen.", button: "Neuer Link", tone: "", ic: "refresh" })) return;
-      await run(rot, async () => { data = await POST("/api/statuspage/token", {}); draw(); }, "Neuer Link erzeugt.");
+      await run(rot, async () => { show(await POST(url() + "/token", {})); }, "Neuer Link erzeugt.");
     };
     const edit = (i) => statusComponentDialog(i === undefined ? null : comps[i], devices, dv.groups, async (c) => {
       const list = comps.slice();
@@ -6234,7 +6293,7 @@ PAGES["/statuspage"] = async (el, token) => {
       toast("Dienst gespeichert.");
     });
     qsa("[data-sc-new], [data-sc-new2]", el).forEach((b) => b.onclick = () => edit());
-    qsa("[data-sc-tpl], [data-sc-tpl2]", el).forEach((b) => b.onclick = () => statusTemplateDialog(data.templates || [], async (r) => { data = r; if (token === pageToken) draw(); }));
+    qsa("[data-sc-tpl], [data-sc-tpl2]", el).forEach((b) => b.onclick = () => statusTemplateDialog(p.id, data.templates || [], async (r) => show(r)));
     qsa("[data-sc-edit]", el).forEach((b) => b.onclick = () => edit(+b.dataset.scEdit));
     const move = (i, j) => { const list = comps.slice(); [list[i], list[j]] = [list[j], list[i]]; return saveComponents(list); };
     qsa("[data-sc-up]", el).forEach((b) => b.onclick = () => run(b, () => move(+b.dataset.scUp, +b.dataset.scUp - 1)));
@@ -6245,7 +6304,9 @@ PAGES["/statuspage"] = async (el, token) => {
       await run(b, () => saveComponents(comps.filter((_, k) => k !== i)), "Dienst gelöscht.");
     });
   };
-  draw();
+  const want = new URLSearchParams(location.search).get("page"), all = list.pages || [];
+  if (!all.length) return drawEmpty();
+  show(await GET(`/api/statuspages/${enc((all.find((x) => x.id === want) || all[0]).id)}`));
 };
 
 // ---------- notification rules ----------

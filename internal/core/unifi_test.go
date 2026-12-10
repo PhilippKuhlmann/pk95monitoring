@@ -38,11 +38,12 @@ func TestUniFiDevice(t *testing.T) {
 			t.Errorf("missing %s", k)
 		}
 	}
-	p, _, errs, err := e.c.ApplyStatusTemplate(TplVideo, "")
+	page, _, _ := e.c.SaveStatusPage(StatusPage{Name: "Kunde"})
+	p, _, errs, err := e.c.ApplyStatusTemplate(page.ID, TplVideo, "")
 	if err != nil || len(errs) > 0 || p.Components[0].Name != "Videoüberwachung" || p.Components[0].Devices[0] != d.ID {
 		t.Fatalf("template: %v %v %+v", errs, err, p.Components)
 	}
-	pv, _ := e.c.StatusPreview(context.Background())
+	pv, _ := e.c.StatusPreview(context.Background(), p)
 	// 5 cameras, the recording check and a disk; one camera is offline: partial
 	if c0 := pv.Components[0]; c0.Units != 7 || c0.State != PubWarn {
 		t.Errorf("video service %+v", c0)

@@ -655,10 +655,11 @@ the last value with the same rate, up to half the range into the future (`drawCh
 now with a dotted line; the tooltip interpolates the line).
 The first run is part of `core.New`, before any report or poll: otherwise a restart would resolve the forecast alerts and raise them again.
 
-## Status page (`core/statuspage.go`)
+## Status pages (`core/statuspage.go`)
 
-A public, read-only page for the customer behind a secret link. Configuration `StatusPage` in settings key
-`status_page`: `{enabled, token (32 characters, set by the server, kept on save), title ("" = instance name), intro,
+Public, read-only pages for the customer, each behind its own secret link. Configuration `[]StatusPage` (≤ 10) in
+settings key `status_pages` (the single page in `status_page` of versions before 0.51 is taken over once, with its link,
+as "Statusseite" with 30 days): `{id, name (admin only, unique), range (1h|24h|30d), enabled, token (32 characters, set by the server, kept on save), title ("" = instance name), intro,
 notice, notice_level (info|warn|crit), notice_at (set when notice or level changes), components:[{id, name, note,
 mode (outage|all), devices:[id], folders:[path]}] (≤ 30), updated}`. Members of a service: its enabled devices,
 the devices in its folders (and subfolders) and the agents attached to either (`targetMatches`, shared with the
@@ -672,10 +673,10 @@ Current state per service (members in maintenance or without status are left out
 `reach` check is crit is down (a member without a reach check, e.g. a net device, when its state is crit); some down = warn
 "Teilweise gestört", all down = crit "Störung". `all`: device state crit = "Störung", warn = "Eingeschränkt".
 Otherwise "Wartungsarbeiten" (any member in maintenance, with `until`), "Betriebsbereit" or "Keine aktuellen
-Daten". `since` = earliest start of the problem. History: 30 local days from the alerts. A unit fails during `reach` alerts of its
+Daten". `since` = earliest start of the problem. History from the alerts in the bars of the page's range (`statusRanges`): 1h = 30 × 2 min, 24h = 48 × 30 min, 30d = 30 local days; the last bar is the running one. A unit fails during `reach` alerts of its
 member and crit alerts of its check (whole devices: crit alerts with `all` or without a reach check; separate checks
 left out); warn alerts are limitations with `all`. `outage`: all units failing at once (`intersectAll`) is a
-disruption, the rest of their failures a limitation; `all`: any failing unit is a disruption. Days before the oldest
+disruption, the rest of their failures a limitation; `all`: any failing unit is a disruption. Bars before the oldest
 member's creation are `none`. Availability = covered time without disruption. Public
 maintenance: enabled windows with `public: true` that run or start within 14 days, with the services they affect.
 Overall: crit (all services crit = "Größere Störung") > warn > maint > ok; unknown only when nothing else is known.
@@ -688,10 +689,10 @@ HTTP + domain check; service with the HTTP check), `logon` (devices with `ad:dc`
 same name and note is refused. Devices are created through `SaveDevice`.
 
 `PublicStatus` = `{title, intro?, notice?:{level, text, at}, state, text, components:[{name, note?, state, text,
-since?, until?, availability (null without members), history:[{day, state, down, limited}], members? (preview
-only)}], maintenance:[{name, note?, start, end, running, components:[name]}], days, updated}` – no device ids,
-names, hosts, checks or messages. Cached 30 s; saving or a new token drops the cache. Events "Statusseite
-eingeschaltet/ausgeschaltet", "Hinweis auf der Statusseite", "Neuer Link für die Statusseite".
+since?, until?, availability (null without members), history:[{day? (30d only), from, to, state, down, limited}], members? (preview
+only)}], maintenance:[{name, note?, start, end, running, components:[name]}], range, updated}` – no device ids,
+names, hosts, checks or messages. Cached 30 s per page; saving or a new token drops the cache. Events "Statusseite
+eingeschaltet/ausgeschaltet/gelöscht", "Hinweis auf der Statusseite", "Neuer Link für die Statusseite".
 
 ## Network scan (`netscan`, `core/netscan.go`)
 
@@ -885,13 +886,14 @@ Authenticated:
   device_name?, ignored?], defaults:[range]}`; `POST /api/scan {ranges:[string], community}` → 202 with the state (422
   on `ranges`/`community`, 409 while a scan runs); `POST /api/scan/ignore {ip, ignored}` → the state. Page `/discover`
   (nav "Netzwerk-Scan") polls every 1.5 s while running; "Hinzufügen" calls `deviceForm(null, type, done, prefill)`.
-- `GET /api/statuspage` → `{page: StatusPage, path: "/status/<token>" ("" before the first save), url (with the
-  public URL, else ""), preview: PublicStatus with members}`; `PUT /api/statuspage` (StatusPage; the token is
-  ignored) → same (422 on title, intro, notice, notice_level, components, `components.N.name|note|mode|targets`);
-  `POST /api/statuspage/token` → same with a new token; the answer also has `templates:[{id, name, text, hint, ready,
-  input?}]`. `POST /api/statuspage/template {id, url?}` → same plus `message` (422 on `url` or `template`).
-  `GET /api/statuspage/checks?devices=a,b&folders=x` → `{devices:[{id, name, group, checks:[{key, name, group,
-  state}]}]}` (the members a service with these targets would have; reach and inventory left out). Page `/statuspage` (nav "Statusseite"): settings with the
+- `GET /api/statuspages` → `{pages:[{id, name, range, enabled, services}]}`; `GET /api/statuspages/{id}` → `{pages, page:
+  StatusPage, path: "/status/<token>", url (with the public URL, else ""), preview: PublicStatus with members}`;
+  `POST /api/statuspages` (new) and `PUT /api/statuspages/{id}` (StatusPage; id and token are
+  ignored) → same (422 on name, range, title, intro, notice, notice_level, components, `components.N.name|note|mode|targets`);
+  `DELETE /api/statuspages/{id}`; `POST /api/statuspages/{id}/token` → same with a new token; the answer also has `templates:[{id, name, text, hint, ready,
+  input?}]`. `POST /api/statuspages/{id}/template {id, url?}` → same plus `message` (422 on `url` or `template`).
+  `GET /api/statuspages/checks?devices=a,b&folders=x` → `{devices:[{id, name, group, checks:[{key, name, group,
+  state}]}]}` (the members a service with these targets would have; reach and inventory left out). Page `/statuspage?page=<id>` (nav "Statusseiten"): a tab per page, "Neue Statusseite" (empty or a copy), settings with the
   link (copy, "Neuer Link"), the services (dialog with mode and folder/device pick list, order arrows) and a
   preview drawn by `PK95Status.render` from `status.js` (loaded by index.html too).
 - `GET /api/updates` → `{rows:[UpdateRow]}`: every `updates` / `pve:updates:<node>` check of the enabled devices,

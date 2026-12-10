@@ -16,8 +16,8 @@ func TestStatusPageSave(t *testing.T) {
 	e := newEnv(t, Options{})
 	srv := e.agentDevice(t, "srv-alpha", func(d *model.Device) { d.Group = "Server" })
 
-	_, errs, err := e.c.SaveStatusPage(StatusPage{Enabled: true, NoticeLevel: "loud"})
-	if err != nil || errs["components"] == "" || errs["notice_level"] == "" {
+	_, errs, err := e.c.SaveStatusPage(StatusPage{Enabled: true, NoticeLevel: "loud", Range: "2w"})
+	if err != nil || errs["name"] == "" || errs["range"] == "" || errs["components"] == "" || errs["notice_level"] == "" {
 		t.Fatalf("enabled without services: %v %v", errs, err)
 	}
 	_, errs, _ = e.c.SaveStatusPage(StatusPage{Components: []StatusComponent{{Mode: "sometimes", Devices: []string{"gone"}}}})
@@ -27,13 +27,13 @@ func TestStatusPageSave(t *testing.T) {
 		}
 	}
 
-	p, errs, err := e.c.SaveStatusPage(StatusPage{Enabled: true, Title: "  Status   Muster ", Notice: "Provider gestört",
+	p, errs, err := e.c.SaveStatusPage(StatusPage{Name: " Kunde ", Enabled: true, Title: "  Status   Muster ", Notice: "Provider gestört",
 		Components: []StatusComponent{{Name: "Dateiablage", Devices: []string{srv, srv, "gone"}, Folders: []string{" Server/ ", "Server"}}}})
 	if err != nil || len(errs) > 0 {
 		t.Fatalf("save: %v %v", errs, err)
 	}
 	cp := p.Components[0]
-	if len(p.Token) != statusTokenLen || p.Title != "Status Muster" || p.NoticeLevel != "info" || p.NoticeAt == 0 ||
+	if p.ID == "" || p.Name != "Kunde" || p.Range != StatusMonth || len(p.Token) != statusTokenLen || p.Title != "Status Muster" || p.NoticeLevel != "info" || p.NoticeAt == 0 ||
 		cp.Mode != StatusOutage || cp.ID == "" || len(cp.Devices) != 1 || len(cp.Folders) != 1 {
 		t.Fatalf("saved %+v", p)
 	}
@@ -42,11 +42,11 @@ func TestStatusPageSave(t *testing.T) {
 	}
 	// the token survives a save (the client cannot set it), the notice time a save without change
 	e.clk.Add(time.Minute)
-	p2, _, _ := e.c.SaveStatusPage(StatusPage{Enabled: true, Token: "mine", Notice: "Provider gestört", Components: p.Components})
+	p2, _, _ := e.c.SaveStatusPage(StatusPage{ID: p.ID, Name: "Kunde", Enabled: true, Token: "mine", Notice: "Provider gestört", Components: p.Components})
 	if p2.Token != p.Token || p2.NoticeAt != p.NoticeAt || p2.Components[0].ID != cp.ID {
 		t.Fatalf("second save %+v", p2)
 	}
-	r, err := e.c.RotateStatusToken()
+	r, err := e.c.RotateStatusToken(p.ID)
 	if err != nil || r.Token == p.Token || e.c.StatusTokenValid(p.Token) || !e.c.StatusTokenValid(r.Token) {
 		t.Fatalf("rotate: %+v %v", r, err)
 	}
@@ -54,7 +54,7 @@ func TestStatusPageSave(t *testing.T) {
 		t.Fatal("no event for the new link")
 	}
 	// switched off: the link shows nothing
-	if _, _, err := e.c.SaveStatusPage(StatusPage{Components: p.Components}); err != nil {
+	if _, _, err := e.c.SaveStatusPage(StatusPage{ID: p.ID, Name: "Kunde", Components: p.Components}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.c.PublicStatus(context.Background(), r.Token); !errors.Is(err, store.ErrNotFound) {
@@ -65,7 +65,7 @@ func TestStatusPageSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := c2.StatusPage(); got.Token != r.Token || len(got.Components) != 1 {
+	if got, err := c2.StatusPage(p.ID); err != nil || got.Token != r.Token || len(got.Components) != 1 {
 		t.Fatalf("reloaded %+v", got)
 	}
 }
@@ -101,7 +101,7 @@ func TestStatusPagePublic(t *testing.T) {
 		Minutes: 60, Devices: []string{w}}); err != nil {
 		t.Fatal(err)
 	}
-	p, errs, err := e.c.SaveStatusPage(StatusPage{Enabled: true, Intro: "Hotline 123", Components: []StatusComponent{
+	p, errs, err := e.c.SaveStatusPage(StatusPage{Name: "Kunde", Enabled: true, Intro: "Hotline 123", Components: []StatusComponent{
 		{Name: "Dateiablage", Note: "Laufwerk S:", Folders: []string{"Server"}},
 		{Name: "Webseite", Mode: StatusAll, Devices: []string{w}},
 	}})
@@ -119,7 +119,7 @@ func TestStatusPagePublic(t *testing.T) {
 	}
 
 	s := get()
-	if s.State != PubOK || s.Text != "Alle Dienste betriebsbereit" || len(s.Components) != 2 || s.Intro != "Hotline 123" || s.Days != statusDays {
+	if s.State != PubOK || s.Text != "Alle Dienste betriebsbereit" || len(s.Components) != 2 || s.Intro != "Hotline 123" || s.Range != StatusMonth {
 		t.Fatalf("all ok: %+v", s)
 	}
 	fs := s.Components[0]
@@ -180,7 +180,7 @@ func TestStatusPagePublic(t *testing.T) {
 	if _, err := e.c.SetMaintenance(w, e.clk.Now().Add(time.Hour).Unix(), ""); err != nil {
 		t.Fatal(err)
 	}
-	pv, err := e.c.StatusPreview(ctx)
+	pv, err := e.c.StatusPreview(ctx, p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,10 +262,11 @@ func TestStatusChecksAndTemplates(t *testing.T) {
 		!tpl[TplInternet].Ready || !strings.HasPrefix(tpl[TplInternet].Hint, "Legt das Gerät") || tpl[TplWebsite].Input != "url" {
 		t.Fatalf("templates %+v", tpl)
 	}
-	if _, _, errs, _ := e.c.ApplyStatusTemplate(TplM365, ""); errs["template"] == "" {
+	page, _, _ := e.c.SaveStatusPage(StatusPage{Name: "Kunde"})
+	if _, _, errs, _ := e.c.ApplyStatusTemplate(page.ID, TplM365, ""); errs["template"] == "" {
 		t.Error("Microsoft 365 without a tenant")
 	}
-	p, msg, errs, err := e.c.ApplyStatusTemplate(TplLogon, "")
+	p, msg, errs, err := e.c.ApplyStatusTemplate(page.ID, TplLogon, "")
 	if err != nil || len(errs) > 0 || msg != "Dienst „Windows-Anmeldung“ angelegt." {
 		t.Fatalf("logon: %v %v %q", errs, err, msg)
 	}
@@ -273,21 +274,21 @@ func TestStatusChecksAndTemplates(t *testing.T) {
 		t.Fatalf("logon service %+v", cp)
 	}
 	// the critical service check is not selected; one of four AD checks failing is partial
-	pv, _ := e.c.StatusPreview(ctx)
+	pv, _ := e.c.StatusPreview(ctx, p)
 	if c0 := pv.Components[0]; c0.State != PubOK || c0.Members != 2 || c0.Units != 4 {
 		t.Fatalf("logon ok %+v", c0)
 	}
 	e.report(t, a, ad(model.StateCrit)...)
-	pv, _ = e.c.StatusPreview(ctx)
+	pv, _ = e.c.StatusPreview(ctx, p)
 	if c0 := pv.Components[0]; c0.State != PubWarn || c0.Text != "Teilweise gestört" {
 		t.Fatalf("logon partial %+v", c0)
 	}
-	if _, _, errs, _ := e.c.ApplyStatusTemplate(TplLogon, ""); errs["template"] == "" {
+	if _, _, errs, _ := e.c.ApplyStatusTemplate(page.ID, TplLogon, ""); errs["template"] == "" {
 		t.Error("the same service twice")
 	}
 
 	// internet: the device is created once and found afterwards
-	p, msg, errs, err = e.c.ApplyStatusTemplate(TplInternet, "")
+	p, msg, errs, err = e.c.ApplyStatusTemplate(page.ID, TplInternet, "")
 	if err != nil || len(errs) > 0 || !strings.Contains(msg, "Neues Gerät „Internet“") {
 		t.Fatalf("internet: %v %v %q", errs, err, msg)
 	}
@@ -303,10 +304,10 @@ func TestStatusChecksAndTemplates(t *testing.T) {
 	}
 
 	// web site: address normalized, a device with HTTP and domain check
-	if _, _, errs, _ := e.c.ApplyStatusTemplate(TplWebsite, "ftp://muster.de"); errs["url"] == "" {
+	if _, _, errs, _ := e.c.ApplyStatusTemplate(page.ID, TplWebsite, "ftp://muster.de"); errs["url"] == "" {
 		t.Error("ftp accepted")
 	}
-	p, msg, errs, err = e.c.ApplyStatusTemplate(TplWebsite, "muster-gmbh.de")
+	p, msg, errs, err = e.c.ApplyStatusTemplate(page.ID, TplWebsite, "muster-gmbh.de")
 	if err != nil || len(errs) > 0 || !strings.Contains(msg, "„Webseite muster-gmbh.de“") {
 		t.Fatalf("website: %v %v %q", errs, err, msg)
 	}
@@ -322,8 +323,11 @@ func TestStatusChecksAndTemplates(t *testing.T) {
 		t.Fatalf("catalog %+v", cat)
 	}
 	// a selection of a device that is deleted is dropped on the next save
-	_, _, _ = e.c.SaveStatusPage(StatusPage{Components: []StatusComponent{{Name: "x", Devices: []string{a}, Checks: []StatusCheck{{Device: "gone", Key: "svc"}, {Key: " "}, {Device: a, Key: "svc"}}}}})
-	if got := e.c.StatusPage().Components[0].Checks; len(got) != 1 || got[0].Device != a {
+	_, _, _ = e.c.SaveStatusPage(StatusPage{ID: page.ID, Name: "Kunde", Components: []StatusComponent{{Name: "x", Devices: []string{a}, Checks: []StatusCheck{{Device: "gone", Key: "svc"}, {Key: " "}, {Device: a, Key: "svc"}}}}})
+	if page, _ = e.c.StatusPage(page.ID); len(page.Components) != 1 {
+		t.Fatalf("page after save %+v", page)
+	}
+	if got := page.Components[0].Checks; len(got) != 1 || got[0].Device != a {
 		t.Errorf("checks after save %+v", got)
 	}
 }
@@ -335,5 +339,123 @@ func TestIntersectAll(t *testing.T) {
 	}
 	if intersectAll([][]span{{{0, 10}}, nil}) != nil {
 		t.Error("a unit without failures")
+	}
+}
+
+// Several pages: each has its own link, period and services; the single page of older versions
+// becomes the first one.
+func TestStatusPagesAndRanges(t *testing.T) {
+	e := newEnv(t, Options{}) // the clock is 2026-11-11 10:00
+	ctx := context.Background()
+	now := e.clk.Now()
+	srv := e.agentDevice(t, "srv", func(d *model.Device) { d.Created = now.AddDate(0, 0, -60).Unix() })
+	e.report(t, srv, model.Check{Key: "svc", Name: "Dienst", State: model.StateOK})
+	outage := func(ago, dur time.Duration) {
+		t.Helper()
+		start := now.Add(-ago).Unix()
+		id, err := e.st.OpenAlert(model.Alert{DeviceID: srv, DeviceName: "srv", CheckKey: reachKey, Severity: model.StateCrit, Started: start})
+		if err == nil {
+			err = e.st.CloseAlert(id, start+int64(dur.Seconds()))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	outage(20*time.Minute, 3*time.Minute) // 09:40–09:43
+	outage(5*time.Hour, 45*time.Minute)   // 05:00–05:45
+	outage(50*time.Hour, time.Hour)
+
+	comps := []StatusComponent{{Name: "Server", Devices: []string{srv}}}
+	tokens := map[string]string{}
+	var first StatusPage
+	for _, tc := range []struct {
+		rng         string
+		bars, crit  int
+		down, width int64
+	}{
+		{StatusHour, 30, 2, 180, 120},
+		{StatusDay24, 48, 3, 180 + 2700, 1800},
+		{StatusMonth, 30, 2, 180 + 2700 + 3600, 0}, // days last 23 to 25 hours,
+	} {
+		p, errs, err := e.c.SaveStatusPage(StatusPage{Name: "Seite " + tc.rng, Range: tc.rng, Enabled: true, Components: comps})
+		if err != nil || len(errs) > 0 {
+			t.Fatal(errs, err)
+		}
+		if first.ID == "" {
+			first = p
+		}
+		tokens[p.Token] = tc.rng
+		s, err := e.c.PublicStatus(ctx, p.Token)
+		if err != nil || s.Range != tc.rng || len(s.Components[0].History) != tc.bars {
+			t.Fatalf("%s: %+v %v", tc.rng, s, err)
+		}
+		h := s.Components[0].History
+		var crit int
+		var down int64
+		for i, b := range h {
+			if tc.width > 0 && b.To-b.From != tc.width || i > 0 && b.From != h[i-1].To || (b.Day != "") != (tc.rng == StatusMonth) {
+				t.Errorf("%s: bar %d %+v", tc.rng, i, b)
+			}
+			if b.State == PubCrit {
+				crit++
+			}
+			down += b.Down
+		}
+		if last := h[len(h)-1]; crit != tc.crit || down != tc.down || last.From > now.Unix() || last.To <= now.Unix() {
+			t.Errorf("%s: %d bars down, %d s, last %+v", tc.rng, crit, down, last)
+		}
+		covered := now.Unix() - h[0].From
+		if av := s.Components[0].Availability; av == nil || *av != 100*float64(covered-tc.down)/float64(covered) {
+			t.Errorf("%s: availability %v", tc.rng, av)
+		}
+	}
+	for tok, rng := range tokens { // cached: every link still shows its own page
+		if s, err := e.c.PublicStatus(ctx, tok); err != nil || s.Range != rng {
+			t.Errorf("link of %s shows %s (%v)", rng, s.Range, err)
+		}
+	}
+
+	if _, errs, _ := e.c.SaveStatusPage(StatusPage{Name: "seite 24H"}); errs["name"] == "" {
+		t.Error("the same name twice")
+	}
+	if _, _, err := e.c.SaveStatusPage(StatusPage{ID: "gone", Name: "x"}); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("save of an unknown page: %v", err)
+	}
+	if err := e.c.DeleteStatusPage(first.ID); err != nil || e.c.StatusTokenValid(first.Token) || len(e.c.StatusPages()) != 2 {
+		t.Errorf("delete: %v %d", err, len(e.c.StatusPages()))
+	}
+	if err := e.c.DeleteStatusPage(first.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("delete twice: %v", err)
+	}
+}
+
+func TestStatusPageMigration(t *testing.T) {
+	e := newEnv(t, Options{})
+	old := map[string]any{"enabled": true, "token": strings.Repeat("a", statusTokenLen), "title": "Alt", "components": []map[string]any{{"id": "x", "name": "Server", "mode": "outage"}}}
+	if err := e.st.SetSetting(keyStatusPage, old); err != nil {
+		t.Fatal(err)
+	}
+	reload := func() *Core {
+		t.Helper()
+		c, err := New(e.st, e.c.Opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	c := reload()
+	l := c.StatusPages()
+	if len(l) != 1 || l[0].ID == "" || l[0].Name != "Statusseite" || l[0].Range != StatusMonth || l[0].Title != "Alt" || len(l[0].Components) != 1 ||
+		!c.StatusTokenValid(strings.Repeat("a", statusTokenLen)) {
+		t.Fatalf("migrated %+v", l)
+	}
+	if c = reload(); len(c.StatusPages()) != 1 || c.StatusPages()[0].ID != l[0].ID {
+		t.Fatalf("second start %+v", c.StatusPages())
+	}
+	if err := c.DeleteStatusPage(l[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if c = reload(); len(c.StatusPages()) != 0 {
+		t.Fatal("a deleted page came back")
 	}
 }

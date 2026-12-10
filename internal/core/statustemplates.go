@@ -141,10 +141,13 @@ func (c *Core) StatusTemplates() []StatusTemplate {
 	return out
 }
 
-// ApplyStatusTemplate adds the service of a template to the status page, creating its
+// ApplyStatusTemplate adds the service of a template to the status page pageID, creating its
 // device first when needed. input is the address for TplWebsite. It returns the saved page
 // and a German summary; field errors are keyed "url" or "template".
-func (c *Core) ApplyStatusTemplate(id, input string) (StatusPage, string, map[string]string, error) {
+func (c *Core) ApplyStatusTemplate(pageID, id, input string) (StatusPage, string, map[string]string, error) {
+	if _, err := c.StatusPage(pageID); err != nil {
+		return StatusPage{}, "", nil, err
+	}
 	var (
 		cp      StatusComponent
 		created string
@@ -242,7 +245,10 @@ func (c *Core) ApplyStatusTemplate(id, input string) (StatusPage, string, map[st
 		return StatusPage{}, "", map[string]string{"template": "Unbekannte Vorlage."}, nil
 	}
 
-	p := c.StatusPage()
+	p, err := c.StatusPage(pageID)
+	if err != nil {
+		return StatusPage{}, "", nil, err
+	}
 	if slices.ContainsFunc(p.Components, func(x StatusComponent) bool { return strings.EqualFold(x.Name, cp.Name) && x.Note == cp.Note }) {
 		return StatusPage{}, "", map[string]string{"template": fmt.Sprintf("Den Dienst „%s“ gibt es schon.", cp.Name)}, nil
 	}

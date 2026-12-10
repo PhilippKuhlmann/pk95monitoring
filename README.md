@@ -58,7 +58,7 @@ Go-Programm mit SQLite und eigener Weboberfläche (dieselbe Optik wie PK95 ProxB
 - **Netzwerk-Scan:** sucht in den Netzen des Kunden nach Geräten, die noch nicht überwacht werden (Proxmox,
   Backup-Server, iDRAC/iLO, Drucker, USV, Switches, NAS, Windows- und Linux-Server …), und schlägt vor, wie sie
   überwacht werden – ein Klick öffnet den passenden Dialog vorausgefüllt.
-- **Statusseite für Kunden:** öffentliche Seite hinter einem geheimen Link – Zustand der Dienste, Verlauf der
+- **Statusseiten für Kunden:** öffentliche Seiten (eine oder mehrere, je mit eigenem Zeitraum) hinter einem geheimen Link – Zustand der Dienste, Verlauf der
   letzten 30 Tage, angekündigte Wartung und ein Hinweis bei Störungen, ohne Gerätenamen oder Details.
 - **Verlauf:** Diagramme bis zu einem Jahr (Rohwerte 2 Tage, 5-Minuten-Werte 35 Tage, Stundenwerte 400 Tage).
   Ereignisse bleiben 180 Tage, beendete Alarme 400 Tage; alles einstellbar unter *Einstellungen → Allgemein*.
@@ -802,12 +802,18 @@ Jedes gefundene Gerät bekommt eine Einordnung und einen Vorschlag:
 wird – über die Adresse eines Geräts, die Adressen eines Agents oder einen Ping-Check –, steht unter „Bereits
 überwacht“; Unwichtiges lässt sich ignorieren.
 
-## Statusseite
+## Statusseiten
 
-Unter **Statusseite** entsteht eine öffentliche Seite für die Kunden: oben der Gesamtzustand („Alle Dienste
+Unter **Statusseiten** entstehen öffentliche Seiten für die Kunden: oben der Gesamtzustand („Alle Dienste
 betriebsbereit“, „Einzelne Dienste eingeschränkt“, „Störung …“, „Wartungsarbeiten laufen“), darunter die
-**Dienste** mit ihrem Zustand, einem Balken je Tag der letzten 30 Tage und der Verfügbarkeit, dann die anstehende
-**Wartung**. Die Seite aktualisiert sich jede Minute.
+**Dienste** mit ihrem Zustand, dem Verlauf als Balken und der Verfügbarkeit, dann die anstehende **Wartung**. Die
+Seite aktualisiert sich jede Minute.
+
+- **Zeitraum:** je Seite wählbar – letzte Stunde (ein Balken je 2 Minuten), letzte 24 Stunden (je 30 Minuten) oder
+  letzte 30 Tage (je Tag). Er gilt für den Verlauf und die Verfügbarkeit.
+- **Mehrere Seiten** (höchstens 10), z. B. eine für die letzten 24 Stunden und eine für die letzten 30 Tage: „Neue
+  Statusseite“ legt eine leere Seite an oder kopiert Dienste und Texte einer vorhandenen. Jede Seite hat ihren eigenen
+  Link und ist danach eigenständig; angekündigte Wartungsfenster stehen auf allen.
 
 - **Dienste** fasst du aus Geräten und Ordnern zusammen (z. B. „Dateiablage“ = fs01 + NAS). Auf der Seite stehen nur
   Name und Beschreibung des Dienstes – nie Gerätenamen, Adressen, Checks oder Meldungen.

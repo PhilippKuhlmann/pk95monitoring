@@ -11,14 +11,24 @@ import (
 	"pk95monitoring/internal/store"
 )
 
-// Status page: configured in the UI (session), shown publicly behind its secret link
+// Status pages: configured in the UI (session), each shown publicly behind its secret link
 // /status/<token> (the page) and /api/status/<token> (its data, rate-limited like the
 // external API).
 
-// statusPageOut is the configuration with a preview of the public view.
+// statusPageItem is a page in the list of all pages.
+type statusPageItem struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Range    string `json:"range"`
+	Enabled  bool   `json:"enabled"`
+	Services int    `json:"services"`
+}
+
+// statusPageOut is the configuration of a page with a preview of the public view.
 type statusPageOut struct {
+	Pages   []statusPageItem  `json:"pages"` // all pages
 	Page    core.StatusPage   `json:"page"`
-	Path    string            `json:"path"` // "/status/<token>", "" before the first save
+	Path    string            `json:"path"` // "/status/<token>"
 	URL     string            `json:"url"`  // full link with the public URL; "" without one (the UI uses its origin)
 	Preview core.PublicStatus `json:"preview"`
 	// Templates are the ready-made services with what they would use now.
@@ -26,30 +36,58 @@ type statusPageOut struct {
 	Message   string                `json:"message,omitempty"` // after a template: what was created
 }
 
-func (s *Server) statusPageOut(w http.ResponseWriter, r *http.Request, p core.StatusPage, msg ...string) {
-	prev, err := s.C.StatusPreview(r.Context())
+func (s *Server) statusPageItems() []statusPageItem {
+	out := []statusPageItem{}
+	for _, p := range s.C.StatusPages() {
+		out = append(out, statusPageItem{p.ID, p.Name, p.Range, p.Enabled, len(p.Components)})
+	}
+	return out
+}
+
+// statusPageErr answers err, if any: 404 for an unknown page.
+func statusPageErr(w http.ResponseWriter, err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, http.StatusNotFound, "Diese Statusseite gibt es nicht.")
+	default:
+		internalErr(w, "status page", err)
+	}
+	return true
+}
+
+// statusPageReply answers page p, or the errors of the call that returned it.
+func (s *Server) statusPageReply(w http.ResponseWriter, r *http.Request, p core.StatusPage, msg string, errs map[string]string, err error) {
+	if fieldErrs(w, errs) {
+		return
+	}
+	if statusPageErr(w, err) {
+		return
+	}
+	prev, err := s.C.StatusPreview(r.Context(), p)
 	if err != nil {
 		internalErr(w, "status page preview", err)
 		return
 	}
-	out := statusPageOut{Page: p, Preview: prev, Templates: s.C.StatusTemplates()}
-	if p.Token != "" {
-		out.Path = "/status/" + p.Token
-		if u := s.C.PublicURL(); u != "" {
-			out.URL = u + out.Path
-		}
-	}
-	if len(msg) > 0 {
-		out.Message = msg[0]
+	out := statusPageOut{Pages: s.statusPageItems(), Page: p, Path: "/status/" + p.Token, Preview: prev, Templates: s.C.StatusTemplates(), Message: msg}
+	if u := s.C.PublicURL(); u != "" {
+		out.URL = u + out.Path
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) getStatusPage(w http.ResponseWriter, r *http.Request) {
-	s.statusPageOut(w, r, s.C.StatusPage())
+func (s *Server) listStatusPages(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"pages": s.statusPageItems()})
 }
 
-func (s *Server) putStatusPage(w http.ResponseWriter, r *http.Request) {
+func (s *Server) getStatusPage(w http.ResponseWriter, r *http.Request) {
+	p, err := s.C.StatusPage(r.PathValue("id"))
+	s.statusPageReply(w, r, p, "", nil, err)
+}
+
+// saveStatusPage creates a page (POST, without an ID) or changes one (PUT).
+func (s *Server) saveStatusPage(w http.ResponseWriter, r *http.Request) {
 	var p core.StatusPage
 	if !decode(w, r, &p) {
 		return
@@ -60,15 +98,15 @@ func (s *Server) putStatusPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	p.ID = r.PathValue("id")
 	saved, errs, err := s.C.SaveStatusPage(p)
-	if fieldErrs(w, errs) {
-		return
+	s.statusPageReply(w, r, saved, "", errs, err)
+}
+
+func (s *Server) deleteStatusPage(w http.ResponseWriter, r *http.Request) {
+	if !statusPageErr(w, s.C.DeleteStatusPage(r.PathValue("id"))) {
+		ok(w)
 	}
-	if err != nil {
-		internalErr(w, "save status page", err)
-		return
-	}
-	s.statusPageOut(w, r, saved)
 }
 
 // statusTemplate adds a ready-made service: {id, url}.
@@ -80,15 +118,8 @@ func (s *Server) statusTemplate(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	p, msg, errs, err := s.C.ApplyStatusTemplate(req.ID, req.URL)
-	if fieldErrs(w, errs) {
-		return
-	}
-	if err != nil {
-		internalErr(w, "status page template", err)
-		return
-	}
-	s.statusPageOut(w, r, p, msg)
+	p, msg, errs, err := s.C.ApplyStatusTemplate(r.PathValue("id"), req.ID, req.URL)
+	s.statusPageReply(w, r, p, msg, errs, err)
 }
 
 // statusCatalog lists the devices of a service with their checks: ?devices=a,b&folders=x.
@@ -107,12 +138,8 @@ func (s *Server) statusCatalog(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) rotateStatusToken(w http.ResponseWriter, r *http.Request) {
-	p, err := s.C.RotateStatusToken()
-	if err != nil {
-		internalErr(w, "rotate status token", err)
-		return
-	}
-	s.statusPageOut(w, r, p)
+	p, err := s.C.RotateStatusToken(r.PathValue("id"))
+	s.statusPageReply(w, r, p, "", nil, err)
 }
 
 // publicStatus answers the data of the status page.

@@ -1337,6 +1337,7 @@ tr.row-link, .toner.row-link { cursor: pointer; }
 .stp-empty { padding: 64px 0; text-align: center; }
 .stp-empty > .icon { width: 36px; height: 36px; color: var(--faint); margin-bottom: 8px; }
 .stp-empty .stp-intro { margin-left: auto; margin-right: auto; }
+.sp-tabs { margin: 0 0 16px; }
 .stp-preview .stp-overall { margin-top: 0; }
 .stp-preview .stp-sec:first-of-type { margin-top: 16px; }
 @media (max-width: 560px) {

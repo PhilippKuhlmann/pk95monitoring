@@ -197,13 +197,13 @@ func createWindows(c *core.Core) {
 	}
 }
 
-// createStatusPage sets up the status page on the first demo start: services from the demo
+// createStatusPage sets up two status pages (30 days, 24 hours) on the first demo start: services from the demo
 // devices, the two maintenance windows announced and a few past problems for the history.
 func createStatusPage(c *core.Core, now time.Time) {
-	if c.StatusPage().Token != "" {
+	if len(c.StatusPages()) > 0 {
 		return
 	}
-	p := core.StatusPage{Enabled: true, Title: "IT-Status Muster GmbH",
+	p := core.StatusPage{Name: "Letzte 30 Tage", Range: core.StatusMonth, Enabled: true, Title: "IT-Status Muster GmbH",
 		Intro: "Bei Störungen erreichen Sie uns unter 0221 123456-0 oder support@muster-it.example.",
 		Components: []core.StatusComponent{
 			{Name: "Anmeldung und Benutzerkonten", Note: "Windows-Anmeldung, Kennwörter", Mode: core.StatusAll, Devices: []string{"demo-dc01"},
@@ -217,6 +217,10 @@ func createStatusPage(c *core.Core, now time.Time) {
 	if _, errs, err := c.SaveStatusPage(p); err != nil || len(errs) > 0 {
 		log.Printf("demo: status page: %v %v", errs, err)
 		return
+	}
+	p.Name, p.Range = "Letzte 24 Stunden", core.StatusDay24
+	if _, errs, err := c.SaveStatusPage(p); err != nil || len(errs) > 0 {
+		log.Printf("demo: status page: %v %v", errs, err)
 	}
 	for _, w := range c.Windows() {
 		if (w.Name == "Patchday Server" || w.Name == "Neustart Netzwerk") && !w.Public {

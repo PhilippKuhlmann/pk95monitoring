@@ -42,21 +42,31 @@
   const BANNER_ICON = { ok: "check", warn: "warn", crit: "warn", maint: "wrench", unknown: "info" };
   const NOTICE = { info: "Hinweis", warn: "Einschränkung", crit: "Störung" };
 
-  function bars(c, days) {
-    let crit = 0, warn = 0;
+  // period of the history: [heading, left end of the axis, right end]
+  const RANGES = { "1h": ["Letzte Stunde", "vor 1 Stunde", "Jetzt"], "24h": ["Letzte 24 Stunden", "vor 24 Stunden", "Jetzt"], "30d": ["Letzte 30 Tage", "vor 30 Tagen", "Heute"] };
+  // "14.11.2026" for a day, "14:00–14:30 Uhr" (with the date when not today) for a shorter bar
+  function barLabel(b) {
+    if (b.day) return dayLabel(b.day);
+    const a = new Date(b.from * 1000), e = new Date(b.to * 1000);
+    return `${sameDay(a, new Date()) ? "" : dateText(a) + ", "}${clock(a)}–${clock(e)} Uhr`;
+  }
+
+  function bars(c, range) {
+    let crit = 0, warn = 0, down = 0, limited = 0;
     const cells = (c.history || []).map((d) => {
-      let t = dayLabel(d.day) + ": ";
+      let t = barLabel(d) + ": ";
+      down += d.down || 0; limited += d.limited || 0;
       if (d.state === "none") t += "keine Daten";
       else if (d.state === "crit") { crit++; t += `Störung, ${fmtDur(d.down)}`; }
       else if (d.state === "warn") { warn++; t += `eingeschränkt, ${fmtDur(d.limited)}`; }
       else t += "ohne Störung";
       return `<span class="stp-bar ${esc(d.state)}" title="${esc(t)}"></span>`;
     }).join("");
-    const label = `Verlauf der letzten ${days} Tage: ${crit ? `${crit} ${crit === 1 ? "Tag" : "Tage"} mit Störung` : "keine Störung"}${warn ? `, ${warn} eingeschränkt` : ""}`;
+    const label = `Verlauf, ${range[0]}: ${crit ? `Störung, zusammen ${fmtDur(down)}` : "keine Störung"}${warn ? `, eingeschränkt, zusammen ${fmtDur(limited)}` : ""}`;
     return `<div class="stp-bars" role="img" aria-label="${esc(label)}">${cells}</div>`;
   }
 
-  function component(c, days, preview) {
+  function component(c, range, preview) {
     const sub = c.since ? `seit ${fmtShort(c.since)}` : c.until ? `bis ${fmtShort(c.until)}` : "";
     return `<section class="stp-comp">
       <div class="stp-comp-head">
@@ -64,8 +74,8 @@
           ${preview ? `<div class="stp-note">${c.members ? `${c.members} ${c.members === 1 ? "Gerät" : "Geräte"}${c.units ? ` · ${c.units} ${c.units === 1 ? "Check" : "Checks"}` : ""}` : "Keine aktiven Geräte"}</div>` : ""}</div>
         <div class="stp-state ${esc(c.state)}"><span class="stp-dot"></span>${esc(c.text)}${sub ? `<span class="stp-since">${esc(sub)}</span>` : ""}</div>
       </div>
-      ${bars(c, days)}
-      <div class="stp-axis"><span>vor ${days} Tagen</span><span>${c.availability != null ? `${pct(c.availability)} verfügbar` : ""}</span><span>Heute</span></div>
+      ${bars(c, range)}
+      <div class="stp-axis"><span>${range[1]}</span><span>${c.availability != null ? `${pct(c.availability)} verfügbar` : ""}</span><span>${range[2]}</span></div>
     </section>`;
   }
 
@@ -82,11 +92,11 @@
   // render draws status s into el. opts.preview adds the device counts and leaves out the
   // title and footer; opts.stale marks data that could not be refreshed.
   function render(el, s, opts = {}) {
-    const days = s.days || 30;
+    const range = RANGES[s.range] || RANGES["30d"];
     el.innerHTML = `${opts.preview ? "" : `<header class="stp-head"><h1 class="stp-title">${esc(s.title || "Systemstatus")}</h1>${s.intro ? `<p class="stp-intro">${esc(s.intro)}</p>` : ""}</header>`}
       <div class="stp-overall ${esc(s.state)}" role="status">${icon(BANNER_ICON[s.state] || "info")}<span>${esc(s.text)}</span></div>
       ${s.notice ? `<div class="stp-notice ${esc(s.notice.level)}"><div class="stp-notice-head">${icon(s.notice.level === "info" ? "info" : "warn")}<b>${NOTICE[s.notice.level] || "Hinweis"}</b>${s.notice.at ? `<span class="stp-since">${esc(fmtTime(s.notice.at))}</span>` : ""}</div><p>${esc(s.notice.text)}</p></div>` : ""}
-      ${(s.components || []).length ? `<h2 class="stp-sec">Dienste</h2><div class="stp-card">${s.components.map((c) => component(c, days, opts.preview)).join("")}</div>` : ""}
+      ${(s.components || []).length ? `<h2 class="stp-sec">Dienste · ${range[0]}</h2><div class="stp-card">${s.components.map((c) => component(c, range, opts.preview)).join("")}</div>` : ""}
       ${maintenance(s.maintenance)}
       ${opts.preview ? "" : `<footer class="stp-foot">Stand: ${esc(fmtTime(s.updated))} · aktualisiert sich jede Minute${opts.stale ? " · <b>Verbindung unterbrochen – zeigt den letzten Stand</b>" : ""}</footer>`}`;
   }

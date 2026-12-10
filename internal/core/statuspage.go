@@ -12,16 +12,54 @@ import (
 	"pk95monitoring/internal/store"
 )
 
-// The status page is a public, read-only page for the customer behind a secret link
+// A status page is a public, read-only page for the customer behind a secret link
 // (/status/<token>). It shows services the admin composes from devices and folders, with
-// their current state, the history of the last statusDays days, the maintenance windows
-// marked as public and an optional notice. It names no devices, hosts or checks: visitors
-// only see what the admin wrote (service names, notes, window names and notes).
-
-const keyStatusPage = "status_page" // settings key: StatusPage
+// their current state, the history of the page's period (statusRanges), the maintenance
+// windows marked as public and an optional notice. It names no devices, hosts or checks:
+// visitors only see what the admin wrote (service names, notes, window names and notes).
+// There can be several pages, each with its own link, services and period.
 
 const (
-	statusDays          = 30                  // history shown per service
+	keyStatusPages = "status_pages" // settings key: []StatusPage
+	keyStatusPage  = "status_page"  // the only page before 0.51; taken over by loadStatusPages
+)
+
+// Periods a status page can show.
+const (
+	StatusHour  = "1h"
+	StatusDay24 = "24h"
+	StatusMonth = "30d"
+)
+
+// statusRange divides a period into the bars of the history: steps of step, or local calendar
+// days for step 0. The last bar is the running one.
+type statusRange struct {
+	bars int
+	step time.Duration
+}
+
+var statusRanges = map[string]statusRange{
+	StatusHour:  {30, 2 * time.Minute},
+	StatusDay24: {48, 30 * time.Minute},
+	StatusMonth: {statusDays, 0},
+}
+
+// edges returns the bounds of the bars at now: bar i lasts from edge i to edge i+1.
+func (r statusRange) edges(now time.Time) []time.Time {
+	out := make([]time.Time, r.bars+1)
+	for i := range out {
+		if r.step == 0 {
+			out[i] = time.Date(now.Year(), now.Month(), now.Day()-r.bars+1+i, 0, 0, 0, 0, now.Location())
+		} else {
+			out[i] = now.Truncate(r.step).Add(time.Duration(i-r.bars+1) * r.step)
+		}
+	}
+	return out
+}
+
+const (
+	maxStatusPages      = 10
+	statusDays          = 30                  // bars of StatusMonth
 	statusAhead         = 14 * 24 * time.Hour // public maintenance announced this far ahead
 	statusCacheTTL      = 30 * time.Second    // the public view is computed at most this often
 	statusTokenLen      = 32
@@ -56,8 +94,11 @@ const (
 // Notice levels.
 var noticeLevels = []string{"info", "warn", "crit"}
 
-// StatusPage is the configuration of the status page.
+// StatusPage is the configuration of a status page.
 type StatusPage struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`  // for the admin only
+	Range   string `json:"range"` // period of the history: StatusHour, StatusDay24, StatusMonth
 	Enabled bool   `json:"enabled"`
 	Token   string `json:"token"` // secret part of the link; set by the server
 	Title   string `json:"title"` // "" = the instance name
@@ -107,7 +148,7 @@ func (r StatusCheck) matches(devID string, cs model.CheckStatus) bool {
 }
 
 func (p StatusPage) clone() StatusPage {
-	p.Components = slices.Clone(p.Components)
+	p.Components = append([]StatusComponent{}, p.Components...)
 	for i := range p.Components {
 		p.Components[i].Devices = slices.Clone(p.Components[i].Devices)
 		p.Components[i].Folders = slices.Clone(p.Components[i].Folders)
@@ -125,7 +166,7 @@ type PublicStatus struct {
 	Text        string            `json:"text"`
 	Components  []PublicComponent `json:"components"`
 	Maintenance []PublicMaint     `json:"maintenance"`
-	Days        int               `json:"days"`
+	Range       string            `json:"range"`
 	Updated     int64             `json:"updated"`
 }
 
@@ -147,16 +188,18 @@ type PublicComponent struct {
 	// Availability is the share of the covered time without a disruption (percent); nil
 	// while the service has no devices.
 	Availability *float64    `json:"availability"`
-	History      []StatusDay `json:"history"` // oldest first, today last
+	History      []StatusBar `json:"history"` // oldest first, the running bar last
 	// Members and Units are the devices and selected checks behind the service (admin
 	// preview only; Units is 0 for a service without check selection).
 	Members int `json:"members,omitempty"`
 	Units   int `json:"units,omitempty"`
 }
 
-// StatusDay is one day of a service's history.
-type StatusDay struct {
-	Day     string `json:"day"`   // "2026-11-14", local time
+// StatusBar is one bar of a service's history: a day, or a shorter step of the period.
+type StatusBar struct {
+	Day     string `json:"day,omitempty"` // "2026-11-14", local time; only for days
+	From    int64  `json:"from"`
+	To      int64  `json:"to"`
 	State   string `json:"state"` // ok, warn, crit, none
 	Down    int64  `json:"down"`  // seconds with a disruption
 	Limited int64  `json:"limited"`
@@ -172,15 +215,57 @@ type PublicMaint struct {
 	Components []string `json:"components"` // names of the affected services
 }
 
-// StatusPage returns the configuration of the status page.
-func (c *Core) StatusPage() StatusPage {
+// loadStatusPages reads the pages; the single page of a version before 0.51 becomes the first
+// one and keeps its link.
+func (c *Core) loadStatusPages() error {
+	if err := c.St.GetSetting(keyStatusPages, &c.status); err != nil || c.status != nil {
+		return err
+	}
+	var old StatusPage
+	if err := c.St.GetSetting(keyStatusPage, &old); err != nil || old.Token == "" {
+		return err
+	}
+	old.ID, old.Name, old.Range = newID(6), "Statusseite", StatusMonth
+	c.status = []StatusPage{old}
+	return c.St.SetSetting(keyStatusPages, c.status)
+}
+
+// StatusPages returns the configured status pages in the order they were created.
+func (c *Core) StatusPages() []StatusPage {
 	c.spMu.Lock()
 	defer c.spMu.Unlock()
-	p := c.status.clone()
-	if p.Components == nil {
-		p.Components = []StatusComponent{}
+	out := make([]StatusPage, 0, len(c.status))
+	for _, p := range c.status {
+		out = append(out, p.clone())
 	}
-	return p
+	return out
+}
+
+// StatusPage returns the status page id; store.ErrNotFound without it.
+func (c *Core) StatusPage(id string) (StatusPage, error) {
+	c.spMu.Lock()
+	defer c.spMu.Unlock()
+	i := c.statusIndex(id)
+	if i < 0 {
+		return StatusPage{}, store.ErrNotFound
+	}
+	return c.status[i].clone(), nil
+}
+
+// statusIndex is the position of page id, -1 without it. Caller holds c.spMu.
+func (c *Core) statusIndex(id string) int {
+	return slices.IndexFunc(c.status, func(p StatusPage) bool { return p.ID == id })
+}
+
+// storeStatusPages saves and takes over the pages and drops the cached view of page id. Caller
+// holds c.spMu.
+func (c *Core) storeStatusPages(list []StatusPage, id string) error {
+	if err := c.St.SetSetting(keyStatusPages, list); err != nil {
+		return err
+	}
+	c.status = list
+	delete(c.spCache, id)
+	return nil
 }
 
 // newStatusToken returns a fresh secret for the link.
@@ -188,10 +273,24 @@ func newStatusToken() string {
 	return randomString("abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789", statusTokenLen)
 }
 
-// SaveStatusPage validates and stores the configuration; the token is kept (created on the
-// first save). Field errors are keyed like the JSON ("components.0.name").
+// SaveStatusPage validates and stores a page: a new one without an ID, else the page with that
+// ID (store.ErrNotFound without it). The token is set by the server and kept. Field errors are
+// keyed like the JSON ("components.0.name").
 func (c *Core) SaveStatusPage(p StatusPage) (StatusPage, map[string]string, error) {
 	errs := map[string]string{}
+	p.Name = strings.Join(strings.Fields(p.Name), " ")
+	switch {
+	case p.Name == "":
+		errs["name"] = "Name fehlt."
+	case len([]rune(p.Name)) > maxStatusTitle:
+		errs["name"] = fmt.Sprintf("Höchstens %d Zeichen.", maxStatusTitle)
+	}
+	if p.Range == "" {
+		p.Range = StatusMonth
+	}
+	if _, ok := statusRanges[p.Range]; !ok {
+		errs["range"] = "Ungültiger Zeitraum."
+	}
 	p.Title = strings.Join(strings.Fields(p.Title), " ")
 	p.Intro = strings.TrimSpace(p.Intro)
 	p.Notice = strings.TrimSpace(p.Notice)
@@ -285,16 +384,31 @@ func (c *Core) SaveStatusPage(p StatusPage) (StatusPage, map[string]string, erro
 		ids[cp.ID] = true
 	}
 	c.mu.Unlock()
-	if len(errs) > 0 {
-		return StatusPage{}, errs, nil
-	}
 
 	c.spMu.Lock()
+	i := c.statusIndex(p.ID)
+	if p.ID != "" && i < 0 {
+		c.spMu.Unlock()
+		return StatusPage{}, nil, store.ErrNotFound
+	}
+	if slices.ContainsFunc(c.status, func(x StatusPage) bool { return x.ID != p.ID && strings.EqualFold(x.Name, p.Name) }) {
+		errs["name"] = "Eine Statusseite mit diesem Namen gibt es schon."
+	}
+	if i < 0 && len(c.status) >= maxStatusPages {
+		errs["name"] = fmt.Sprintf("Höchstens %d Statusseiten.", maxStatusPages)
+	}
+	if len(errs) > 0 {
+		c.spMu.Unlock()
+		return StatusPage{}, errs, nil
+	}
 	now := c.Now().Unix()
-	old := c.status
-	p.Token = old.Token
-	if p.Token == "" {
-		p.Token = newStatusToken()
+	list := slices.Clone(c.status)
+	var old StatusPage
+	if i >= 0 {
+		old = list[i]
+		p.Token = old.Token
+	} else {
+		p.ID, p.Token = newID(6), newStatusToken()
 	}
 	p.NoticeAt = old.NoticeAt
 	if p.Notice != old.Notice || p.NoticeLevel != old.NoticeLevel {
@@ -304,18 +418,22 @@ func (c *Core) SaveStatusPage(p StatusPage) (StatusPage, map[string]string, erro
 		p.NoticeAt = 0
 	}
 	p.Updated = now
-	if err := c.St.SetSetting(keyStatusPage, p); err != nil {
-		c.spMu.Unlock()
+	if i >= 0 {
+		list[i] = p.clone()
+	} else {
+		list = append(list, p.clone())
+	}
+	err := c.storeStatusPages(list, p.ID)
+	c.spMu.Unlock()
+	if err != nil {
 		return StatusPage{}, nil, err
 	}
-	c.status, c.spCache = p.clone(), nil
-	c.spMu.Unlock()
 
 	switch {
 	case p.Enabled && !old.Enabled:
-		c.Event("info", "Statusseite", "Statusseite eingeschaltet", "Die Statusseite ist über ihren Link erreichbar.", nil, false)
+		c.Event("info", "Statusseite", "Statusseite eingeschaltet", fmt.Sprintf("„%s“ ist über ihren Link erreichbar.", p.Name), nil, false)
 	case !p.Enabled && old.Enabled:
-		c.Event("info", "Statusseite", "Statusseite ausgeschaltet", "Der Link der Statusseite zeigt nichts mehr an.", nil, false)
+		c.Event("info", "Statusseite", "Statusseite ausgeschaltet", fmt.Sprintf("Der Link von „%s“ zeigt nichts mehr an.", p.Name), nil, false)
 	}
 	if p.Notice != old.Notice && p.Notice != "" && p.Enabled {
 		c.Event("info", "Statusseite", "Hinweis auf der Statusseite", p.Notice, nil, false)
@@ -323,46 +441,87 @@ func (c *Core) SaveStatusPage(p StatusPage) (StatusPage, map[string]string, erro
 	return p, nil, nil
 }
 
-// RotateStatusToken gives the status page a new link; the old one stops working.
-func (c *Core) RotateStatusToken() (StatusPage, error) {
+// DeleteStatusPage removes a page; its link stops working.
+func (c *Core) DeleteStatusPage(id string) error {
 	c.spMu.Lock()
-	p := c.status.clone()
+	i := c.statusIndex(id)
+	if i < 0 {
+		c.spMu.Unlock()
+		return store.ErrNotFound
+	}
+	name := c.status[i].Name
+	// never nil: a stored empty list keeps loadStatusPages from taking over the old page again
+	list := append(append([]StatusPage{}, c.status[:i]...), c.status[i+1:]...)
+	err := c.storeStatusPages(list, id)
+	c.spMu.Unlock()
+	if err != nil {
+		return err
+	}
+	c.Event("info", "Statusseite", "Statusseite gelöscht", fmt.Sprintf("Der Link von „%s“ funktioniert nicht mehr.", name), nil, false)
+	return nil
+}
+
+// RotateStatusToken gives a status page a new link; the old one stops working.
+func (c *Core) RotateStatusToken(id string) (StatusPage, error) {
+	c.spMu.Lock()
+	i := c.statusIndex(id)
+	if i < 0 {
+		c.spMu.Unlock()
+		return StatusPage{}, store.ErrNotFound
+	}
+	list := slices.Clone(c.status)
+	p := list[i].clone()
 	p.Token = newStatusToken()
 	p.Updated = c.Now().Unix()
-	if err := c.St.SetSetting(keyStatusPage, p); err != nil {
-		c.spMu.Unlock()
+	list[i] = p.clone()
+	err := c.storeStatusPages(list, id)
+	c.spMu.Unlock()
+	if err != nil {
 		return StatusPage{}, err
 	}
-	c.status, c.spCache = p.clone(), nil
-	c.spMu.Unlock()
-	c.Event("info", "Statusseite", "Neuer Link für die Statusseite", "Der bisherige Link funktioniert nicht mehr.", nil, false)
-	if p.Components == nil {
-		p.Components = []StatusComponent{}
-	}
+	c.Event("info", "Statusseite", "Neuer Link für die Statusseite", fmt.Sprintf("Der bisherige Link von „%s“ funktioniert nicht mehr.", p.Name), nil, false)
 	return p, nil
 }
 
-// StatusTokenValid reports whether token opens the status page (on and the right token).
+// statusByToken returns the page token opens (on and the right token). Caller holds c.spMu.
+func (c *Core) statusByToken(token string) (StatusPage, bool) {
+	var out StatusPage
+	found := false
+	for _, p := range c.status { // always all of them: the time tells nothing about the tokens
+		if subtle.ConstantTimeCompare([]byte(token), []byte(p.Token)) == 1 && p.Token != "" && p.Enabled {
+			out, found = p, true
+		}
+	}
+	return out, found
+}
+
+// StatusTokenValid reports whether token opens a status page.
 func (c *Core) StatusTokenValid(token string) bool {
 	c.spMu.Lock()
 	defer c.spMu.Unlock()
-	p := c.status
-	return p.Enabled && p.Token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(p.Token)) == 1
+	_, ok := c.statusByToken(token)
+	return ok
+}
+
+// statusView is a computed public view of a page.
+type statusView struct {
+	out PublicStatus
+	at  time.Time
 }
 
 // PublicStatus returns the status page for a visitor with token; store.ErrNotFound when the
 // page is off or the token is wrong. The result is cached for statusCacheTTL.
 func (c *Core) PublicStatus(ctx context.Context, token string) (PublicStatus, error) {
-	if !c.StatusTokenValid(token) {
+	c.spMu.Lock()
+	p, ok := c.statusByToken(token)
+	if !ok {
+		c.spMu.Unlock()
 		return PublicStatus{}, store.ErrNotFound
 	}
-	c.spMu.Lock()
-	p := c.status
 	now := c.Now()
-	if c.spCache != nil && now.Sub(c.spAt) < statusCacheTTL && now.Sub(c.spAt) >= 0 {
-		out := *c.spCache
+	if v, ok := c.spCache[p.ID]; ok && now.Sub(v.at) < statusCacheTTL && now.Sub(v.at) >= 0 {
 		c.spMu.Unlock()
-		return out, nil
+		return v.out, nil
 	}
 	p = p.clone()
 	c.spMu.Unlock()
@@ -371,17 +530,20 @@ func (c *Core) PublicStatus(ctx context.Context, token string) (PublicStatus, er
 		return PublicStatus{}, err
 	}
 	c.spMu.Lock()
-	if c.status.Updated == p.Updated { // not changed meanwhile
-		c.spCache, c.spAt = &out, now
+	if i := c.statusIndex(p.ID); i >= 0 && c.status[i].Updated == p.Updated { // not changed meanwhile
+		if c.spCache == nil {
+			c.spCache = map[string]statusView{}
+		}
+		c.spCache[p.ID] = statusView{out, now}
 	}
 	c.spMu.Unlock()
 	return out, nil
 }
 
-// StatusPreview computes the status page as configured (on or off) for the admin; the
-// services also report how many devices they cover.
-func (c *Core) StatusPreview(ctx context.Context) (PublicStatus, error) {
-	return c.buildStatus(ctx, c.StatusPage(), true)
+// StatusPreview computes a status page as configured (on or off) for the admin; the services
+// also report how many devices they cover.
+func (c *Core) StatusPreview(ctx context.Context, p StatusPage) (PublicStatus, error) {
+	return c.buildStatus(ctx, p, true)
 }
 
 // member is a device behind a service with the alerts of the history period. reach: the
@@ -398,9 +560,12 @@ type member struct {
 func (c *Core) buildStatus(ctx context.Context, p StatusPage, preview bool) (PublicStatus, error) {
 	now := c.Now().Local()
 	nowU := now.Unix()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	first := today.AddDate(0, 0, -(statusDays - 1))
-	alerts, err := c.St.AlertsBetween(ctx, first.Unix(), nowU+1)
+	rng, ok := statusRanges[p.Range]
+	if !ok {
+		p.Range, rng = StatusMonth, statusRanges[StatusMonth]
+	}
+	edges := rng.edges(now)
+	alerts, err := c.St.AlertsBetween(ctx, edges[0].Unix(), nowU+1)
 	if err != nil {
 		return PublicStatus{}, err
 	}
@@ -408,7 +573,7 @@ func (c *Core) buildStatus(ctx context.Context, p StatusPage, preview bool) (Pub
 	for _, a := range alerts {
 		byDev[a.DeviceID] = append(byDev[a.DeviceID], a)
 	}
-	out := PublicStatus{Title: p.Title, Intro: p.Intro, Days: statusDays, Updated: nowU,
+	out := PublicStatus{Title: p.Title, Intro: p.Intro, Range: p.Range, Updated: nowU,
 		Components: []PublicComponent{}, Maintenance: []PublicMaint{}}
 	if out.Title == "" {
 		out.Title = c.InstanceName()
@@ -439,7 +604,7 @@ func (c *Core) buildStatus(ctx context.Context, p StatusPage, preview bool) (Pub
 			members[i] = append(members[i], m)
 		}
 		pc := c.componentNow(cp, members[i], nowU)
-		pc.History, pc.Availability = componentHistory(cp, members[i], first, statusDays, nowU)
+		pc.History, pc.Availability = componentHistory(cp, members[i], edges, rng.step == 0, nowU)
 		if preview {
 			pc.Members = len(members[i])
 			for _, m := range members[i] {
@@ -579,22 +744,22 @@ func (c *Core) componentNow(cp StatusComponent, ms []member, now int64) PublicCo
 	return pc
 }
 
-// componentHistory returns the daily history of a service over days days from first and its
-// availability. A service consists of units: its devices, or its selected checks. A unit
+// componentHistory returns the history of a service in the bars between edges (days: calendar
+// days) and its availability over all of them. A service consists of units: its devices, or its selected checks. A unit
 // fails while its device is unreachable, while its selected check is critical, or – for a
 // whole device – while it is critical with StatusAll (or has no reachability check).
 // StatusOutage: all units failing at once is a disruption, some of them a limitation
 // ("teilweise gestört"). StatusAll: any failing unit is a disruption, warnings limitations.
 // The availability counts the disruptions.
-func componentHistory(cp StatusComponent, ms []member, first time.Time, days int, now int64) ([]StatusDay, *float64) {
-	hist := make([]StatusDay, days)
+func componentHistory(cp StatusComponent, ms []member, edges []time.Time, days bool, now int64) ([]StatusBar, *float64) {
+	hist := make([]StatusBar, len(edges)-1)
 	start := int64(0)
 	for _, m := range ms {
 		if start == 0 || m.d.Created < start {
 			start = m.d.Created
 		}
 	}
-	from := max(first.Unix(), start)
+	from := max(edges[0].Unix(), start)
 	clip := func(a model.Alert) (span, bool) {
 		end := a.Ended
 		if end == 0 {
@@ -655,23 +820,24 @@ func componentHistory(cp StatusComponent, ms []member, first time.Time, days int
 		}
 	}
 	for i := range hist {
-		d0 := first.AddDate(0, 0, i)
-		d1 := first.AddDate(0, 0, i+1)
-		day := StatusDay{Day: d0.Format("2006-01-02"), State: PubNone}
-		if len(ms) > 0 && d1.Unix() > start && d0.Unix() <= now {
-			lo, hi := max(d0.Unix(), from), min(d1.Unix(), now)
-			day.Down = overlap(down, lo, hi)
-			day.Limited = max(overlap(limited, lo, hi)-day.Down, 0)
+		bar := StatusBar{From: edges[i].Unix(), To: edges[i+1].Unix(), State: PubNone}
+		if days {
+			bar.Day = edges[i].Format("2006-01-02")
+		}
+		if len(ms) > 0 && bar.To > start && bar.From <= now {
+			lo, hi := max(bar.From, from), min(bar.To, now)
+			bar.Down = overlap(down, lo, hi)
+			bar.Limited = max(overlap(limited, lo, hi)-bar.Down, 0)
 			switch {
-			case day.Down > 0:
-				day.State = PubCrit
-			case day.Limited > 0:
-				day.State = PubWarn
+			case bar.Down > 0:
+				bar.State = PubCrit
+			case bar.Limited > 0:
+				bar.State = PubWarn
 			default:
-				day.State = PubOK
+				bar.State = PubOK
 			}
 		}
-		hist[i] = day
+		hist[i] = bar
 	}
 	if len(ms) == 0 || now <= from {
 		return hist, nil
