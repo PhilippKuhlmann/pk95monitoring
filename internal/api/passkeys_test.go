@@ -14,6 +14,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -616,5 +617,50 @@ func TestCeremoniesBounded(t *testing.T) {
 	now = now.Add(ceremonyTTL)
 	if c.add(ceremony{ip: "x"}); len(c.open) != 1 {
 		t.Errorf("expired ones kept: %d", len(c.open))
+	}
+}
+
+// Parallel wrong passwords must not get past the limit, wherever a password or code is checked;
+// right ones and calls after the finished setup do not count.
+func TestPasswordBurst(t *testing.T) {
+	burst := func(name string, b *browser, path string, body any, wrong int) {
+		t.Helper()
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		codes := map[int]int{}
+		for range 100 {
+			wg.Go(func() {
+				a := b.do("POST", path, body)
+				mu.Lock()
+				codes[a.code]++
+				mu.Unlock()
+			})
+		}
+		wg.Wait()
+		if codes[wrong] != maxFails || codes[429] != 100-maxFails {
+			t.Errorf("%s: answers = %v", name, codes)
+		}
+	}
+	e := newPasskeyEnv(t)
+	for range 2 * maxFails {
+		e.browser().password()
+		if a := e.browser().do("POST", "/api/setup", map[string]string{"code": "x"}); a.code != 409 {
+			t.Fatalf("setup again: %+v", a)
+		}
+	}
+	burst("login", e.browser(), "/api/login", map[string]string{"username": "Admin", "password": "falsch"}, 401)
+	// the account is blocked for other addresses too
+	delete(e.s.fails, "127.0.0.1")
+	if a := e.browser().do("POST", "/api/login", map[string]string{"username": "admin", "password": testPassword}); a.code != 429 {
+		t.Errorf("account not blocked: %+v", a)
+	}
+	for path, body := range map[string]any{
+		"/api/passkeys/begin":   map[string]string{"name": "x", "password": "falsch"},
+		"/api/account/password": map[string]string{"old": "falsch", "new": "neu-neu-neu-neu"},
+	} {
+		e := newPasskeyEnv(t)
+		b := e.browser()
+		b.password()
+		burst(path, b, path, body, 422)
 	}
 }

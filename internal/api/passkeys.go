@@ -363,11 +363,6 @@ func (s *Server) addPasskeyBegin(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	ip := s.clientIP(r)
-	if s.limited(ip) {
-		writeErr(w, http.StatusTooManyRequests, tooMany)
-		return
-	}
 	origin, host, problem := s.passkeyOrigin(r)
 	if problem != "" {
 		writeErr(w, http.StatusConflict, problem)
@@ -379,11 +374,17 @@ func (s *Server) addPasskeyBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := currentUser(r)
+	ip := s.clientIP(r)
+	done := s.attempt(ip, acctKey(u.Username))
+	if done == nil {
+		writeErr(w, http.StatusTooManyRequests, tooMany)
+		return
+	}
 	if !checkPassword(u.Hash, req.Password) {
-		s.failed(ip)
 		fieldErrs(w, map[string]string{"password": "Passwort stimmt nicht."})
 		return
 	}
+	done(true)
 	list, err := s.C.St.Passkeys(u.ID)
 	if err != nil {
 		internalErr(w, "new passkey", err)

@@ -1007,7 +1007,8 @@ Die Datenbank wird beim Start automatisch migriert. Die Agents ziehen mit automa
 
 - HTTPS mit selbst erzeugtem Zertifikat (`/data/cert.pem`, `key.pem` – durch eigene ersetzbar).
 - Anmeldung mit Sitzungscookie, ändernde Anfragen brauchen einen eigenen Header (CSRF-Schutz). Nach 10 Fehlversuchen
-  (Passwort oder Passkey) ist eine Adresse 15 Minuten gesperrt.
+  (Passwort oder Passkey) ist eine Adresse 15 Minuten gesperrt, nach 10 falschen Passwörtern auch das Konto für die
+  Anmeldung mit Passwort.
 - Passkeys verlangen immer PIN oder Biometrie des Geräts; der Server speichert nur den öffentlichen Schlüssel.
 - Proxmox und Agents pinnen Zertifikate per **SHA-256-Fingerabdruck**; Agent-Downloads werden per SHA-256 geprüft.
 - Secrets (Proxmox-Token, SNMP-Community und -Passwörter, NUT-Passwort, Benachrichtigungs-Token) werden nie an den Browser

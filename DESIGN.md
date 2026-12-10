@@ -818,7 +818,7 @@ notify passwords/tokens, central token) are never sent back: they come as `""` p
 
 Public:
 - `GET /api/session` → `{setup, version, instance, passkeys, user?}` (`passkeys`: there is at least one; `user` only with a valid session)
-- `POST /api/login {username, password}` → `{user}` (rate limited: 10 failures / 15 min per client); `POST /api/logout` → `{ok}`; `POST /api/setup {code, username, password}` → `{user}`
+- `POST /api/login {username, password}` → `{user}` (rate limited: 10 failures / 15 min per client and per account; a try counts before the password is checked); `POST /api/logout` → `{ok}`; `POST /api/setup {code, username, password}` → `{user}`
 - `POST /api/login/passkey/begin` → `{id, options}` (`options` = `PublicKeyCredentialRequestOptions`, binary values base64url;
   409 with the reason when passkeys cannot work on this address or none exists for it); `POST /api/login/passkey {id,
   credential}` → `{user}` (401 refused; same rate limit as the password). Both need `X-PK95: 1`.

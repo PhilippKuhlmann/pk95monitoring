@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -389,7 +390,10 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// limited reports whether ip had 10 failures in the last 15 minutes.
+// maxFails failures within 15 minutes block an address or account.
+const maxFails = 10
+
+// limited reports whether ip (or an account, acctKey) had maxFails failures in the last 15 minutes.
 func (s *Server) limited(ip string) bool {
 	s.limMu.Lock()
 	defer s.limMu.Unlock()
@@ -404,7 +408,7 @@ func (s *Server) limited(ip string) bool {
 	} else {
 		s.fails[ip] = keep
 	}
-	return len(keep) >= 10
+	return len(keep) >= maxFails
 }
 
 // maxFailIPs bounds the failure map: beyond it, addresses without a recent failure are dropped
@@ -414,7 +418,11 @@ const maxFailIPs = 10000
 func (s *Server) failed(ip string) {
 	s.limMu.Lock()
 	defer s.limMu.Unlock()
-	now := time.Now()
+	s.addFail(ip, time.Now())
+}
+
+// addFail records a failure (limMu held).
+func (s *Server) addFail(ip string, now time.Time) {
 	if len(s.fails) >= maxFailIPs {
 		for k, list := range s.fails {
 			if len(list) == 0 || now.Sub(list[len(list)-1]) >= 15*time.Minute {
@@ -427,6 +435,52 @@ func (s *Server) failed(ip string) {
 		list = list[len(list)-20:]
 	}
 	s.fails[ip] = list
+}
+
+// attempt counts a try for every key before the password is checked, so that parallel requests
+// cannot get past the limit. It returns nil when a key is at its limit; otherwise the caller
+// calls the result with true when the try was no failure.
+func (s *Server) attempt(keys ...string) func(ok bool) {
+	for _, k := range keys {
+		if s.limited(k) {
+			return nil
+		}
+	}
+	s.limMu.Lock()
+	defer s.limMu.Unlock()
+	for _, k := range keys {
+		if len(s.fails[k]) >= maxFails {
+			return nil
+		}
+	}
+	now := time.Now()
+	for _, k := range keys {
+		s.addFail(k, now)
+	}
+	return func(ok bool) {
+		if !ok {
+			return
+		}
+		s.limMu.Lock()
+		defer s.limMu.Unlock()
+		for _, k := range keys {
+			if i := slices.Index(s.fails[k], now); i >= 0 {
+				s.fails[k] = slices.Delete(s.fails[k], i, i+1)
+			}
+			if len(s.fails[k]) == 0 {
+				delete(s.fails, k)
+			}
+		}
+	}
+}
+
+// acctKey is the limiter key of an account (names have at most 64 characters).
+func acctKey(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if len(name) > 64 {
+		name = name[:64]
+	}
+	return "user:" + name
 }
 
 const tooMany = "Zu viele Fehlversuche. Bitte 15 Minuten warten."
@@ -449,13 +503,14 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID, pa
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	ip := s.clientIP(r)
-	if s.limited(ip) {
-		writeErr(w, http.StatusTooManyRequests, tooMany)
-		return
-	}
 	var req struct{ Username, Password string }
 	if !decode(w, r, &req) {
+		return
+	}
+	// also per account: behind a proxy the client address may not be trustworthy
+	done := s.attempt(s.clientIP(r), acctKey(req.Username))
+	if done == nil {
+		writeErr(w, http.StatusTooManyRequests, tooMany)
 		return
 	}
 	u, err := s.C.St.UserByName(strings.TrimSpace(req.Username))
@@ -464,11 +519,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		hash = dummyHash()
 	}
 	if !checkPassword(hash, req.Password) || err != nil {
-		s.failed(ip)
 		time.Sleep(400 * time.Millisecond)
 		writeErr(w, http.StatusUnauthorized, "Benutzername oder Passwort falsch.")
 		return
 	}
+	done(true)
 	if err := s.startSession(w, r, u.ID, 0); err != nil {
 		fail(w, err)
 		return
@@ -496,11 +551,6 @@ func validPassword(pw string) string {
 }
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
-	ip := s.clientIP(r)
-	if s.limited(ip) {
-		writeErr(w, http.StatusTooManyRequests, tooMany)
-		return
-	}
 	var req struct{ Code, Username, Password string }
 	if !decode(w, r, &req) {
 		return
@@ -517,12 +567,17 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "Die Einrichtung ist bereits abgeschlossen.")
 		return
 	}
+	done := s.attempt(s.clientIP(r))
+	if done == nil {
+		writeErr(w, http.StatusTooManyRequests, tooMany)
+		return
+	}
 	code := s.setupCode()
 	if code == "" || subtle.ConstantTimeCompare([]byte(strings.ToUpper(strings.TrimSpace(req.Code))), []byte(code)) != 1 {
-		s.failed(ip)
 		fieldErrs(w, map[string]string{"code": "Einrichtungscode stimmt nicht. Er steht im Protokoll des Containers (docker logs) und in der Datei setup-code im Datenverzeichnis."})
 		return
 	}
+	done(true)
 	errs := map[string]string{}
 	req.Username = strings.TrimSpace(req.Username)
 	if len(req.Username) < 3 || len(req.Username) > 64 || strings.ContainsAny(req.Username, " \t") {
@@ -558,17 +613,17 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	ip := s.clientIP(r)
-	if s.limited(ip) {
+	u := currentUser(r)
+	done := s.attempt(s.clientIP(r), acctKey(u.Username))
+	if done == nil {
 		writeErr(w, http.StatusTooManyRequests, tooMany)
 		return
 	}
-	u := currentUser(r)
 	if !checkPassword(u.Hash, req.Old) {
-		s.failed(ip)
 		fieldErrs(w, map[string]string{"old": "Aktuelles Passwort stimmt nicht."})
 		return
 	}
+	done(true)
 	if m := validPassword(req.New); m != "" {
 		fieldErrs(w, map[string]string{"new": m})
 		return
