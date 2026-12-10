@@ -39,6 +39,34 @@ func isUpdateCheck(key string) bool {
 	return key == "updates" || strings.HasPrefix(key, "pve:updates:")
 }
 
+// agentOS is the operating system of an agent device, "" for others.
+func agentOS(d model.Device) string {
+	if d.Agent == nil {
+		return ""
+	}
+	return d.Agent.OS
+}
+
+// dropUpdateChecks removes the update checks u does not watch from all devices at once and ends
+// their alerts silently. Checks that are wanted again return with the next report or poll.
+func (c *Core) dropUpdateChecks(u UpdateSettings) {
+	now := c.Now().Unix()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for id, d := range c.devices {
+		rt := c.rt[id]
+		if rt == nil {
+			continue
+		}
+		rt.st.Hidden = slices.DeleteFunc(slices.Clone(rt.st.Hidden), func(h model.HiddenCheck) bool { return !u.watches(d.Type, agentOS(d), h.Key) })
+		checks := slices.DeleteFunc(slices.Clone(rt.st.Checks), func(cs model.CheckStatus) bool { return !u.watches(d.Type, agentOS(d), cs.Key) })
+		if len(checks) != len(rt.st.Checks) {
+			c.finish(d, rt, checks, now)
+		}
+		rt.dirty = true
+	}
+}
+
 // Updates lists the update state of every enabled device that reports one, worst first.
 func (c *Core) Updates() []UpdateRow {
 	c.mu.Lock()

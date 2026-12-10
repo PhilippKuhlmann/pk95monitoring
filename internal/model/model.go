@@ -907,7 +907,9 @@ type AgentReply struct {
 	// off plus its own, enabled only); EventIgnore the central and the host's exceptions.
 	EventRules  []EventRule   `json:"event_rules"`
 	EventIgnore []EventIgnore `json:"event_ignore"`
-	Update      *AgentUpdate  `json:"update,omitempty"`
+	// SkipUpdates: the server does not want the "updates" check, the agent need not search.
+	SkipUpdates bool         `json:"skip_updates,omitempty"`
+	Update      *AgentUpdate `json:"update,omitempty"`
 }
 
 // AgentUpdate tells the agent to replace itself with another version.

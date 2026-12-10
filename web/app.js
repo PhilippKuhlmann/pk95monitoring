@@ -5313,12 +5313,32 @@ PAGES["/agents"] = async (el, token) => {
 // ---------- settings ----------
 // formSubmit binds a section form: values → PUT/POST, errors at the fields (section prefix stripped).
 // ---------- update overview ----------
+// UPD_SOURCES: whose updates can be monitored (settings.updates): key, label, hint.
+const UPD_SOURCES = [["windows", "Windows", "Alle Windows-Rechner mit Agent."],
+  ["linux", "Linux", "Alle Linux-Rechner mit Agent, auch Proxmox-Hosts mit Agent."],
+  ["proxmox", "Proxmox-Knoten", "Über die Proxmox-API."]];
+function updateSourcesDialog(cur, done) {
+  return formDialog({
+    title: "Welche Updates überwachen?", ic: "shield", button: "Speichern", cls: "",
+    text: "Kümmert sich ein Patch-Management um die Updates, schalte sie hier aus. Dann gibt es dafür keine Anzeige und keine Alarme mehr – auch nicht für einen ausstehenden Neustart nach Updates.",
+    fields: UPD_SOURCES.map(([k, l, h]) => ({ name: k, label: l, type: "checkbox", value: cur[k], hint: h, wide: true })),
+    submit: async (v) => {
+      const r = await PUT("/api/settings", { updates: Object.fromEntries(UPD_SOURCES.map(([k]) => [k, !!v[k]])) });
+      const back = UPD_SOURCES.some(([k]) => r.updates[k] && !cur[k]);
+      toast(back ? "Gespeichert – eingeschaltete Systeme erscheinen mit ihrer nächsten Meldung." : "Gespeichert.");
+      done();
+    },
+  });
+}
+
 PAGES["/updates"] = async (el, token) => {
   const UF_KEY = "pk95mon-upd-filter";
   let filter = lsGet(UF_KEY) === "all" ? "all" : "todo";
-  const data = await GET("/api/updates");
+  const [data, set] = await Promise.all([GET("/api/updates"), GET("/api/settings")]);
   if (token !== pageToken) return;
-  const rows = data.rows || [];
+  const rows = data.rows || [], watch = set.updates || {};
+  const off = UPD_SOURCES.filter(([k]) => !watch[k]).map(([, l]) => l), allOff = off.length === UPD_SOURCES.length;
+  const offText = off.length > 1 ? `${off.slice(0, -1).join(", ")} und ${off[off.length - 1]}` : off[0] || "";
   const n = (v) => (v == null ? null : Math.round(v));
   const todo = (r) => r.state !== "ok" || r.reboot || (n(r.security) || 0) > 0 || (n(r.failed) || 0) > 0;
   const count = (f) => rows.filter(f).length;
@@ -5341,19 +5361,21 @@ PAGES["/updates"] = async (el, token) => {
     qs("[data-ulist]", el).innerHTML = list.length
       ? `<div class="panel flush"><div class="table-wrap"><table class="resp upd-table"><thead><tr><th>Zustand</th><th>System</th><th class="num">Ausstehend</th><th>Letzte Installation</th><th class="num">Fehlgeschlagen</th><th>Neustart</th><th>Ausstehende Updates</th></tr></thead><tbody>${body}</tbody></table></div></div>
         <p class="muted small" style="margin:0 12px">${list.length} von ${rows.length} Systemen · Windows meldet die letzte Installation (ohne Defender-Signaturen) und fehlgeschlagene Updates; Linux und Proxmox nur die ausstehenden.</p>`
-      : `<div class="panel">${empty(rows.length ? "Kein Handlungsbedarf" : "Noch keine Daten", rows.length ? "Alle Systeme sind aktuell: keine Sicherheitsupdates, keine Fehler, kein Neustart offen." : "Agents und Proxmox-Knoten melden ihre Updates, sobald sie verbunden sind (Windows sucht alle 6 Stunden).", "", "shield")}</div>`;
+      : `<div class="panel">${empty(rows.length ? "Kein Handlungsbedarf" : allOff ? "Updates werden nicht überwacht" : "Noch keine Daten", !rows.length && allOff ? "Windows, Linux und Proxmox sind ausgeschaltet. Einschalten kannst du sie oben unter „Überwachung einstellen“." : rows.length ? "Alle Systeme sind aktuell: keine Sicherheitsupdates, keine Fehler, kein Neustart offen." : "Agents und Proxmox-Knoten melden ihre Updates, sobald sie verbunden sind (Windows sucht alle 6 Stunden).", "", "shield")}</div>`;
     bindRowLinks(qs("[data-ulist]", el));
     qsa("[data-uf]", el).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.uf === filter)));
   };
-  el.innerHTML = pageHead("Updates", "Update-Stand aller Windows- und Linux-Server und Proxmox-Knoten.") +
-    `<div class="rp-stats">
+  el.innerHTML = pageHead("Updates", "Update-Stand aller Windows- und Linux-Server und Proxmox-Knoten.", `<button class="btn gray" type="button" data-upd-set>${icon("cog")} Überwachung einstellen</button>`) +
+    (off.length && rows.length ? `<p class="muted small upd-off">Nicht überwacht: ${esc(offText)}.</p>` : "") +
+    (!rows.length && allOff ? `<div data-ulist></div>` : `<div class="rp-stats">
       ${stat("Sicherheitsupdates offen", sec, `von ${rows.length} Systemen`, sec ? "rp-warn" : "rp-ok")}
       ${stat("Neustart erforderlich", reboot, "nach installierten Updates", reboot ? "rp-warn" : "rp-ok")}
       ${stat("Länger als 35 Tage nicht gepatcht", old, "seit der letzten Installation", old ? "rp-bad" : "rp-ok")}
       ${stat("Fehlgeschlagene Updates", failed, "in den letzten 30 Tagen", failed ? "rp-bad" : "rp-ok")}
     </div>
     <div class="rp-bar"><div class="seg" role="group" aria-label="Filter"><button type="button" data-uf="todo">Handlungsbedarf <span class="seg-n">${count(todo)}</span></button><button type="button" data-uf="all">Alle <span class="seg-n">${rows.length}</span></button></div></div>
-    <div data-ulist></div>`;
+    <div data-ulist></div>`);
+  qs("[data-upd-set]", el).onclick = () => updateSourcesDialog(watch, () => { if (token === pageToken) render(); });
   qsa("[data-uf]", el).forEach((b) => b.onclick = () => { filter = b.dataset.uf; lsSet(UF_KEY, filter); draw(); });
   draw();
 };
@@ -6798,6 +6820,8 @@ PAGES["/settings"] = async (el, token) => {
           <div class="section"><div class="section-title">Aktualisierung</div>
           ${field({ name: "auto_update", label: "Agents automatisch aktualisieren", type: "checkbox", value: agc.auto_update, hint: "Ältere Agents laden beim nächsten Bericht die Version dieses Servers, prüfen die Prüfsumme und starten neu." })}
           </div>
+          <div class="section"><div class="section-title">Windows- und Linux-Updates</div>
+          <p class="hint" style="margin:-8px 0 0">Ob ausstehende Updates überwacht werden, stellst du auf der Seite <a href="/updates" data-go>Updates</a> unter „Überwachung einstellen“ ein.</p></div>
           <div class="section"><div class="section-title">Dienste auf allen Agents überwachen</div>
           <p class="hint" style="margin:-8px 0 0">Gilt für jeden Agent des jeweiligen Systems, auf dem es passende Dienste gibt. Überwacht wird jeder passende Dienst, der läuft oder automatisch startet; er muss laufen. Ein Eintrag pro Zeile, <code>*</code> steht für beliebige Zeichen – z. B. <code>veeam*</code> für alles von Veeam. Verglichen wird mit dem Dienstnamen und dem Anzeigenamen. Ausnahmen trägst du am Gerät unter „Diese Dienste ignorieren“ ein.</p>
           <div class="form-grid">

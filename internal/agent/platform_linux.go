@@ -53,8 +53,10 @@ func (c *Collector) platformChecks(ctx context.Context, cfg Config, h HostInfo) 
 	if c.plat.updates == nil {
 		c.plat.updates = newPeriodic(6*time.Hour, 30*time.Minute, 5*time.Minute, linuxUpdates)
 	}
-	if ch, ok := updatesCheck(ctx, c.plat.updates, c.WaitSlow); ok {
-		out = append(out, ch)
+	if !cfg.SkipUpdates {
+		if ch, ok := updatesCheck(ctx, c.plat.updates, c.WaitSlow); ok {
+			out = append(out, ch)
+		}
 	}
 	if len(cfg.EventRules) > 0 && systemdBooted() {
 		if c.plat.events == nil {

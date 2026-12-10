@@ -83,6 +83,29 @@ type AgentSettings struct {
 	EventIgnore []model.EventIgnore `json:"event_ignore"`
 }
 
+// UpdateSettings choose whose operating system updates are monitored (all by default), e.g.
+// none where a patch management takes care of them.
+type UpdateSettings struct {
+	Windows bool `json:"windows"` // agents on Windows
+	Linux   bool `json:"linux"`   // agents on Linux
+	Proxmox bool `json:"proxmox"` // Proxmox nodes over the API
+}
+
+// watches reports whether the check key of a device of type typ (os: of its agent) is wanted;
+// only update checks of the operating system can be switched off here, not firmware.
+func (u UpdateSettings) watches(typ, os, key string) bool {
+	switch {
+	case !isUpdateCheck(key):
+	case typ == model.TypeProxmox:
+		return u.Proxmox
+	case typ == model.TypeAgent && os == "windows":
+		return u.Windows
+	case typ == model.TypeAgent && os == "linux":
+		return u.Linux
+	}
+	return true
+}
+
 // centralServices returns the central service list for an agent OS.
 func (a AgentSettings) centralServices(os string) []string {
 	switch os {
@@ -133,6 +156,7 @@ type Settings struct {
 	Central  CentralSettings    `json:"central"`
 	Report   ReportSettings     `json:"report"`
 	Agent    AgentSettings      `json:"agent"`
+	Updates  UpdateSettings     `json:"updates"`
 }
 
 // Counts per device state.

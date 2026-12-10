@@ -48,6 +48,19 @@ func platformMachineID() string {
 	return v
 }
 
+// updatesCheck is the state of the last Windows Update search (every 6 hours).
+func (c *Collector) updatesCheck(ctx context.Context) model.Check {
+	u, err, have := c.plat.updates.Get(ctx, c.WaitSlow)
+	switch {
+	case have:
+		return buildUpdatesCheck(u, err, rebootPending())
+	case rebootPending():
+		return model.Check{Key: "updates", Name: "Updates", Group: groupUpdates, State: model.StateWarn,
+			Message: "Neustart erforderlich – Updatesuche läuft"}
+	}
+	return model.Check{Key: "updates", Name: "Updates", Group: groupUpdates, State: model.StateUnknown, Message: "Updatesuche läuft"}
+}
+
 func (c *Collector) platformChecks(ctx context.Context, cfg Config, h HostInfo) []model.Check {
 	if c.plat.updates == nil {
 		c.plat.updates = newPeriodic(6*time.Hour, 30*time.Minute, 10*time.Minute, windowsUpdates)
@@ -57,16 +70,8 @@ func (c *Collector) platformChecks(ctx context.Context, cfg Config, h HostInfo) 
 		c.plat.sql = newPeriodic(5*time.Minute, 2*time.Minute, 3*time.Minute, c.plat.querySQL)
 	}
 	out := serviceChecks(cfg, h.Uptime)
-	u, err, have := c.plat.updates.Get(ctx, c.WaitSlow)
-	switch {
-	case have:
-		out = append(out, buildUpdatesCheck(u, err, rebootPending()))
-	case rebootPending():
-		out = append(out, model.Check{Key: "updates", Name: "Updates", Group: groupUpdates, State: model.StateWarn,
-			Message: "Neustart erforderlich – Updatesuche läuft"})
-	default:
-		out = append(out, model.Check{Key: "updates", Name: "Updates", Group: groupUpdates, State: model.StateUnknown,
-			Message: "Updatesuche läuft"})
+	if !cfg.SkipUpdates {
+		out = append(out, c.updatesCheck(ctx))
 	}
 	if len(cfg.EventRules) > 0 {
 		c.plat.setQueries(eventrules.Queries(cfg.EventRules, cfg.EventIgnore))

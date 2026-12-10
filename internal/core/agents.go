@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -228,6 +229,8 @@ func (c *Core) IngestReport(deviceID string, rep model.AgentReport) (model.Agent
 		c.mu.Unlock()
 		return model.AgentReply{}, fmt.Errorf("Gerät %s ist kein Agent", d.Name)
 	}
+	osName, upd := cmp.Or(rep.OS, agentOS(d)), c.Settings().Updates
+	checks = slices.DeleteFunc(checks, func(ch model.Check) bool { return !upd.watches(d.Type, osName, ch.Key) })
 	if !rep.Buffered && ts >= rt.lastEval {
 		// a new agent version may report new or renamed checks: those are expected
 		if d.Agent != nil && d.Agent.Version != "" && rep.Version != "" && rep.Version != d.Agent.Version {
@@ -331,6 +334,7 @@ func (c *Core) agentReply(d model.Device, rep model.AgentReport) model.AgentRepl
 		r.CentralServices = []string{}
 	}
 	r.EventRules, r.EventIgnore = c.AgentEvents(d)
+	r.SkipUpdates = !c.Settings().Updates.watches(d.Type, agentOS(d), "updates")
 	ver := c.Agents.Version()
 	if !c.Settings().Agent.AutoUpdate || ver == "" || rep.Version == "" || rep.Version == ver {
 		return r

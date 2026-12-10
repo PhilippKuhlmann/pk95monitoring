@@ -221,6 +221,13 @@ func (c *Core) applyPoll(id string, collected []model.Check, cerr error, nets []
 	if !ok || rt == nil {
 		return nil, false
 	}
+	upd := c.Settings().Updates
+	collected = slices.DeleteFunc(slices.Clone(collected), func(ch model.Check) bool { return !upd.watches(d.Type, agentOS(d), ch.Key) })
+	if d.Type == model.TypeProxmox && !upd.Proxmox {
+		for _, ch := range collected {
+			delete(ch.Facts, "Hinweis Updates") // the right for a check nobody wants
+		}
+	}
 	if cerr == nil && d.Type != model.TypeNet && d.Type != model.TypeAgent {
 		discover(d, rt, collected, now)
 		collected = c.withAbsent(d, rt, collected)

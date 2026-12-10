@@ -59,6 +59,8 @@ type Config struct {
 	// host and the exceptions that drop events before the rules count them.
 	EventRules  []model.EventRule   `json:"event_rules,omitempty"`
 	EventIgnore []model.EventIgnore `json:"event_ignore,omitempty"`
+	// SkipUpdates comes from the server: no search for updates and no "updates" check.
+	SkipUpdates bool `json:"skip_updates,omitempty"`
 }
 
 // IntervalSeconds returns the report interval clamped to sane bounds.
@@ -162,6 +164,9 @@ func (c *Config) applyReply(r model.AgentReply) bool {
 	list(&c.Services, r.Services)
 	if r.WatchAutoServices != c.WatchAutoServices {
 		c.WatchAutoServices, changed = r.WatchAutoServices, true
+	}
+	if r.SkipUpdates != c.SkipUpdates {
+		c.SkipUpdates, changed = r.SkipUpdates, true
 	}
 	list(&c.IgnoreServices, r.IgnoreServices)
 	list(&c.CentralServices, r.CentralServices)

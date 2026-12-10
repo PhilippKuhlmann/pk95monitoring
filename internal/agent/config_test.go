@@ -87,6 +87,10 @@ func TestApplyReply(t *testing.T) {
 	if c.applyReply(full) {
 		t.Error("identical reply reported a change")
 	}
+	full.SkipUpdates = true
+	if !c.applyReply(full) || !c.SkipUpdates {
+		t.Error("skip_updates not applied")
+	}
 	if !c.applyReply(model.AgentReply{Interval: 30, WatchAutoServices: true, IgnoreServices: []string{"x"}}) || c.Services != nil || c.CentralServices != nil {
 		t.Error("removing all services not applied")
 	}

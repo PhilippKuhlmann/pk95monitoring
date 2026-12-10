@@ -996,7 +996,7 @@ Authenticated:
   time) also `{page, pages, total, keep_days}`, `keep_days` being the retention
 - `GET /api/agents[?device=<id>&node=<node>]` → `{enroll_key, server_url, fingerprint, version, auto_update, linux_cmd, windows_cmd, binaries:[{os, arch, file, size, sha256, available}], agents:[DeviceRow]}` (`linux_cmd`/`windows_cmd` empty when the binary is missing; see Agent → one-liners; with `device` the commands include `--device <id> [--node <node>]`, 404 for an unknown device, 400 for an agent; `agents` = all agent devices incl. attached ones)
 - `POST /api/agents/key` → `{enroll_key}` (rotate)
-- `GET /api/settings` → `{general:{instance, public_url, retention_raw_days, retention_5m_days, retention_1h_days, retention_event_days, retention_alert_days, renotify_hours, notify_delay_min}, notify: notify.Settings (redacted), thresholds:[Threshold], threshold_profiles:[{id, name, thresholds:[Threshold]}], defaults:[Threshold], central:{enabled, url, has_token, interval}, agent:{auto_update, windows_services:[string], linux_services:[string], event_rules:[EventRule], event_ignore:[EventIgnore]}}` (service lists: names or patterns, ≤ 200 entries of ≤ 256 characters, never `null`; `event_rules` holds only changed built-in and own central rules – the UI edits them through `/api/eventlog`)
+- `GET /api/settings` → `{general:{instance, public_url, retention_raw_days, retention_5m_days, retention_1h_days, retention_event_days, retention_alert_days, renotify_hours, notify_delay_min}, notify: notify.Settings (redacted), thresholds:[Threshold], threshold_profiles:[{id, name, thresholds:[Threshold]}], defaults:[Threshold], central:{enabled, url, has_token, interval}, agent:{auto_update, windows_services:[string], linux_services:[string], event_rules:[EventRule], event_ignore:[EventIgnore]}, updates:{windows, linux, proxmox}}` (`updates`, default all true: whose OS update checks are monitored – `UpdateSettings.watches`; a source that is off has its `updates` / `pve:updates:<node>` checks dropped on ingest, saving drops the current ones and ends their alerts without notification, and `AgentReply.skip_updates` stops the search on the agent; firmware checks are not affected; service lists: names or patterns, ≤ 200 entries of ≤ 256 characters, never `null`; `event_rules` holds only changed built-in and own central rules – the UI edits them through `/api/eventlog`)
 - `PUT /api/settings` (same shape; missing sections unchanged) → same as GET. `threshold_profiles` replaces the whole
   list: a profile without `id` gets one, names are required, unique (case-insensitive) and ≤ 60 characters (errors
   `threshold_profiles.N.name`, `threshold_profiles.N.thresholds.M.field`), at most 50; devices of a removed profile
@@ -1031,7 +1031,7 @@ Central push (settings.central): every `interval` minutes `POST <url>` with Summ
 - Binary `pk95agent` (linux/amd64, linux/arm64, windows/amd64; CGO-free). Config JSON: Linux
   `/etc/pk95agent/agent.json`, Windows `C:\ProgramData\PK95Agent\agent.json` (`server`, `token`,
   `device_id`, `fingerprint`, `insecure`, `interval`, `services`, `watch_auto_services`,
-  `ignore_services`, `central_services`, `event_rules`, `event_ignore`); every command takes `--config PATH`.
+  `ignore_services`, `central_services`, `skip_updates`, `event_rules`, `event_ignore`); every command takes `--config PATH`.
 - Services (`agent/filter.go` `pickServices`, the same on Windows and Linux): entries of the device's
   `services` without `*` are required names (must exist and run; keyed `svc:<configured spelling>`, crit "Dienst
   nicht gefunden" when missing, never ignored). Entries with `*` and every entry of `central_services` (the
@@ -1218,7 +1218,8 @@ gets a new VM 108 "build01" and loses CT 203 "proxy", so the discovery sections 
   searchable folder/device pick list. The device page head shows the windows of the device.
 - Page `/updates` (nav "Updates"): stat tiles (security updates, reboot required, not patched for 35 days, failed
   updates) and the `GET /api/updates` table, filter "Handlungsbedarf" (not ok, reboot, security or failed; stored
-  in `pk95mon-upd-filter`) / "Alle"; rows open the check page.
+  in `pk95mon-upd-filter`) / "Alle"; rows open the check page. "Überwachung einstellen" switches Windows, Linux and
+  Proxmox nodes on or off (`settings.updates`).
 - Page `/eventlog` (nav "Systemprotokolle", refreshes every 30 s unless an input has the focus; rules filterable by
   Windows / Linux, `pk95mon-ev-os`): stat tiles, the rules with an alert ("Auffällig"), the reported
   events (search field, "Ignorieren" opens the exception dialog prefilled with source and ID, scope the device or

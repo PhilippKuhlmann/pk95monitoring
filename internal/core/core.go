@@ -67,6 +67,7 @@ func DefaultSettings() Settings {
 		Thresholds: []model.Threshold{},
 		Central:    CentralSettings{Interval: 5},
 		Agent:      AgentSettings{AutoUpdate: true},
+		Updates:    UpdateSettings{Windows: true, Linux: true, Proxmox: true},
 	}
 }
 
@@ -493,6 +494,9 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 			}
 		}
 		c.mu.Unlock()
+	}
+	if s.Updates != old.Updates {
+		c.dropUpdateChecks(s.Updates)
 	}
 	return nil, nil
 }

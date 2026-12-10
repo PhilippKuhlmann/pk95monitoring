@@ -179,6 +179,7 @@ type settingsOut struct {
 	Central    centralOut              `json:"central"`
 	Agent      core.AgentSettings      `json:"agent"`
 	Report     core.ReportSettings     `json:"report"`
+	Updates    core.UpdateSettings     `json:"updates"`
 }
 
 func redactSettings(s core.Settings) settingsOut {
@@ -195,6 +196,7 @@ func redactSettings(s core.Settings) settingsOut {
 		Central:    centralOut{Enabled: s.Central.Enabled, URL: s.Central.URL, HasToken: s.Central.Token != "", Interval: s.Central.Interval},
 		Agent:      s.Agent,
 		Report:     s.Report,
+		Updates:    s.Updates,
 	}
 }
 
@@ -244,6 +246,11 @@ func mergeSettings(cur core.Settings, body []byte) (core.Settings, error) {
 	if raw, ok := present("agent"); ok {
 		if err := json.Unmarshal(raw, &cur.Agent); err != nil {
 			return cur, fmt.Errorf("agent: %w", err)
+		}
+	}
+	if raw, ok := present("updates"); ok {
+		if err := json.Unmarshal(raw, &cur.Updates); err != nil {
+			return cur, fmt.Errorf("updates: %w", err)
 		}
 	}
 	if raw, ok := present("report"); ok {

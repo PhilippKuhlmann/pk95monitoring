@@ -413,6 +413,8 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 			why = "Neuer Dienst, noch nicht übernommen."
 		case quiet:
 			why = "Der Check wird nicht mehr alarmiert (nur anzeigen)."
+		case !c.Settings().Updates.watches(d.Type, agentOS(d), oa.a.CheckKey):
+			why = "Updates werden hier nicht mehr überwacht."
 		case d.CheckMode(oa.a.CheckKey) == model.ModeOff:
 			why = "Der Check wurde ausgeblendet."
 		default:

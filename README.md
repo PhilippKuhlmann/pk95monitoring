@@ -257,7 +257,8 @@ pveum role add PK95MonUpdates --privs Sys.Modify
 pveum acl modify /nodes --users pk95mon@pve --roles PK95MonUpdates
 ```
 
-Ohne dieses Recht entfallen die Update-Checks; der Knoten zeigt dann einen Hinweis.
+Ohne dieses Recht entfallen die Update-Checks; der Knoten zeigt dann einen Hinweis (außer wenn die Updates der
+Proxmox-Knoten [nicht überwacht werden](#updates-überwachen-oder-nicht)).
 
 Welche Gäste laufen müssen, steht im Gerät: „Beim Booten starten“ (Standard), alle oder keine; einzelne VMIDs
 (Vorlagen, Testmaschinen) lassen sich ausnehmen.
@@ -710,6 +711,20 @@ Lauf, Handlungsbedarf zuerst. Darunter stehen die Sicherungsziele (Veeam-Reposit
 Belegung und die Backup-Server (die auch unter „Geräte“ stehen, dort mit dem Zustand ihrer Sicherungen). Wie Updates und Systemprotokolle lösen Sicherungen
 Alarme aus (in den Benachrichtigungsregeln als Art „Sicherungen“), färben aber weder das Gerät noch die Übersicht;
 ein Alarm (in der Alarmliste und im Link der Benachrichtigung) führt auf die Seite des Checks, von dort zurück hierher.
+
+## Updates überwachen oder nicht
+
+Die Seite *Updates* zeigt den Stand aller Windows- und Linux-Rechner mit Agent und der Proxmox-Knoten. Kümmert sich
+schon ein **Patch-Management** darum, schaltest du sie dort unter „Überwachung einstellen“ aus – getrennt für Windows,
+Linux und Proxmox-Knoten (Standard: alle an):
+
+- Die Update-Checks verschwinden überall, offene Alarme dazu enden ohne Benachrichtigung. Das gilt auch für „Neustart
+  erforderlich“ und fehlgeschlagene Updates.
+- Agents suchen dann nicht mehr nach Updates (ab dieser Version des Agents).
+- Wieder eingeschaltet, erscheinen die Checks mit der nächsten Meldung bzw. Abfrage.
+- Firmware-Updates von Firewalls und UniFi-Geräten sind davon nicht betroffen.
+
+Nur einzelne Rechner ausnehmen: unter *Updates* den Rechner öffnen und oben „Überwachen“ auf „Ausblenden“ stellen.
 
 ## Was wird überwacht? – Checks auswählen
 
