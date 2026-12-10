@@ -160,6 +160,35 @@ func TestReplicationHACephCert(t *testing.T) {
 		t.Errorf("ok job %+v", out[2])
 	}
 
+	// Jobs that do not run although nothing failed.
+	at := func(d time.Duration) num { return num(now.Add(-d).Unix()) }
+	for _, tt := range []struct {
+		name, state, msg string
+		job              replJob
+	}{
+		{"on time", model.StateOK, "zuletzt vor ", replJob{LastSync: at(14 * time.Minute), LastTry: at(14 * time.Minute), NextSync: at(-time.Minute)}},
+		{"daily", model.StateOK, "zuletzt vor ", replJob{LastSync: at(23 * time.Hour), LastTry: at(23 * time.Hour), NextSync: at(-time.Hour)}},
+		{"waits in the queue", model.StateOK, "zuletzt vor ", replJob{LastSync: at(70 * time.Minute), NextSync: at(55 * time.Minute)}},
+		{"late", model.StateWarn, "überfällig seit 2 Std.", replJob{LastSync: at(3 * time.Hour), NextSync: at(2 * time.Hour)}},
+		{"dead", model.StateCrit, "überfällig seit 3 Tagen", replJob{LastSync: at(73 * time.Hour), NextSync: at(72 * time.Hour)}},
+		{"long run", model.StateOK, "zuletzt vor ", replJob{PID: 7, LastSync: at(5 * time.Hour), LastTry: at(4 * time.Hour), NextSync: at(3 * time.Hour)}},
+		{"hanging run", model.StateWarn, "Lauf hängt seit 13 Std.", replJob{PID: 7, LastSync: at(14 * time.Hour), LastTry: at(13 * time.Hour), NextSync: at(12 * time.Hour)}},
+		{"hangs for a day", model.StateCrit, "Lauf hängt seit 1 Tag", replJob{PID: 7, LastSync: at(27 * time.Hour), LastTry: at(26 * time.Hour)}},
+		{"first run", model.StateOK, "erste Synchronisierung läuft", replJob{PID: 7, LastTry: at(30 * time.Hour)}},
+		{"never ran", model.StateWarn, "noch nie gelaufen", replJob{NextSync: 900}},
+		{"being removed", model.StateOK, "wird entfernt", replJob{RemoveJob: "full", NextSync: 1, LastSync: at(time.Hour)}},
+		{"failed and late", model.StateCrit, "fehlgeschlagen (1×)", replJob{FailCount: 1, LastSync: at(3 * time.Hour), NextSync: at(2 * time.Hour)}},
+	} {
+		tt.job.ID = "1-0"
+		if ch := replicationChecks("n", []replJob{tt.job}, nil, now)[0]; ch.State != tt.state || !strings.HasPrefix(ch.Message, tt.msg) {
+			t.Errorf("%s: %s %q, want %s %q", tt.name, ch.State, ch.Message, tt.state, tt.msg)
+		}
+	}
+
+	if q := replicationChecks("n", []replJob{{ID: "1-0"}, {ID: "2-0", PID: 7}}, nil, now); q[0].State != model.StateOK || q[0].Message != "wartet auf die erste Synchronisierung" {
+		t.Errorf("queued job %+v", q[0])
+	}
+
 	if _, ok := haCheck([]haEntry{{Type: "quorum", Status: "OK"}}); ok {
 		t.Error("HA check without resources")
 	}
@@ -231,6 +260,7 @@ func TestCollectHealth(t *testing.T) {
 	// Problems.
 	srv.SetVdevFaulted("pve3", "tank", "sdd", 1200)
 	srv.SetReplicationFailed("100-0", "storage 'local-zfs' does not exist")
+	srv.SetReplicationStopped("105-0", 5*time.Hour)
 	srv.SetHAState("ct:201", "error")
 	srv.SetCephHealth("HEALTH_WARN", "1 osds down")
 	srv.SetIOWait("pve2", 0.31)
@@ -241,6 +271,9 @@ func TestCollectHealth(t *testing.T) {
 	}
 	if r := want(t, m, "pve:repl:100-0", model.StateCrit, "", ""); !strings.Contains(r.Message, "storage 'local-zfs' does not exist") {
 		t.Errorf("repl %q", r.Message)
+	}
+	if r := want(t, m, "pve:repl:105-0", model.StateWarn, "", ""); !strings.HasPrefix(r.Message, "überfällig seit 4 Std.") {
+		t.Errorf("late repl %q", r.Message)
 	}
 	want(t, m, "pve:ha", model.StateCrit, "", "")
 	want(t, m, "pve:ceph", model.StateWarn, "Ceph", "Speicher")

@@ -266,6 +266,12 @@ Welche Gäste laufen müssen, steht im Gerät: „Beim Booten starten“ (Standa
 Warnung ab 7, kritisch ab 30 Tagen) – vergessene Snapshots lassen LVM-Thin, ZFS und Ceph stetig volllaufen. Die
 Listen werden je Gast alle 30 Minuten gelesen; `PVEAuditor` genügt.
 
+**Replikation:** Je Replikationsjob ein Check mit Ziel, Zeitplan und letzter Synchronisierung. Kritisch, sobald ein
+Lauf fehlschlägt (mit Fehlertext). Läuft ein Job ohne Fehlermeldung nicht mehr, warnt der Check eine Stunde nach dem
+geplanten Lauf und ist nach 24 Stunden kritisch; ein einzelner Lauf darf 12 Stunden dauern. Deaktivierte Jobs bleiben
+OK. Neue Jobs alarmieren sofort, ohne dass du sie übernehmen musst; verschwindet einer, meldet es die
+Dienste-Inventur. `PVEAuditor` genügt.
+
 **Sicherungen:** Neben fehlgeschlagenen vzdump-Aufgaben zeigt jeder Gast seine letzte Sicherung („Sicherung VM 100
 …“, Gruppe Sicherungen): Zeit, Alter, Ziel und Größe aus allen Speichern mit Inhalt „backup“ (NFS, CIFS, PBS …,
 alle 15 Minuten gelesen). Warnung ab 30, kritisch ab 54 Stunden (Messwert `backup.age`; bei wöchentlichen
@@ -354,7 +360,10 @@ Läuft der Agent auf einem Hyper-V-Host, überwacht er dessen VMs von selbst –
 - **Prüfpunkte:** Alter des ältesten Prüfpunkts (`checkpoint.age`, Warnung ab 7, kritisch ab 30 Tagen) – vergessene
   Prüfpunkte lassen die Differenzdatei wachsen, bis der Datenträger voll ist.
 - **Replikation (Hyper-V-Replikat):** je replizierter VM die Integrität, wie Hyper-V sie bewertet (Warnung /
-  Kritisch, angehalten = Warnung), mit Replikatserver und letzter Übertragung.
+  Kritisch), mit Replikatserver, Intervall und letzter Übertragung. Angehalten, nicht gestartet, Failover oder
+  nötige neue Synchronisierung = Warnung. Meldet Hyper-V „Normal“, obwohl nichts mehr übertragen wird, warnt der
+  Check nach vier ausgelassenen Intervallen (mindestens einer Stunde) und ist nach 24 Stunden kritisch – nur bei
+  laufenden VMs; auf dem Replikatserver gibt es nach 24 Stunden eine Warnung.
 
 Einzelne VMs schaltest du wie jeden Check mit einer Check-Regel ab oder auf „nur anzeigen“ (`hv:vm:<VM-ID>`,
 alle mit `hv:vm:*`). VMs erscheinen und verschwinden ohne Dienste-Inventur, weil sie im Cluster oder bei einem

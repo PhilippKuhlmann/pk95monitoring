@@ -28,7 +28,9 @@ const (
 // Script lists the VMs of the local Hyper-V host as JSON. Without the Hyper-V module it prints
 // {"available":false}. Enum values (State, Heartbeat, AutomaticStartAction, replication
 // state, health and mode) are English on every Windows language; Status is localized and only
-// shown. Replica checkpoints (recovery points of a Replica VM) are not counted.
+// shown. Replica checkpoints (recovery points of a Replica VM) are not counted. Where
+// Get-VMReplication fails, the VM itself still tells the state of its replication. With extended
+// replication a VM has two relationships: the one in the worse health counts.
 const Script = `$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 if (-not (Get-Command Get-VM -ErrorAction SilentlyContinue)) { Write-Output '{"available":false}'; exit 0 }
@@ -43,14 +45,20 @@ foreach ($s in @($vmList | Get-VMSnapshot -ErrorAction SilentlyContinue)) {
   $snaps[$k] += $s
 }
 $repl = @{}
+$rank = @{ Warning = 1; Critical = 2 }
 foreach ($r in @(Get-VMReplication -ErrorAction SilentlyContinue)) {
+  $old = $repl["$($r.VMId)"]
+  if ($old -and [int]$rank[$old.health] -ge [int]$rank["$($r.Health)"]) { continue }
   $repl["$($r.VMId)"] = @{ state = "$($r.State)"; health = "$($r.Health)"; mode = "$($r.Mode)";
-    primary = "$($r.PrimaryServer)"; replica = "$($r.ReplicaServer)"; last = (& $ts $r.LastReplicationTime) }
+    primary = "$($r.PrimaryServer)"; replica = "$($r.ReplicaServer)"; last = (& $ts $r.LastReplicationTime); every = [int]$r.FrequencySec }
 }
 $vms = @()
 foreach ($v in $vmList) {
   $id = "$($v.VMId)"
   $cp = @($snaps[$id] | Where-Object { $_ })
+  if (-not $repl[$id] -and "$($v.ReplicationState)" -notin '', 'Disabled') {
+    $repl[$id] = @{ state = "$($v.ReplicationState)"; health = "$($v.ReplicationHealth)"; mode = "$($v.ReplicationMode)" }
+  }
   $oldest = 0
   if ($cp.Count -gt 0) { $oldest = & $ts (($cp | Sort-Object CreationTime | Select-Object -First 1).CreationTime) }
   $vms += @{ id = $id; name = $v.Name; state = "$($v.State)"; status = "$($v.Status)"; heartbeat = "$($v.Heartbeat)";
@@ -100,7 +108,8 @@ type Replication struct {
 	Mode    string `json:"mode"`   // Primary, Replica, ExtendedReplica, TestReplica
 	Primary string `json:"primary"`
 	Replica string `json:"replica"`
-	Last    int64  `json:"last"` // unix of the last replication
+	Last    int64  `json:"last"`  // unix of the last replication
+	Every   int64  `json:"every"` // s between two replications (30, 300 or 900), 0 = unknown
 }
 
 // Parse decodes the output of Script; ConvertTo-Json writes a single VM as an object instead
@@ -269,6 +278,54 @@ func vmCheck(v VM, now time.Time) model.Check {
 
 var replModeText = map[string]string{"Primary": "Primär", "Replica": "Replikat", "ExtendedReplica": "Erweitertes Replikat", "TestReplica": "Testreplikat"}
 
+// replState judges the state and health Hyper-V reports. Only "Replicating" means that changes
+// arrive on the other side, so an unexpected state is a warning.
+func replState(r Replication) (state, msg string) {
+	switch {
+	case r.Health == "Critical" || r.State == "Error" || r.State == "Critical" || r.State == "UpdateError":
+		return model.StateCrit, "Replikation kritisch (Status " + r.State + ")"
+	case r.State == "Suspended" || r.State == "ResynchronizeSuspended":
+		return model.StateWarn, "Replikation angehalten"
+	case r.State == "WaitingForStartResynchronize":
+		return model.StateWarn, "Replikation steht – neue Synchronisierung nötig"
+	case r.State == "ReadyForInitialReplication":
+		return model.StateWarn, "Erstreplikation noch nicht gestartet"
+	case r.State == "PreparedForFailover" || r.State == "FailedOver" || r.State == "FailedOverWaitingCompletion":
+		return model.StateWarn, "Failover – wird nicht repliziert"
+	case r.Health == "Warning" || r.State == "Resynchronizing":
+		return model.StateWarn, "Replikation mit Warnung (Status " + r.State + ")"
+	case r.State == "WaitingForInitialReplication" || r.State == "InitialReplicationInProgress":
+		return model.StateOK, "Erstreplikation läuft"
+	case r.State == "Replicating":
+		return model.StateOK, "Repliziert"
+	case r.State == "WaitingForUpdateCompletion" || r.State == "FiredrillInProgress": // passing
+		return model.StateOK, "Status " + r.State
+	}
+	return model.StateWarn, "Wird nicht repliziert (Status " + r.State + ")"
+}
+
+// replLate judges the time since the last replication while Hyper-V reports "Replicating": late
+// after four missed ones (at least an hour), critical after a day. The copy on the Replica
+// server cannot tell whether the original is just switched off: it only warns, after a day. An
+// original that is off has no changes to send.
+func replLate(v VM, age time.Duration) string {
+	r := v.Replication
+	const day = 24 * time.Hour
+	switch {
+	case r.State != "Replicating" || r.Last <= 0:
+	case v.replica():
+		if age >= day {
+			return model.StateWarn
+		}
+	case v.State != "Running":
+	case age >= day:
+		return model.StateCrit
+	case age >= max(4*time.Duration(r.Every)*time.Second, time.Hour):
+		return model.StateWarn
+	}
+	return model.StateOK
+}
+
 func replCheck(v VM, now time.Time) (model.Check, bool) {
 	r := v.Replication
 	if r == nil || r.State == "" || r.State == "Disabled" {
@@ -285,6 +342,12 @@ func replCheck(v VM, now time.Time) (model.Check, bool) {
 	if r.Replica != "" {
 		ch.Facts["Replikatserver"] = r.Replica
 	}
+	if r.Every > 0 {
+		ch.Facts["Intervall"] = strconv.FormatInt(r.Every, 10) + " s"
+		if r.Every >= 60 {
+			ch.Facts["Intervall"] = strconv.FormatInt(r.Every/60, 10) + " Min."
+		}
+	}
 	target := r.Replica
 	if r.Mode != "Primary" {
 		target = r.Primary
@@ -296,20 +359,9 @@ func replCheck(v VM, now time.Time) (model.Check, bool) {
 		ch.Metrics = []model.Metric{{Name: "repl.age", Instance: v.Name, Value: round2(age.Minutes()), Unit: "min"}}
 		when = " · zuletzt vor " + fmtDuration(age)
 	}
-	switch {
-	case r.Health == "Critical" || r.State == "Error" || r.State == "Critical":
-		ch.State = model.StateCrit
-		ch.Message = "Replikation kritisch (Status " + r.State + ")"
-	case r.State == "Suspended":
-		ch.State = model.StateWarn
-		ch.Message = "Replikation angehalten"
-	case r.Health == "Warning" || r.State == "Resynchronizing" || r.State == "ResynchronizeSuspended":
-		ch.State = model.StateWarn
-		ch.Message = "Replikation mit Warnung (Status " + r.State + ")"
-	case r.State == "WaitingForInitialReplication" || r.State == "InitialReplicationInProgress":
-		ch.Message = "Erstreplikation läuft"
-	default:
-		ch.Message = "Repliziert"
+	ch.State, ch.Message = replState(*r)
+	if late := replLate(v, now.Sub(time.Unix(r.Last, 0))); late == model.StateCrit && ch.State != late || late == model.StateWarn && ch.State == model.StateOK {
+		ch.State, ch.Message = late, "Replikation überfällig"
 	}
 	if target != "" {
 		ch.Message += " · " + target

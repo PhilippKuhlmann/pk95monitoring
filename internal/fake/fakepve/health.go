@@ -17,6 +17,7 @@ type replJob struct {
 	every                        time.Duration // schedule as interval
 	failCount                    int
 	err                          string
+	stopped                      time.Duration // the last run is this long ago although the schedule goes on
 }
 
 type cephState struct {
@@ -189,6 +190,11 @@ func (s *Server) replication(n *node, now time.Time) []map[string]any {
 		last := now.Truncate(j.every)
 		e := map[string]any{"id": j.id, "guest": j.guest, "jobnum": 0, "target": j.target, "type": "local", "schedule": j.schedule,
 			"last_sync": last.Unix(), "next_sync": last.Add(j.every).Unix(), "duration": 3.2, "fail_count": j.failCount}
+		if j.stopped > 0 {
+			last = now.Add(-j.stopped)
+			e["last_sync"], e["next_sync"] = last.Unix(), last.Add(j.every).Unix()
+		}
+		e["last_try"] = last.Unix()
 		if j.failCount > 0 {
 			e["last_sync"] = last.Add(-time.Duration(j.failCount) * j.every).Unix()
 			e["error"] = j.err
@@ -302,6 +308,18 @@ func (s *Server) SetReplicationFailed(id, msg string) {
 			} else {
 				j.failCount, j.err = j.failCount+1, msg
 			}
+		}
+	}
+}
+
+// SetReplicationStopped lets the last run of a job be ago without any error, as with a stopped
+// scheduler (0: runs on schedule again).
+func (s *Server) SetReplicationStopped(id string, ago time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, j := range s.repl {
+		if j.id == id {
+			j.stopped = ago
 		}
 	}
 }

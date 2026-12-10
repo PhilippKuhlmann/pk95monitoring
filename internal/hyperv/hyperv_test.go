@@ -110,6 +110,43 @@ func TestHeartbeatAndSuspended(t *testing.T) {
 	}
 }
 
+func TestReplicationStates(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	for _, tt := range []struct {
+		name, vm, state, health, mode string
+		every                         int64
+		age                           time.Duration
+		want, msg                     string
+	}{
+		{"fine", "Running", "Replicating", "Normal", "Primary", 300, 6 * time.Minute, model.StateOK, "Repliziert · HV02 · zuletzt vor 6 Min."},
+		{"every 15 minutes", "Running", "Replicating", "Normal", "Primary", 900, 59 * time.Minute, model.StateOK, "Repliziert"},
+		{"late", "Running", "Replicating", "Normal", "Primary", 30, 61 * time.Minute, model.StateWarn, "Replikation überfällig · HV02 · zuletzt vor 1 Std."},
+		{"interval unknown", "Running", "Replicating", "Normal", "Primary", 0, 2 * time.Hour, model.StateWarn, "Replikation überfällig"},
+		{"a day late", "Running", "Replicating", "Warning", "Primary", 300, 25 * time.Hour, model.StateCrit, "Replikation überfällig"},
+		{"warning stays", "Running", "Replicating", "Warning", "Primary", 300, 2 * time.Hour, model.StateWarn, "Replikation mit Warnung"},
+		{"original is off", "Off", "Replicating", "Normal", "Primary", 300, 99 * time.Hour, model.StateOK, "Repliziert"},
+		{"copy", "Off", "Replicating", "Normal", "Replica", 300, 5 * time.Hour, model.StateOK, "Repliziert · HV01"},
+		{"copy gets nothing", "Off", "Replicating", "Normal", "Replica", 300, 99 * time.Hour, model.StateWarn, "Replikation überfällig · HV01"},
+		{"no time", "Running", "Replicating", "Normal", "Primary", 300, 0, model.StateOK, "Repliziert"},
+		{"critical", "Running", "Replicating", "Critical", "Primary", 300, 99 * time.Hour, model.StateCrit, "Replikation kritisch"},
+		{"not started", "Running", "ReadyForInitialReplication", "Normal", "Primary", 300, 0, model.StateWarn, "Erstreplikation noch nicht gestartet"},
+		{"first one runs", "Running", "InitialReplicationInProgress", "Normal", "Primary", 300, 0, model.StateOK, "Erstreplikation läuft"},
+		{"resync needed", "Running", "WaitingForStartResynchronize", "Normal", "Primary", 300, 0, model.StateWarn, "Replikation steht"},
+		{"resync suspended", "Running", "ResynchronizeSuspended", "Normal", "Primary", 300, 0, model.StateWarn, "Replikation angehalten"},
+		{"failed over", "Running", "FailedOver", "Normal", "Replica", 300, 0, model.StateWarn, "Failover"},
+		{"unexpected", "Running", "Neu", "Normal", "Primary", 300, 0, model.StateWarn, "Wird nicht repliziert (Status Neu)"},
+	} {
+		r := &Replication{State: tt.state, Health: tt.health, Mode: tt.mode, Primary: "HV01", Replica: "HV02", Every: tt.every}
+		if tt.age > 0 {
+			r.Last = now.Add(-tt.age).Unix()
+		}
+		ch := byKey(Checks(Report{Available: true, VMs: []VM{{ID: "a", Name: "a", State: tt.vm, Replication: r}}}, nil, now))["hv:repl:a"]
+		if ch.State != tt.want || !strings.HasPrefix(ch.Message, tt.msg) {
+			t.Errorf("%s: %s %q, want %s %q", tt.name, ch.State, ch.Message, tt.want, tt.msg)
+		}
+	}
+}
+
 func TestParseVariants(t *testing.T) {
 	if r, err := Parse(`{"available":false}`); err != nil || r.Available || Checks(r, nil, time.Now()) != nil {
 		t.Errorf("no hyper-v: %+v %v", r, err)

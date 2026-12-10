@@ -35,6 +35,10 @@ func inventoryKey(k string) bool {
 		!model.SeparateCheck(k) && !strings.HasPrefix(k, "hv:") // Hyper-V VMs move (cluster, Replica failover)
 }
 
+// acceptedAtOnce reports whether a check never waits as new: a replication job somebody set up
+// has to alert from the start. It stays in the inventory, so a lost one is noticed.
+func acceptedAtOnce(key string) bool { return strings.HasPrefix(key, "pve:repl:") }
+
 // reindex rebuilds the set of new keys and the vanished list from the inventory.
 func (rt *devState) reindex(d model.Device) {
 	rt.newKeys = map[string]bool{}
@@ -84,7 +88,7 @@ func discover(d model.Device, rt *devState, checks []model.Check, now int64) {
 	if first && len(seen) == 0 {
 		return
 	}
-	decided := func(key string) bool { return d.AutoAccept || d.HasRule(key) }
+	decided := func(key string) bool { return acceptedAtOnce(key) || d.AutoAccept || d.HasRule(key) }
 	inv := make([]model.InventoryItem, 0, len(rt.st.Inventory)+len(seen))
 	have := map[string]bool{}
 	for _, it := range rt.st.Inventory {

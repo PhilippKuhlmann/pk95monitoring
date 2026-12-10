@@ -103,7 +103,11 @@ type replJob struct {
 	ID        string `json:"id"` // "100-0"
 	Guest     num    `json:"guest"`
 	Target    string `json:"target"`
-	LastSync  num    `json:"last_sync"`
+	LastSync  num    `json:"last_sync"` // last successful run
+	LastTry   num    `json:"last_try"`  // start of the last or current run
+	NextSync  num    `json:"next_sync"` // when the schedule wants the next run after LastTry
+	PID       num    `json:"pid"`       // only while a run is active
+	RemoveJob string `json:"remove_job"`
 	Duration  num    `json:"duration"`
 	FailCount num    `json:"fail_count"`
 	Error     string `json:"error"`
@@ -523,9 +527,19 @@ func truncate(s string, n int) string {
 
 // ---- replication, HA, Ceph, certificates ----
 
+// A job that does not run is no failure for Proxmox VE (the scheduler stands still, a run hangs):
+// it is late replLate after its schedule, critical after replDead. An active run may take
+// replHang; one node runs its jobs one after the other, so the limits leave room for a queue.
+const (
+	replLate = time.Hour
+	replHang = 12 * time.Hour
+	replDead = 24 * time.Hour
+)
+
 func replicationChecks(node string, jobs []replJob, names map[string]string, now time.Time) []model.Check {
 	var out []model.Check
 	slices.SortFunc(jobs, func(a, b replJob) int { return strings.Compare(a.ID, b.ID) })
+	busy := slices.ContainsFunc(jobs, func(j replJob) bool { return j.PID > 0 })
 	for _, j := range jobs {
 		if j.ID == "" {
 			continue
@@ -540,18 +554,37 @@ func replicationChecks(node string, jobs []replJob, names map[string]string, now
 		if j.Schedule != "" {
 			ch.Facts["Zeitplan"] = j.Schedule
 		}
-		ago := now.Sub(time.Unix(int64(j.LastSync), 0))
+		since := func(t num) time.Duration { return now.Sub(time.Unix(int64(t), 0)) }
+		ago := since(j.LastSync)
+		grade := func(d time.Duration) string {
+			if d >= replDead {
+				return model.StateCrit
+			}
+			return model.StateWarn
+		}
 		switch {
 		case j.Disable != 0:
 			ch.State, ch.Message = model.StateOK, "deaktiviert"
+		case j.RemoveJob != "":
+			ch.State, ch.Message = model.StateOK, "wird entfernt"
 		case j.FailCount > 0:
 			ch.State = model.StateCrit
 			ch.Message = fmt.Sprintf("fehlgeschlagen (%d×)", int(j.FailCount))
 			if e := strings.TrimSpace(j.Error); e != "" {
 				ch.Message += ": " + truncate(e, 160)
 			}
+		case j.LastSync <= 0 && j.PID > 0:
+			ch.State, ch.Message = model.StateOK, "erste Synchronisierung läuft"
+		case j.LastSync <= 0 && busy: // new jobs queue behind the running one
+			ch.State, ch.Message = model.StateOK, "wartet auf die erste Synchronisierung"
 		case j.LastSync <= 0:
-			ch.State, ch.Message = model.StateUnknown, "noch nicht gelaufen"
+			ch.State, ch.Message = model.StateWarn, "noch nie gelaufen"
+		case j.PID > 0 && j.LastTry > 0 && since(j.LastTry) >= replHang:
+			ch.State = grade(since(j.LastTry))
+			ch.Message = "Lauf hängt " + fmtSince(since(j.LastTry).Seconds()) + ", letzte Synchronisierung " + fmtTime(float64(j.LastSync))
+		case j.PID <= 0 && j.NextSync > 0 && since(j.NextSync) >= replLate:
+			ch.State = grade(since(j.NextSync))
+			ch.Message = "überfällig " + fmtSince(since(j.NextSync).Seconds()) + ", letzte Synchronisierung " + fmtTime(float64(j.LastSync))
 		default:
 			ch.State = model.StateOK
 			ch.Message = "zuletzt vor " + fmtDuration(max(ago.Seconds(), 0))

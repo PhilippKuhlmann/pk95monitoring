@@ -88,6 +88,30 @@ func TestDiscoveryNewChecks(t *testing.T) {
 	}
 }
 
+// A replication set up later alerts at once, but a lost one is still noticed.
+func TestDiscoveryReplicationAlertsAtOnce(t *testing.T) {
+	e := newEnv(t, Options{})
+	id := e.discoveryAgent(t, "pve")
+	repl := model.Check{Key: "pve:repl:100-0", Name: "Replikation 100 dc01 → pve2", Group: "Replikation", State: model.StateCrit, Message: "fehlgeschlagen (1×)"}
+	e.report(t, id, diskCheck(40))
+	e.clk.Add(time.Minute)
+	e.report(t, id, diskCheck(40), repl)
+	e.wait()
+	if cs := mustCheck(t, e.c.Status(id), repl.Key); cs.Mode != "" || cs.State != model.StateCrit {
+		t.Fatalf("replication: %+v", cs)
+	}
+	if got := activeKeys(e); !slices.Equal(got, []string{repl.Key}) {
+		t.Fatalf("alerts: %v", got)
+	}
+	for range vanishAfter {
+		e.clk.Add(time.Minute)
+		e.report(t, id, diskCheck(40))
+	}
+	if v := e.c.Status(id).Vanished; len(v) != 1 || v[0].Key != repl.Key {
+		t.Fatalf("vanished: %+v", v)
+	}
+}
+
 func TestDiscoveryVanished(t *testing.T) {
 	e := newEnv(t, Options{})
 	id := e.discoveryAgent(t, "web01")

@@ -271,6 +271,7 @@ type nodeDetail struct {
 	zfsErr    error
 	disks     []disk
 	disksErr  error
+	replErr   error
 	apt       aptEntry
 	tasks     []task // vzdump tasks of the backup window
 	tasksErr  error
@@ -308,9 +309,7 @@ func (c *Collector) nodeDetails(ctx context.Context, cl *client, devID string, i
 					det.smart[d.DevPath] = c.smartFor(ctx, cl, devID, n.Node, d.DevPath, now)
 				}
 			}
-			if jobs, err := cl.replication(ctx, n.Node); err == nil {
-				det.repl = jobs
-			}
+			det.repl, det.replErr = cl.replication(ctx, n.Node)
 			det.certs = c.certsFor(ctx, cl, devID, n.Node, now)
 			det.apt = c.aptFor(ctx, cl, devID, n.Node, now)
 			det.tasks, det.tasksErr = cl.backupTasks(ctx, n.Node, since)
@@ -419,6 +418,9 @@ func nodeCheck(n resource, inv inventory, det *nodeDetail) model.Check {
 	}
 	if det.disksErr != nil {
 		ch.Facts["Hinweis Platten"] = permMessage(det.disksErr, "Sys.Audit auf /nodes")
+	}
+	if det.replErr != nil {
+		ch.Facts["Hinweis Replikation"] = permMessage(det.replErr, "VM.Audit auf /vms")
 	}
 	if isStatus(det.apt.err, http.StatusForbidden) {
 		ch.Facts["Hinweis Updates"] = permMessage(det.apt.err, "Sys.Modify auf /nodes")

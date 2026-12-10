@@ -70,6 +70,7 @@ const keyBackfill = "demo.backfill" // settings key: time of the back-fill
 // Call it after core.New and before c.Run; stop ends the simulations.
 func Setup(c *core.Core) (stop func(), err error) {
 	pve := fakepve.New()
+	pve.SetReplicationStopped("105-0", 5*time.Hour) // late without any error
 	devs := map[string]*fakesnmp.Device{
 		hostSwitch:  fakesnmp.NewSwitch(24),
 		hostUniFi:   fakesnmp.NewUniFiSwitch(),

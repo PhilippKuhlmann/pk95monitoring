@@ -320,7 +320,7 @@ func (a *simAgent) hyperVReport(t int64) hyperv.Report {
 				last = t - 47*60 - (t % 300) // several cycles missed
 			}
 			vm.Replication = &hyperv.Replication{State: "Replicating", Health: v.replHealth, Mode: v.replMode,
-				Primary: strings.ToUpper(a.name), Replica: "HV02", Last: last}
+				Primary: strings.ToUpper(a.name), Replica: "HV02", Last: last, Every: 300}
 		}
 		r.VMs = append(r.VMs, vm)
 	}
