@@ -631,7 +631,15 @@ input[type="url"], input[type="datetime-local"], input[type="date"] {
 .al-tab .ds-dur b { font-weight: 600; color: var(--ink); }
 .al-tab .ds-when { white-space: normal; }
 .al-scroll { max-height: max(420px, calc(100dvh - 252px)); border-top: 0; }
-.al-scroll .dash-more { position: relative; }
+.al-scroll:has(+ .pager) { max-height: max(420px, calc(100dvh - 304px)); }
+.pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 52px; padding: 8px 16px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.pager a { color: inherit; }
+.pg-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pg-n { padding: 0 6px; color: var(--ink); white-space: nowrap; }
+.pg-date { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.pg-date input { width: auto; }
+[data-list] { scroll-margin-top: 76px; }
+.al-tab .ds-group { scroll-margin-top: 70px; }
 .dash-tab.al-tab thead th.al-time { width: 84px; }
 .ev-tab .ds-msg { white-space: pre-line; }
 .ev-tab tr.can { cursor: pointer; }
@@ -641,7 +649,7 @@ input[type="url"], input[type="datetime-local"], input[type="date"] {
 .ev-tab .ib .icon { transition: transform 0.15s; }
 .dash-tab.ev-tab tr.ev-more > td { padding: 0 16px 14px; border-top: 0; }
 @container (max-width: 760px) {
-  .al-scroll { max-height: none; overflow: visible; } /* narrow: the page scrolls */
+  .al-scroll, .al-scroll:has(+ .pager) { max-height: none; overflow: visible; } /* narrow: the page scrolls */
   .dash-tab.al-tab tr.ds-group { position: static; }
   .al-tab .ds-clamp { display: block; } /* no tooltip on a phone: the whole text */
   .dash-tab.ev-tab tr.ev-more { display: block; padding: 0 16px 12px; border-top: 0; }

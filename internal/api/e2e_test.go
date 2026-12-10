@@ -495,6 +495,25 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("events %+v", ev)
 	}
 
+	var pg struct {
+		Events             []store.Event `json:"events"`
+		Alerts             []model.Alert `json:"alerts"`
+		Page, Pages, Total int
+		KeepDays           int `json:"keep_days"`
+	}
+	ui.must("GET", "/api/events?page=2&limit=1", nil, &pg)
+	if len(pg.Events) != 1 || pg.Events[0].ID != ev.Events[1].ID || pg.Page != 2 || pg.Pages != pg.Total || pg.Total < 2 || pg.KeepDays != store.DefaultEventDays {
+		t.Errorf("events page %+v", pg)
+	}
+	ui.must("GET", "/api/events?at=1&limit=1", nil, &pg) // nothing is that old: the last page
+	if len(pg.Events) != 1 || pg.Page != pg.Pages || pg.Page < 2 {
+		t.Errorf("events at %+v", pg)
+	}
+	ui.must("GET", "/api/alerts?state=all&page=1", nil, &pg)
+	if pg.Alerts == nil || pg.Page != 1 || pg.Total != len(al.Alerts) || pg.KeepDays != store.DefaultAlertDays {
+		t.Errorf("alerts page %+v", pg)
+	}
+
 	// ---- settings ----
 	var set map[string]any
 	ui.must("GET", "/api/settings", nil, &set)

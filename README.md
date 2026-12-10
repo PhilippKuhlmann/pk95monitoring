@@ -61,6 +61,7 @@ Go-Programm mit SQLite und eigener Weboberfläche (dieselbe Optik wie PK95 ProxB
 - **Statusseite für Kunden:** öffentliche Seite hinter einem geheimen Link – Zustand der Dienste, Verlauf der
   letzten 30 Tage, angekündigte Wartung und ein Hinweis bei Störungen, ohne Gerätenamen oder Details.
 - **Verlauf:** Diagramme bis zu einem Jahr (Rohwerte 2 Tage, 5-Minuten-Werte 35 Tage, Stundenwerte 400 Tage).
+  Ereignisse bleiben 180 Tage, beendete Alarme 400 Tage; alles einstellbar unter *Einstellungen → Allgemein*.
   Zum Hineinzoomen im Diagramm mit der Maus einen Ausschnitt markieren (Doppelklick oder „Herauszoomen“
   vergrößert wieder, „Zurück“ geht Schritt für Schritt zurück, die Pfeile blättern früher/später);
   „Zeitraum …“ zeigt ein Fenster mit selbst gewählter Uhrzeit von–bis. Auf der Tastatur: `+` und `−`

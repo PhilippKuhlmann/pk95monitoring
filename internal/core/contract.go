@@ -53,7 +53,10 @@ type GeneralSettings struct {
 	RetentionRawDays int    `json:"retention_raw_days"` // default store.DefaultRawDays
 	Retention5mDays  int    `json:"retention_5m_days"`  // default store.DefaultFiveDays
 	Retention1hDays  int    `json:"retention_1h_days"`  // default store.DefaultHourDays
-	RenotifyHours    int    `json:"renotify_hours"`     // 0 = never
+	// RetentionEventDays and RetentionAlertDays keep the events and the ended alerts.
+	RetentionEventDays int `json:"retention_event_days"` // default store.DefaultEventDays
+	RetentionAlertDays int `json:"retention_alert_days"` // default store.DefaultAlertDays
+	RenotifyHours      int `json:"renotify_hours"`       // 0 = never
 	// NotifyDelayMin holds back the notification of a new alert for that many minutes: an
 	// alert that ends before is shown (dashboard, alerts, events) but never notified. 0 = at once.
 	NotifyDelayMin int `json:"notify_delay_min"`

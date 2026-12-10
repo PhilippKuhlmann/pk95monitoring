@@ -876,7 +876,7 @@ function eventsTable(list, open, foot) {
   const cols = [["st", "Status"], ["dev", "Quelle"], ["name", "Ereignis"], ["msg", "Meldung"], ["time", "Zeit"]];
   return `<div class="panel flush al-panel"><div class="dash-scroll al-scroll" tabindex="0" role="region" aria-label="Ereignisse"><table class="dash-tab al-tab ev-tab">
     <thead><tr>${cols.map(([k, l]) => `<th class="al-${k}">${l}</th>`).join("")}<th class="al-act"><span class="sr-only">Details</span></th></tr></thead>
-    ${groupBy(list, (ev) => dayLabel(ev.ts)).map(([l, g]) => `<tbody><tr class="ds-group"><th colspan="6" scope="rowgroup">${esc(l)}</th></tr>${g.map(line).join("")}</tbody>`).join("")}</table>${foot}</div></div>`;
+    ${groupBy(list, (ev) => dayLabel(ev.ts)).map(([l, g]) => `<tbody><tr class="ds-group"><th colspan="6" scope="rowgroup">${esc(l)}</th></tr>${g.map(line).join("")}</tbody>`).join("")}</table></div>${foot}</div>`;
 }
 
 // navPath is the path the navigation marks: the check page of a check with its own page
@@ -3533,7 +3533,7 @@ const alertWord = (a) => (a.check_key === "reach" ? "Offline" : a.severity === "
 
 // alertsTable shows alerts like the problems of the dashboard. opts.mode "open" and "acked" group
 // the active alerts by state (offline, critical, warning), "all" is the history by day. device and
-// check false leave out these columns; scroll keeps a long list inside the table; foot goes below it.
+// check false leave out these columns; scroll keeps a long list inside the table; foot (the pages) goes below it.
 function alertsTable(list, opts) {
   const now = nowSec(), mode = opts.mode || "all", hasDev = !!opts.device, hasCheck = opts.check !== false;
   const types = new Map(((state.ov && state.ov.devices) || []).map((d) => [d.id, d.type]));
@@ -3562,42 +3562,99 @@ function alertsTable(list, opts) {
   const table = `<table class="dash-tab al-tab"><thead><tr>${cols.map(([k, l]) => `<th class="al-${k}">${l}</th>`).join("")}<th class="al-act"><span class="sr-only">Aktion</span></th></tr></thead>
     ${groups.map(([l, dot, g]) => `<tbody><tr class="ds-group"><th colspan="${cols.length + 1}" scope="rowgroup">${dot ? `<span class="sdot ${dot}" aria-hidden="true"></span>` : ""}${esc(l)}${dot ? ` <span class="muted">${g.length}</span>` : ""}</th></tr>${g.map(line).join("")}</tbody>`).join("")}</table>`;
   const foot = opts.foot || "";
-  return `<div class="panel flush al-panel">${opts.scroll ? `<div class="dash-scroll al-scroll" tabindex="0" role="region" aria-label="Alarme">${table}${foot}</div>` : table + foot}</div>`;
+  return `<div class="panel flush al-panel">${opts.scroll ? `<div class="dash-scroll al-scroll" tabindex="0" role="region" aria-label="Alarme">${table}</div>` : table}${foot}</div>`;
 }
 
-// alertsBlock loads alerts into box. Active alerts are always loaded completely; the history comes
-// in pages (before=<id of the last alert>), the next one when its end is scrolled into view.
+// pagerHTML is the line below a paged list; r is the answer of the API.
+function pagerHTML(r, noun) {
+  const btn = (p, label, ic, after) => `<button class="btn gray sm" type="button" data-pg="${p}" data-pg-k="${label}" ${p < 1 || p > r.pages || p === r.page ? "disabled" : ""}>${after ? "" : icon(ic)}${label}${after ? icon(ic) : ""}</button>`;
+  return `<nav class="pager" aria-label="Seiten"><span class="pg-info">${fmtNum(r.total, 0)} ${noun}${r.keep_days ? ` · <a href="/settings#general" data-go title="In den Einstellungen ändern">${fmtNum(r.keep_days, 0)} Tage aufbewahrt</a>` : ""}</span>
+    ${r.pages > 1 ? `<span class="pg-btns">${r.page > 2 ? btn(1, "Neueste", "chevron-left") : ""}${btn(r.page - 1, "Neuere", "chevron-left")}<span class="pg-n" aria-live="polite">Seite ${fmtNum(r.page, 0)} von ${fmtNum(r.pages, 0)}</span>${btn(r.page + 1, "Ältere", "chevron-right", true)}</span>` : ""}</nav>`;
+}
+
+// pagedList shows a list of the API in pages of 100, newest first. o: url() without the paging, key
+// and noun of the entries, html(list, foot), emptyHTML(), bind(), alive() and moved(page), called
+// when another page is shown. load(page) shows a page, jump("2026-12-08") the one with that day.
+function pagedList(box, o) {
+  let page = 1, busy = 0, seq = 0;
+  const show = async (p, at) => {
+    const my = ++seq;
+    busy++;
+    let r;
+    try { r = await GET(`${o.url()}&limit=100&${at ? `at=${at}` : `page=${p}`}`); } finally { busy--; }
+    if (!o.alive() || my !== seq) return null;
+    const list = r[o.key] || [], old = qs(".al-scroll", box), same = !at && r.page === page && !!old, top = old ? old.scrollTop : 0;
+    // the focus stays on the same control of the new list
+    const act = box.contains(document.activeElement) ? document.activeElement : null;
+    const ev = act && act.closest("[data-ev]");
+    const sel = !act ? "" : act.dataset.pgK ? `[data-pg-k="${act.dataset.pgK}"]:not(:disabled)` : act.dataset.ack ? `[data-ack="${act.dataset.ack}"]` : act.dataset.unack ? `[data-unack="${act.dataset.unack}"]` : ev ? `[data-ev="${ev.dataset.ev}"] [data-ev-open]` : "";
+    page = r.page;
+    box.innerHTML = list.length ? o.html(list, pagerHTML(r, o.noun)) : o.emptyHTML();
+    const sc = qs(".al-scroll", box);
+    if (same && sc) sc.scrollTop = top;
+    const back = act && ((sel && qs(sel, box)) || sc);
+    if (back) back.focus({ preventScroll: true });
+    if (!same && old && box.getBoundingClientRect().top < 64) box.scrollIntoView({ block: "start" }); // where the page scrolls, not the table
+    o.bind();
+    qsa("[data-pg]", box).forEach((b) => b.onclick = () => show(Number(b.dataset.pg)).catch(toastErr)); // not run(): a disabled button loses the focus
+    if (!same && o.moved) o.moved(page, !!at);
+    return list;
+  };
+  return {
+    load: (p) => show(p, 0),
+    refresh: () => show(page, 0),
+    // tick is the refresh by the timer: only the first page, older ones would move under the reader
+    tick: () => (page === 1 && !busy ? show(1, 0) : null),
+    async jump(day) {
+      const [y, m, d] = day.split("-").map(Number), from = new Date(y, m - 1, d).getTime() / 1000, want = dayLabel(from);
+      const list = await show(0, new Date(y, m - 1, d + 1).getTime() / 1000);
+      if (!list || !list.length) return;
+      // the heading of the day, or of the next older day with entries
+      const heads = qsa(".ds-group", box), ts = list.map((x) => x.ts || x.started), older = ts.find((t) => t < from + 86400);
+      const label = older === undefined ? "" : dayLabel(older), head = heads.find((h) => h.textContent.trim() === label);
+      const sc = qs(".al-scroll", box);
+      if (head && sc && sc.scrollHeight > sc.clientHeight) sc.scrollTop += head.parentElement.getBoundingClientRect().top - sc.getBoundingClientRect().top - 34;
+      else if (head) head.scrollIntoView({ block: "start" });
+      if (label !== want) toast(label ? `Für ${want} gibt es nichts – hier geht es mit ${label} weiter.` : `So weit zurück gibt es nichts – das sind die ältesten ${o.noun}.`);
+    },
+  };
+}
+// jumpField is the date field that jumps to a day in a paged list.
+const jumpField = (hidden) => `<label class="pg-date" ${hidden ? "hidden" : ""}><span>Zum Datum</span><input type="date" data-jump></label>`;
+function bindJump(el, jump) {
+  const i = qs("[data-jump]", el), d = new Date(), p = (x) => String(x).padStart(2, "0");
+  i.max = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  // while a year is typed the field passes 0002, 0020 and 0202
+  i.onchange = () => { if (i.value >= "2000" && i.value <= i.max) jump(i.value).catch(toastErr); };
+  return i;
+}
+
+// alertsBlock loads alerts into box: the active ones always completely, the history in pages.
 async function alertsBlock(box, query, opts, alive) {
-  const PAGE = 100, MAX = 500, all = opts.mode === "open" || opts.mode === "acked";
-  let list = [], more = false, seen = null;
-  const page = (limit, before) => GET(`/api/alerts?${query}&limit=${limit}${before ? `&before=${enc(before)}` : ""}`);
-  const load = async (append) => {
-    // a refresh keeps as many lines of the history as are shown
-    let got = append ? list.slice() : [], r;
+  if (!box.innerHTML.trim()) box.innerHTML = loadingPanel();
+  const emptyHTML = () => empty(opts.emptyTitle, opts.emptyText || "", "", "bell");
+  if (opts.mode !== "open" && opts.mode !== "acked") {
+    const pl = pagedList(box, { url: () => `/api/alerts?${query}`, key: "alerts", noun: "Alarme", alive, emptyHTML, moved: opts.moved,
+      html: (list, foot) => alertsTable(list, { ...opts, foot }), bind: () => { bindAck(box, pl.refresh); bindRowLinks(box); } });
+    await pl.load(opts.page || 1);
+    return pl;
+  }
+  const refresh = async () => {
+    let list = [], r;
     do {
-      r = await page(all ? MAX : append ? PAGE : Math.min(MAX, Math.max(PAGE, list.length)), got.length ? got[got.length - 1].id : 0);
+      r = await GET(`/api/alerts?${query}&limit=500${list.length ? `&before=${enc(list[list.length - 1].id)}` : ""}`);
       if (!alive()) return;
-      got = got.concat(r.alerts || []);
-    } while (all && r.more && (r.alerts || []).length);
-    list = got; more = !all && !!r.more;
+      list = list.concat(r.alerts || []);
+    } while (r.more && (r.alerts || []).length);
     const was = qs(".al-scroll", box), top = was ? was.scrollTop : 0, focused = !!was && document.activeElement === was;
-    if (seen) seen.disconnect();
-    box.innerHTML = list.length ? alertsTable(list, { ...opts, foot: more ? `<button class="dash-more" type="button" data-more>Ältere Alarme laden</button>` : "" })
-      : empty(opts.emptyTitle, opts.emptyText || "", "", "bell");
+    box.innerHTML = list.length ? alertsTable(list, opts) : emptyHTML();
     const sc = qs(".al-scroll", box);
     if (sc) { sc.scrollTop = top; if (focused) sc.focus({ preventScroll: true }); }
-    const m = qs("[data-more]", box);
-    if (m) {
-      m.onclick = () => run(m, () => load(true));
-      seen = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting) && !m.disabled) { seen.disconnect(); m.click(); } });
-      seen.observe(m);
-    }
-    bindAck(box, () => load(false));
+    bindAck(box, refresh);
     bindRowLinks(box);
   };
-  if (!box.innerHTML.trim()) box.innerHTML = loadingPanel();
-  await load(false);
-  return load;
+  await refresh();
+  return { refresh, tick: refresh };
 }
 
 // ---------- thresholds editor (device settings and global settings) ----------
@@ -4909,28 +4966,35 @@ const ATABS = [["open", "Offen", "open"], ["acked", "Quittiert", "acked"], ["all
 PAGES["/alerts"] = async (el, token) => {
   const t0 = new URLSearchParams(location.search).get("tab");
   let tab = (ATABS.find(([, , u]) => u === t0) || ATABS[0])[0];
-  let reload = null;
+  let block = null, first = Math.max(1, parseInt(new URLSearchParams(location.search).get("page"), 10) || 1); // the page of the history in the address
   const alive = () => token === pageToken;
+  const url = (page) => {
+    const u = ATABS.find(([k]) => k === tab)[2];
+    history.replaceState({}, "", "/alerts" + (u === "open" ? "" : "?tab=" + u) + (tab === "all" && page > 1 ? "&page=" + page : ""));
+  };
   const segs = () => {
     const all = (state.ov && state.ov.alerts) || [], acked = all.filter((x) => x.acked_by).length, n = { open: all.length - acked, acked };
     return ATABS.map(([k, l]) => `<button type="button" data-t="${k}" aria-pressed="${tab === k}">${l}${k in n && state.ov ? ` <span class="seg-n">${n[k]}</span>` : ""}</button>`).join("");
   };
   el.innerHTML = pageHead("Alarme", "Ein Alarm entsteht, wenn ein Check auf Warnung oder Kritisch wechselt, und endet, wenn er wieder OK ist. Quittieren heißt: jemand kümmert sich – der Check zählt als OK und es kommen keine Erinnerungen, bis er schlimmer wird.",
-    `<div class="seg" role="group" aria-label="Ansicht" data-segs>${segs()}</div>
+    `<div class="seg" role="group" aria-label="Ansicht" data-segs>${segs()}</div>${jumpField(tab !== "all")}
      <button class="btn gray" type="button" data-refresh>${icon("refresh")} Aktualisieren</button>`) + `<div data-list>${loadingPanel()}</div>`;
   const box = qs("[data-list]", el);
+  const date = bindJump(el, async (day) => { if (block && block.jump) await block.jump(day); });
   const opts = {
     open: { mode: "open", device: true, scroll: true, emptyTitle: "Keine offenen Alarme", emptyText: "Alles im grünen Bereich – oder quittiert." },
     acked: { mode: "acked", device: true, scroll: true, emptyTitle: "Nichts quittiert", emptyText: "Hier stehen die offenen Alarme, um die sich schon jemand kümmert. „Aufheben“ macht sie wieder offen." },
-    all: { mode: "all", device: true, scroll: true, emptyTitle: "Noch keine Alarme", emptyText: "Hier steht später, wann welcher Check auffällig war." },
+    all: { mode: "all", device: true, scroll: true, moved: (page, jumped) => { url(page); if (!jumped) date.value = ""; }, emptyTitle: "Noch keine Alarme", emptyText: "Hier steht später, wann welcher Check auffällig war." },
   };
   const bind = () => qsa("[data-t]", el).forEach((b) => b.onclick = () => {
     tab = b.dataset.t;
     qsa("[data-t]", el).forEach((x) => x.setAttribute("aria-pressed", x === b));
-    const u = ATABS.find(([k]) => k === tab)[2];
-    history.replaceState({}, "", "/alerts" + (u === "open" ? "" : "?tab=" + u));
+    first = 1;
+    url(1);
+    date.value = "";
+    date.parentElement.hidden = tab !== "all";
     box.innerHTML = loadingPanel();
-    reload = null;
+    block = null;
     load().catch(toastErr);
   });
   // the tab counts follow the overview (the bell's data)
@@ -4938,16 +5002,16 @@ PAGES["/alerts"] = async (el, token) => {
   const load = async () => {
     const mine = tab; // a late answer must not replace the list of another tab
     if (!state.ov) await loadOverview().catch(() => {}); // the device types
-    const r = await alertsBlock(box, `state=${mine}`, opts[mine], () => alive() && tab === mine);
-    if (tab === mine) reload = r;
+    const r = await alertsBlock(box, `state=${mine}`, { ...opts[mine], page: first }, () => alive() && tab === mine);
+    if (tab === mine) block = r;
     loadOverview().catch(() => {});
   };
   const onOverview = () => { if (alive()) drawSegs(); else document.removeEventListener("pk95-overview", onOverview); };
   document.addEventListener("pk95-overview", onOverview);
   bind();
-  qs("[data-refresh]", el).onclick = (e) => run(e.currentTarget, () => (reload ? reload(false) : load()));
+  qs("[data-refresh]", el).onclick = (e) => run(e.currentTarget, () => (block ? block.refresh() : load()));
   await load();
-  every(30000, token, () => (tab !== "all" && reload ? reload(false).then(() => loadOverview().catch(() => {})) : null));
+  every(30000, token, async () => { if (block) { await block.tick(); await loadOverview().catch(() => {}); } });
 };
 
 // ---------- reports (availability, GET /api/report) ----------
@@ -5063,11 +5127,12 @@ PAGES["/reports"] = async (el, token) => {
 
 // ---------- events ----------
 PAGES["/events"] = async (el, token) => {
-  const PAGE = 100, MAX = 500, SEVS = [["", "Alle"], ["warning", "Ab Warnung"], ["critical", "Nur Kritisch"]];
+  const SEVS = [["", "Alle"], ["warning", "Ab Warnung"], ["critical", "Nur Kritisch"]];
   const open = new Set(); // ids of the open events, kept across the refresh
-  let sev = "", list = [], more = false, seen = null;
+  const p0 = new URLSearchParams(location.search);
+  let sev = SEVS.some(([k]) => k === p0.get("severity")) ? p0.get("severity") : "";
   el.innerHTML = pageHead("Ereignisse", "Was der Server beobachtet hat: Alarme, „Wieder OK“, neue Agents, Verbindungsprobleme und Systemmeldungen. Benachrichtigungen dafür stellst du unter Einstellungen ein.",
-    `<div class="seg" role="group" aria-label="Schweregrad">${SEVS.map(([k, l]) => `<button type="button" data-sev="${k}" aria-pressed="${k === sev}">${l}</button>`).join("")}</div>
+    `<div class="seg" role="group" aria-label="Schweregrad">${SEVS.map(([k, l]) => `<button type="button" data-sev="${k}" aria-pressed="${k === sev}">${l}</button>`).join("")}</div>${jumpField()}
      <button class="btn gray" type="button" data-refresh>${icon("refresh")} Aktualisieren</button>`) + `<div data-list>${loadingPanel()}</div>`;
   const box = qs("[data-list]", el);
   const toggle = (tr) => {
@@ -5077,41 +5142,30 @@ PAGES["/events"] = async (el, token) => {
     qs("[data-ev-open]", tr).setAttribute("aria-expanded", on);
     if (det && det.classList.contains("ev-more")) det.hidden = !on;
   };
-  const load = async (append) => {
-    const mine = sev, before = append && list.length ? list[list.length - 1].id : 0;
-    // a refresh keeps as many lines as are shown
-    const r = await GET(`/api/events?severity=${enc(mine)}&before=${enc(before)}&limit=${append ? PAGE : Math.min(MAX, Math.max(PAGE, list.length))}`);
-    if (token !== pageToken || mine !== sev) return;
-    list = append ? list.concat(r.events || []) : r.events || [];
-    more = !!r.more;
-    const was = qs(".al-scroll", box), top = was ? was.scrollTop : 0, act = document.activeElement, line = act && box.contains(act) ? act.closest("[data-ev]") : null, focused = !!was && act === was;
-    if (seen) seen.disconnect();
-    box.innerHTML = list.length ? eventsTable(list, open, more ? `<button class="dash-more" type="button" data-more>Ältere Ereignisse laden</button>` : "") : empty("Keine Ereignisse", "", "", "bell");
-    const sc = qs(".al-scroll", box);
-    if (sc) { sc.scrollTop = top; if (focused) sc.focus({ preventScroll: true }); }
-    const back = line && qs(`[data-ev="${line.dataset.ev}"] [data-ev-open]`, box);
-    if (back) back.focus({ preventScroll: true });
-    qsa("tr.ev-line.can", box).forEach((tr) => tr.onclick = (e) => {
+  const pl = pagedList(box, { url: () => `/api/events?severity=${enc(sev)}`, key: "events", noun: "Ereignisse", alive: () => token === pageToken,
+    html: (list, foot) => eventsTable(list, open, foot), emptyHTML: () => empty("Keine Ereignisse", "", "", "bell"),
+    moved: (page, jumped) => {
+      const u = new URLSearchParams();
+      if (sev) u.set("severity", sev);
+      if (page > 1) u.set("page", page);
+      history.replaceState({}, "", "/events" + (u.toString() ? "?" + u : ""));
+      if (!jumped) date.value = "";
+    },
+    bind: () => qsa("tr.ev-line.can", box).forEach((tr) => tr.onclick = (e) => {
       if (!e.target.closest("[data-ev-open]") && (e.target.closest("a, button") || String(getSelection() || ""))) return;
       toggle(tr);
-    });
-    const m = qs("[data-more]", box);
-    if (m) {
-      m.onclick = () => run(m, () => load(true));
-      seen = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting) && !m.disabled) { seen.disconnect(); m.click(); } });
-      seen.observe(m);
-    }
-  };
+    }) });
+  const date = bindJump(el, pl.jump);
   qsa("[data-sev]", el).forEach((b) => b.onclick = () => {
-    sev = b.dataset.sev; list = [];
+    sev = b.dataset.sev;
     qsa("[data-sev]", el).forEach((x) => x.setAttribute("aria-pressed", x === b));
     box.innerHTML = loadingPanel();
-    load(false).catch(toastErr);
+    pl.load(1).catch(toastErr);
   });
-  qs("[data-refresh]", el).onclick = (e) => run(e.currentTarget, () => load(false));
+  qs("[data-refresh]", el).onclick = (e) => run(e.currentTarget, pl.refresh);
   if (!state.ov) await loadOverview().catch(() => {}); // the device types
-  await load(false);
-  every(30000, token, () => (list.length <= MAX ? load(false) : null));
+  await pl.load(Math.max(1, parseInt(p0.get("page"), 10) || 1));
+  every(30000, token, pl.tick);
 };
 
 // ---------- Agents ----------
@@ -6556,6 +6610,8 @@ PAGES["/settings"] = async (el, token) => {
           ${field({ name: "retention_raw_days", label: "Rohdaten (Tage)", type: "number", min: 1, value: g.retention_raw_days, hint: "Jeder einzelne Messwert." })}
           ${field({ name: "retention_5m_days", label: "5-Minuten-Werte (Tage)", type: "number", min: 1, value: g.retention_5m_days })}
           ${field({ name: "retention_1h_days", label: "Stundenwerte (Tage)", type: "number", min: 1, value: g.retention_1h_days, hint: "Für „1 Jahr“: mindestens 366." })}
+          ${field({ name: "retention_event_days", label: "Ereignisse (Tage)", type: "number", min: 7, value: g.retention_event_days, hint: "Ältere werden gelöscht." })}
+          ${field({ name: "retention_alert_days", label: "Alarme (Tage)", type: "number", min: 90, value: g.retention_alert_days, hint: "Nur beendete. Berichte reichen höchstens so weit zurück." })}
           </div></div>
           <div><button class="btn" type="submit">Speichern</button></div></form></div>
       <div class="panel"><div class="panel-head"><div class="panel-title">System</div></div>
@@ -6685,7 +6741,8 @@ PAGES["/settings"] = async (el, token) => {
 
   // Allgemein
   formSubmit(qs("[data-general]", el), async (v) => {
-    const r = await PUT("/api/settings", { general: { instance: v.instance.trim(), public_url: v.public_url.trim(), retention_raw_days: v.retention_raw_days, retention_5m_days: v.retention_5m_days, retention_1h_days: v.retention_1h_days } });
+    const r = await PUT("/api/settings", { general: { instance: v.instance.trim(), public_url: v.public_url.trim(), retention_raw_days: v.retention_raw_days, retention_5m_days: v.retention_5m_days, retention_1h_days: v.retention_1h_days,
+      retention_event_days: v.retention_event_days, retention_alert_days: v.retention_alert_days } });
     const inst = (r.general || {}).instance ?? v.instance.trim();
     setInstance(inst);
     qs("[data-sys-instance]", el).textContent = inst || "—";

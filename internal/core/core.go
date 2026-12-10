@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -61,7 +62,7 @@ func defaultTimings() timings {
 func DefaultSettings() Settings {
 	return Settings{
 		General: GeneralSettings{RetentionRawDays: store.DefaultRawDays, Retention5mDays: store.DefaultFiveDays,
-			Retention1hDays: store.DefaultHourDays},
+			Retention1hDays: store.DefaultHourDays, RetentionEventDays: store.DefaultEventDays, RetentionAlertDays: store.DefaultAlertDays},
 		Notify:     notify.Defaults(),
 		Thresholds: []model.Threshold{},
 		Central:    CentralSettings{Interval: 5},
@@ -290,10 +291,12 @@ func (c *Core) prune() {
 	if err := c.St.PruneMetrics(now.Unix(), g.RetentionRawDays, g.Retention5mDays, g.Retention1hDays); err != nil {
 		log.Printf("prune metrics: %v", err)
 	}
-	if err := c.St.PruneAlerts(now.Add(-400 * 24 * time.Hour).Unix()); err != nil {
+	// 0 only if the stored settings say so: never take it as "delete everything"
+	alertDays, eventDays := cmp.Or(g.RetentionAlertDays, store.DefaultAlertDays), cmp.Or(g.RetentionEventDays, store.DefaultEventDays)
+	if err := c.St.PruneAlerts(now.AddDate(0, 0, -alertDays).Unix()); err != nil {
 		log.Printf("prune alerts: %v", err)
 	}
-	if err := c.St.PruneEvents(180 * 24 * time.Hour); err != nil {
+	if err := c.St.PruneEvents(time.Duration(eventDays) * 24 * time.Hour); err != nil {
 		log.Printf("prune events: %v", err)
 	}
 	if err := c.St.PruneSessions(); err != nil {
@@ -351,6 +354,9 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 	days("general.retention_raw_days", &g.RetentionRawDays, store.DefaultRawDays, 1, 30)
 	days("general.retention_5m_days", &g.Retention5mDays, store.DefaultFiveDays, 1, 400)
 	days("general.retention_1h_days", &g.Retention1hDays, store.DefaultHourDays, 1, 3650)
+	days("general.retention_event_days", &g.RetentionEventDays, store.DefaultEventDays, 7, 3650)
+	// at least what the status page (30 days) and the monthly report of the last month need
+	days("general.retention_alert_days", &g.RetentionAlertDays, store.DefaultAlertDays, 90, 3650)
 	if g.RenotifyHours < 0 || g.RenotifyHours > 720 {
 		errs["general.renotify_hours"] = "0 (nie) oder 1 bis 720 Stunden."
 	}

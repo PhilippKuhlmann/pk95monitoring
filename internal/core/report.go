@@ -14,7 +14,7 @@ import (
 // has an alert. Maintenance raises no alerts, so it counts as available. An alert's time
 // counts with the severity it has (or had when it ended).
 
-// MaxReportDays is the longest period a report covers (the alert retention).
+// MaxReportDays is the longest period a report covers (the default alert retention).
 const MaxReportDays = 400
 
 // ReportCheck is one check with alerts in the period.

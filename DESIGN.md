@@ -987,11 +987,13 @@ Authenticated:
 - `POST /api/test/nut {id?, host, nut}` → `{ok, server, ups:[{name, desc, model, status}], message}` (empty
   `nut.password` with `id` = the stored password; `status` is German text)
 - `POST /api/test/netcheck {host, check}` → `Check`
-- `GET /api/alerts?state=active|open|acked|all&before=&limit=&device=` (open = active and not acknowledged, acked = active and acknowledged; limit default 50, max 500; `device` includes the devices attached to it) → `{alerts, more}`; `POST /api/alerts/{id}/ack` (optional body `{until, note}`: until unix seconds, 0 = until it gets worse, at most 366 days ahead; note at most 500 characters; 422 with `fields`) and `POST /api/alerts/{id}/unack` → `{ok}`
-- `GET /api/events?severity=&before=&limit=` (limit default 50, max 500) → `{events, more}` (Event as in ProxBackup: `{id, ts, severity, source, title, body, details}`)
+- `GET /api/alerts?state=active|open|acked|all&before=&limit=&device=` (paging by `before`, or by `page`/`at` as for the events; open = active and not acknowledged, acked = active and acknowledged; limit default 50, max 500; `device` includes the devices attached to it) → `{alerts, more}`; `POST /api/alerts/{id}/ack` (optional body `{until, note}`: until unix seconds, 0 = until it gets worse, at most 366 days ahead; note at most 500 characters; 422 with `fields`) and `POST /api/alerts/{id}/unack` → `{ok}`
+- `GET /api/events?severity=&before=&limit=` (limit default 50, max 500) → `{events, more}` (Event as in ProxBackup: `{id, ts, severity, source, title, body, details}`).
+  With `page=<n>` (from 1; beyond the end = the last one) or `at=<unix>` (the page with the newest entry from before that
+  time) also `{page, pages, total, keep_days}`, `keep_days` being the retention
 - `GET /api/agents[?device=<id>&node=<node>]` → `{enroll_key, server_url, fingerprint, version, auto_update, linux_cmd, windows_cmd, binaries:[{os, arch, file, size, sha256, available}], agents:[DeviceRow]}` (`linux_cmd`/`windows_cmd` empty when the binary is missing; see Agent → one-liners; with `device` the commands include `--device <id> [--node <node>]`, 404 for an unknown device, 400 for an agent; `agents` = all agent devices incl. attached ones)
 - `POST /api/agents/key` → `{enroll_key}` (rotate)
-- `GET /api/settings` → `{general:{instance, public_url, retention_raw_days, retention_5m_days, retention_1h_days, renotify_hours, notify_delay_min}, notify: notify.Settings (redacted), thresholds:[Threshold], threshold_profiles:[{id, name, thresholds:[Threshold]}], defaults:[Threshold], central:{enabled, url, has_token, interval}, agent:{auto_update, windows_services:[string], linux_services:[string], event_rules:[EventRule], event_ignore:[EventIgnore]}}` (service lists: names or patterns, ≤ 200 entries of ≤ 256 characters, never `null`; `event_rules` holds only changed built-in and own central rules – the UI edits them through `/api/eventlog`)
+- `GET /api/settings` → `{general:{instance, public_url, retention_raw_days, retention_5m_days, retention_1h_days, retention_event_days, retention_alert_days, renotify_hours, notify_delay_min}, notify: notify.Settings (redacted), thresholds:[Threshold], threshold_profiles:[{id, name, thresholds:[Threshold]}], defaults:[Threshold], central:{enabled, url, has_token, interval}, agent:{auto_update, windows_services:[string], linux_services:[string], event_rules:[EventRule], event_ignore:[EventIgnore]}}` (service lists: names or patterns, ≤ 200 entries of ≤ 256 characters, never `null`; `event_rules` holds only changed built-in and own central rules – the UI edits them through `/api/eventlog`)
 - `PUT /api/settings` (same shape; missing sections unchanged) → same as GET. `threshold_profiles` replaces the whole
   list: a profile without `id` gets one, names are required, unique (case-insensitive) and ≤ 60 characters (errors
   `threshold_profiles.N.name`, `threshold_profiles.N.thresholds.M.field`), at most 50; devices of a removed profile
@@ -1179,9 +1181,12 @@ gets a new VM 108 "build01" and loses CT 203 "proxy", so the discovery sections 
   links the acknowledged ones.
 - Alerts table (`alertsTable`, also in the device tab and on the check page): the look of the dashboard table. Offen and
   Quittiert load every alert, grouped Offline, Kritisch, Warnung, newest first within a group; the history is grouped
-  by the day an alert began, with period and duration, and loads older pages when its end scrolls into view. On the
+  by the day an alert began, with period and duration, in pages of 100 (`pagedList`; "Zum Datum" jumps to a day, the
+  address keeps the page, only the first page refreshes itself). On the
   alerts page the list scrolls inside the table, on narrow screens the page does.
-- Events page (`eventsTable`): the same table by day with all levels, "Ab Warnung" or "Nur Kritisch"; a line with details or
+- Retention of events (default 180 days, 7 to 3650) and ended alerts (400 days, 90 to 3650: the status page and the
+  monthly report need them) is set under Einstellungen → Allgemein and applied hourly (`Core.prune`).
+- Events page (`eventsTable`): the same table by day, in the same pages, with all levels, "Ab Warnung" or "Nur Kritisch"; a line with details or
   a long text opens on click and stays open across the refresh every 30 s.
 - Layout: `.wrap` max 1600 px, centred (as in ProxBackup).
 - Reports `/reports` (`GET /api/report?from=&to=`, unix seconds, default the last 30 days, at most 400 days; also

@@ -16,6 +16,12 @@ const (
 	DefaultHourDays = 400
 )
 
+// Default retention of events and ended alerts in days.
+const (
+	DefaultEventDays = 180
+	DefaultAlertDays = 400
+)
+
 // Series is one time series: a metric (name + instance) of a device.
 type Series struct {
 	ID        int64   `json:"id"`

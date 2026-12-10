@@ -125,6 +125,32 @@ type AlertQuery struct {
 
 // Alerts lists alerts newest first.
 func (s *Store) Alerts(ctx context.Context, q AlertQuery) ([]model.Alert, error) {
+	where, args := alertWhere(q)
+	if q.Before > 0 {
+		where += " AND id < ?"
+		args = append(args, q.Before)
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+	args = append(args, min(limit, 1000))
+	return s.queryAlerts(ctx, where+" ORDER BY id DESC LIMIT ?", args...)
+}
+
+// AlertsPage returns one page of the alerts, newest first (q.Before is not used).
+func (s *Store) AlertsPage(ctx context.Context, q AlertQuery, at PageAt) ([]model.Alert, Page, error) {
+	where, args := alertWhere(q)
+	p, err := s.findPage(ctx, "alerts", "started", where, args, at)
+	if err != nil {
+		return nil, p, err
+	}
+	list, err := s.queryAlerts(ctx, where+" ORDER BY id DESC LIMIT ? OFFSET ?", append(args, p.Size, p.offset())...)
+	return list, p, err
+}
+
+// alertWhere is the filter of q without the paging.
+func alertWhere(q AlertQuery) (string, []any) {
 	where := "WHERE 1=1"
 	args := []any{}
 	if ids := deviceIDs(q); len(ids) > 0 {
@@ -142,16 +168,7 @@ func (s *Store) Alerts(ctx context.Context, q AlertQuery) ([]model.Alert, error)
 	case "no":
 		where += " AND acked_by = ''"
 	}
-	if q.Before > 0 {
-		where += " AND id < ?"
-		args = append(args, q.Before)
-	}
-	limit := q.Limit
-	if limit <= 0 {
-		limit = 100
-	}
-	args = append(args, min(limit, 1000))
-	return s.queryAlerts(ctx, where+" ORDER BY id DESC LIMIT ?", args...)
+	return where, args
 }
 
 // deviceIDs is the device filter of q: DeviceID and DeviceIDs without empty ones.

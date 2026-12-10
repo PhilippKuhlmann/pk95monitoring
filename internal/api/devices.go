@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -546,6 +547,18 @@ func intParam(v string, def, lo, hi int) int {
 	return min(max(n, lo), hi)
 }
 
+// pageAt reads page=<n> or at=<unix seconds> (the page with the newest entry from before it);
+// false without both: then the list is read with before=<id>.
+func pageAt(q url.Values, size int) (store.PageAt, bool) {
+	at, _ := strconv.ParseInt(q.Get("at"), 10, 64)
+	return store.PageAt{Page: intParam(q.Get("page"), 1, 1, math.MaxInt32), Before: at, Size: size}, q.Has("page") || at > 0
+}
+
+// pageJSON is the answer with a page of a list; keepDays is how long its entries are kept.
+func pageJSON(key string, list any, p store.Page, keepDays int) map[string]any {
+	return map[string]any{key: list, "page": p.Page, "pages": p.Pages, "total": p.Total, "more": p.Page < p.Pages, "keep_days": keepDays}
+}
+
 func (s *Server) alerts(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit := intParam(q.Get("limit"), 50, 1, 500)
@@ -565,6 +578,15 @@ func (s *Server) alerts(w http.ResponseWriter, r *http.Request) {
 		aq.ActiveOnly, aq.Acked = true, "no"
 	case "acked":
 		aq.ActiveOnly, aq.Acked = true, "yes"
+	}
+	if at, ok := pageAt(q, limit); ok {
+		list, p, err := s.C.St.AlertsPage(r.Context(), aq, at)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, pageJSON("alerts", alertList(list), p, s.C.Settings().General.RetentionAlertDays))
+		return
 	}
 	list, err := s.C.St.Alerts(r.Context(), aq)
 	if err != nil {
@@ -730,6 +752,15 @@ func (s *Server) unackAlert(w http.ResponseWriter, r *http.Request) {
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit := intParam(q.Get("limit"), 50, 1, 500)
+	if at, ok := pageAt(q, limit); ok {
+		evs, p, err := s.C.St.EventsPage(r.Context(), q.Get("severity"), at)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, pageJSON("events", evs, p, s.C.Settings().General.RetentionEventDays))
+		return
+	}
 	before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
 	evs, err := s.C.St.Events(r.Context(), q.Get("severity"), before, limit+1)
 	if err != nil {

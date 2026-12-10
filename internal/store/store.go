@@ -432,21 +432,37 @@ func (s *Store) Events(ctx context.Context, minSeverity string, before int64, li
 	if limit <= 0 {
 		limit = 100
 	}
-	q := "SELECT id, ts, severity, source, title, body, details FROM events WHERE 1=1"
-	args := []any{}
-	switch minSeverity {
-	case "warning":
-		q += " AND severity IN ('warning','critical')"
-	case "critical":
-		q += " AND severity = 'critical'"
-	}
+	where, args := eventWhere(minSeverity), []any{}
 	if before > 0 {
-		q += " AND id < ?"
+		where += " AND id < ?"
 		args = append(args, before)
 	}
-	q += " ORDER BY id DESC LIMIT ?"
-	args = append(args, limit)
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	return s.queryEvents(ctx, where+" ORDER BY id DESC LIMIT ?", append(args, limit)...)
+}
+
+// EventsPage returns one page of the events from a minimum severity, newest first.
+func (s *Store) EventsPage(ctx context.Context, minSeverity string, at PageAt) ([]Event, Page, error) {
+	where := eventWhere(minSeverity)
+	p, err := s.findPage(ctx, "events", "ts", where, nil, at)
+	if err != nil {
+		return nil, p, err
+	}
+	list, err := s.queryEvents(ctx, where+" ORDER BY id DESC LIMIT ? OFFSET ?", p.Size, p.offset())
+	return list, p, err
+}
+
+func eventWhere(minSeverity string) string {
+	switch minSeverity {
+	case "warning":
+		return "WHERE severity IN ('warning','critical')"
+	case "critical":
+		return "WHERE severity = 'critical'"
+	}
+	return "WHERE 1=1"
+}
+
+func (s *Store) queryEvents(ctx context.Context, q string, args ...any) ([]Event, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id, ts, severity, source, title, body, details FROM events "+q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -464,6 +480,43 @@ func (s *Store) Events(ctx context.Context, minSeverity string, before int64, li
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// PageAt selects a page of a list that is sorted newest first.
+type PageAt struct {
+	Page   int   // from 1; beyond the end means the last page
+	Before int64 // > 0: instead the page with the newest entry from before this time (unix seconds)
+	Size   int   // entries per page
+}
+
+// Page is the page that was found.
+type Page struct {
+	Page, Pages int // from 1; an empty list has one page
+	Size, Total int
+}
+
+func (p Page) offset() int { return (p.Page - 1) * p.Size }
+
+// findPage counts the entries of table that match where and finds the page. tsCol is the column
+// with the time of an entry; the order is that of the ids.
+func (s *Store) findPage(ctx context.Context, table, tsCol, where string, args []any, at PageAt) (Page, error) {
+	p := Page{Page: at.Page, Size: max(at.Size, 1)}
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table+" "+where, args...).Scan(&p.Total); err != nil {
+		return p, err
+	}
+	if at.Before > 0 {
+		var newer int
+		q := "SELECT COUNT(*) FROM " + table + " " + where +
+			" AND id > (SELECT COALESCE(MAX(id), 0) FROM " + table + " " + where + " AND " + tsCol + " < ?)"
+		all := append(append(append([]any{}, args...), args...), at.Before)
+		if err := s.db.QueryRowContext(ctx, q, all...).Scan(&newer); err != nil {
+			return p, err
+		}
+		p.Page = newer/p.Size + 1
+	}
+	p.Pages = max((p.Total+p.Size-1)/p.Size, 1)
+	p.Page = min(max(p.Page, 1), p.Pages)
+	return p, nil
 }
 
 // PruneEvents keeps the event log at the given age.
