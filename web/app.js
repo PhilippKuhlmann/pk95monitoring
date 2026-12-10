@@ -823,32 +823,29 @@ function setupPage() {
 const SEV = { info: ["Info", "blue"], warning: ["Warnung", "amber"], critical: ["Kritisch", "rose"] };
 const STATUS = { ok: ["Erfolgreich", "green"], warning: ["Warnung", "amber"], error: ["Fehler", "rose"] };
 
-// dashEvent is an event as a line of the dashboard table. Alert titles read "Warnung: web01 – Dienst":
-// state and device have their own columns, so only the rest stays.
-function dashEvent(ev) {
-  const d = ev.details || {}, href = String(d.link || "").startsWith("/") ? d.link : "/events";
+// eventParts splits an event for a table. Alert titles read "Warnung: web01 – Dienst": state and
+// device have their own columns, so only the rest stays as the title.
+function eventParts(ev) {
+  const d = ev.details || {}, dev = `${ev.source} – `;
   const m = /^(Kritisch|Warnung|Wieder OK|Alarm beendet): (.+)$/s.exec(ev.title);
   const tone = { Kritisch: "rose", Warnung: "amber", "Wieder OK": "green" };
-  let title = m ? m[2] : ev.title;
-  if (m && title.startsWith(`${ev.source} – `)) title = title.slice(ev.source.length + 3);
-  const st = m ? pill(m[1] === "Alarm beendet" ? "Beendet" : m[1], tone[m[1]] || "") : ev.severity === "info" ? pill("Info") : sevPill(ev.severity === "critical" ? "crit" : "warn");
+  const st = m ? pill(m[1] === "Alarm beendet" ? "Beendet" : m[1], tone[m[1]] || "")
+    : ev.severity !== "info" ? sevPill(ev.severity === "critical" ? "crit" : "warn") : STATUS[d.status] ? pill(...STATUS[d.status]) : pill("Info");
+  return { st, title: (m ? m[2] : ev.title).replace(dev, ""), link: String(d.link || "").startsWith("/") ? d.link : "" };
+}
+
+// dashEvent is an event as a line of the dashboard table.
+function dashEvent(ev) {
+  const { st, title, link } = eventParts(ev), href = link || "/events";
   return `<tr class="row-link" data-href="${esc(href)}">${td("", st, "ds-st")}${td("", `<b>${esc(ev.source)}</b>`, "ds-dev")}${td("", `<a class="t-main row-main" href="${esc(href)}" data-go>${esc(title)}</a>`, "ds-name")}
     ${td("", `<div class="ds-clamp" title="${esc(ev.body || "")}">${esc(ev.body || "")}</div>`, "ds-msg")}${td("", `<span title="${esc(fmtTime(ev.ts, true))}">${esc(fmtAgo(ev.ts))}</span>`, "ds-when")}<td class="act"></td></tr>`;
 }
 
-// eventRow renders an event; with details (facts, rows, log) they open on click.
-function eventRow(ev, compact) {
-  const d = ev.details;
-  const [l, t] = d && d.status && STATUS[d.status] ? STATUS[d.status] : (SEV[ev.severity] || SEV.info);
-  const rows = (d && d.rows) || [];
-  const counts = { ok: 0, warning: 0, error: 0 };
-  rows.forEach((r) => { counts[STATUS[r.status] ? r.status : "ok"]++; });
-  const chips = rows.length > 1 ? `<span class="flex" style="margin-top:4px">${Object.entries(counts).filter(([, n]) => n).map(([k, n]) => pill(`${n} ${{ ok: "erfolgreich", warning: "Warnung", error: "fehlgeschlagen" }[k]}`, STATUS[k][1])).join("")}</span>` : "";
-  const head = `<span class="when" title="${fmtTime(ev.ts, true)}">${fmtTime(ev.ts)}</span>${pill(l, t)}<div class="grow"><div class="title"><b>${esc(ev.source)}:</b> ${esc(ev.title)}</div>${ev.body ? `<div class="body">${esc(ev.body)}</div>` : ""}${chips}</div>`;
-  if (!d || compact || !(rows.length || (d.facts || []).length || (d.log || []).length || d.link)) return `<div class="row">${head}</div>`;
-  const link = d.link && d.link.startsWith("/") ? d.link : "";
-  return `<details class="row ev-details"><summary class="flex" style="align-items:flex-start;flex-wrap:nowrap">${head}<span class="ev-open">${icon("chevron-down")}</span></summary>
-    <div class="ev-body">
+// eventDetails is what opens below an event: facts, rows, log and the link; "" without any.
+function eventDetails(ev) {
+  const d = ev.details || {}, rows = d.rows || [], { link } = eventParts(ev);
+  if (!(rows.length || (d.facts || []).length || (d.log || []).length || link)) return "";
+  return `<div class="ev-body">
       ${(d.facts || []).length ? `<table class="kv">${d.facts.map((f) => `<tr><td>${esc(f.label)}</td><td>${esc(f.value)}</td></tr>`).join("")}</table>` : ""}
       ${rows.length ? `<div class="ev-sub">${esc(d.rows_title || "Einträge")}</div><div class="table-wrap"><table class="resp ev-table"><thead><tr><th>Status</th><th>Eintrag</th><th>Zeit</th><th>Hinweis</th></tr></thead><tbody>
         ${rows.map((r) => { const [rl, rt] = STATUS[r.status] || STATUS.ok; return `<tr><td data-l="Status">${pill(rl, rt)}</td><td data-l="Eintrag">${r.kind ? `<span class="tag mono">${esc(r.kind)}</span> ` : ""}<b>${esc(r.id)}</b> ${esc(r.name || "")}</td>
@@ -856,7 +853,30 @@ function eventRow(ev, compact) {
         </tbody></table></div>` : ""}
       ${(d.log || []).length ? `<div class="ev-sub">Auszug aus dem Protokoll</div><pre class="log">${d.log.map(esc).join("\n")}</pre>` : ""}
       ${link ? `<div><a class="btn gray sm" href="${esc(link)}" data-go>Ansehen</a></div>` : ""}
-    </div></details>`;
+    </div>`;
+}
+
+// eventsTable shows events by day in the look of the alerts table. A line with details or a long
+// text opens on click; open holds the ids of the open ones.
+function eventsTable(list, open, foot) {
+  const devs = new Map(groupBy((state.ov && state.ov.devices) || [], (d) => d.name));
+  const source = (name) => {
+    const d = devs.get(name) || [];
+    if (d.length !== 1) return `<span class="dash-dev">${icon(d.length ? "box" : "cog", "sm")}<b>${esc(name)}</b></span>`; // the server itself, a removed device or an ambiguous name
+    return `<a class="dash-dev" href="/devices/${enc(d[0].id)}" data-go>${icon(TYPE_ICONS[d[0].type] || "box", "sm")}<b>${esc(name)}</b></a>`;
+  };
+  const line = (ev) => {
+    const { st, title, link } = eventParts(ev), body = ev.body || "", det = eventDetails(ev), can = !!det || body.length > 90 || body.includes("\n"), on = can && open.has(ev.id);
+    return `<tr class="ev-line${can ? " can" : ""}${on ? " open" : ""}" data-ev="${esc(ev.id)}">${td("Status", st, "ds-st")}${td("Quelle", source(ev.source), "ds-dev")}
+      ${td("Ereignis", link ? `<a class="t-main" href="${esc(link)}" data-go>${esc(title)}</a>` : `<span class="t-main">${esc(title)}</span>`, "ds-name")}
+      ${td("Meldung", `<div class="ds-clamp">${esc(body)}</div>`, "ds-msg")}${td("Zeit", `<span title="${esc(fmtTime(ev.ts, true))}">${esc(fmtTime(ev.ts).slice(-5))}</span>`, "ds-when")}
+      <td class="act">${can ? `<button class="ib" type="button" data-ev-open aria-expanded="${on}" title="Details" aria-label="${esc(`Details: ${ev.source}, ${title}`)}">${icon("chevron-down")}</button>` : ""}</td></tr>
+      ${det ? `<tr class="ev-more"${on ? "" : " hidden"}><td colspan="6">${det}</td></tr>` : ""}`;
+  };
+  const cols = [["st", "Status"], ["dev", "Quelle"], ["name", "Ereignis"], ["msg", "Meldung"], ["time", "Zeit"]];
+  return `<div class="panel flush al-panel"><div class="dash-scroll al-scroll" tabindex="0" role="region" aria-label="Ereignisse"><table class="dash-tab al-tab ev-tab">
+    <thead><tr>${cols.map(([k, l]) => `<th class="al-${k}">${l}</th>`).join("")}<th class="al-act"><span class="sr-only">Details</span></th></tr></thead>
+    ${groupBy(list, (ev) => dayLabel(ev.ts)).map(([l, g]) => `<tbody><tr class="ds-group"><th colspan="6" scope="rowgroup">${esc(l)}</th></tr>${g.map(line).join("")}</tbody>`).join("")}</table>${foot}</div></div>`;
 }
 
 // navPath is the path the navigation marks: the check page of a check with its own page
@@ -3496,38 +3516,82 @@ function syncSel(root, sel) {
   }
 }
 
-// ---------- alerts table (alerts page and device tab) ----------
+// ---------- alerts table (alerts page, device tab and check page) ----------
+// dayLabel names the day of a time: "Heute", "Gestern" or "Di., 08.12.2026".
+function dayLabel(ts) {
+  const d = new Date(ts * 1000), t = new Date(), day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const n = Math.round((day(t) - day(d)) / 864e5);
+  return n === 0 ? "Heute" : n === 1 ? "Gestern" : d.toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" });
+}
+// alertSpan is the period of an alert below the heading of its first day: "06:05 – 06:25".
+function alertSpan(a) {
+  const hm = (ts) => fmtTime(ts).slice(-5);
+  if (!a.ended) return `seit ${hm(a.started)}`;
+  return `${hm(a.started)} – ${dayLabel(a.started) === dayLabel(a.ended) ? hm(a.ended) : fmtTime(a.ended)}`;
+}
+const alertWord = (a) => (a.check_key === "reach" ? "Offline" : a.severity === "crit" ? "Kritisch" : "Warnung");
+
+// alertsTable shows alerts like the problems of the dashboard. opts.mode "open" and "acked" group
+// the active alerts by state (offline, critical, warning), "all" is the history by day. device and
+// check false leave out these columns; scroll keeps a long list inside the table; foot goes below it.
 function alertsTable(list, opts) {
-  const now = nowSec();
-  return `<div class="panel flush"><div class="table-wrap"><table class="resp"><thead><tr><th>Schwere</th>${opts.device ? "<th>Gerät</th>" : ""}${opts.check !== false ? "<th>Check</th>" : ""}<th>Meldung</th><th>Beginn</th><th>Ende / Dauer</th><th>Quittiert</th><th></th></tr></thead><tbody>
-    ${list.map((a) => `<tr class="${a.ended ? "off" : ""}${opts.check !== false ? " row-link" : ""}"${opts.check !== false ? ` data-href="${alertHref(a)}"` : ""}>
-      ${td("Schwere", sevPill(a.severity))}
-      ${opts.device ? td("Gerät", `<a class="t-main" href="${alertHref(a)}" data-go>${esc(a.device_name)}</a>`) : ""}
-      ${opts.check !== false ? td("Check", `<a class="t-main row-main" href="${alertHref(a)}" data-go>${esc(a.check_name || a.check_key)}</a><div class="t-sub mono">${esc(a.check_key)}</div>`) : ""}
-      ${td("Meldung", `<span class="small">${esc(a.message || "")}</span>`)}
-      ${td("Beginn", `<span class="nowrap">${esc(fmtTime(a.started, true))}</span><div class="t-sub">${esc(fmtAgo(a.started))}</div>`)}
-      ${td("Ende / Dauer", a.ended ? `<span class="nowrap">${esc(fmtTime(a.ended, true))}</span><div class="t-sub">Dauer ${esc(fmtUptime(a.ended - a.started))}</div>` : `${pill("aktiv", a.severity === "crit" ? "rose" : "amber", true, true)}<div class="t-sub">seit ${esc(fmtUptime(now - a.started))}</div>`)}
-      ${td("Quittiert", a.acked_by ? `${esc(a.acked_by)}<div class="t-sub">${esc(fmtTime(a.acked_at, true))}${a.ended ? "" : ` · ${esc(ackWhen(a))}`}</div>${a.ack_note ? `<div class="t-sub ack-note-cell">„${esc(a.ack_note)}“</div>` : ""}` : '<span class="muted">—</span>', "small")}
-      <td class="act">${a.ended ? "" : !a.acked_by ? `<button class="btn gray sm" type="button" data-ack="${esc(a.id)}" data-ack-label="${esc(`${a.device_name} · ${a.check_name || a.check_key}`)}">${icon("check")} Quittieren</button>`
-        : `<button class="btn ghost sm" type="button" data-unack="${esc(a.id)}" title="Der Alarm zählt wieder als offen und erinnert wieder">${icon("restore")} Aufheben</button>`}</td></tr>`).join("")}
-  </tbody></table></div></div>`;
+  const now = nowSec(), mode = opts.mode || "all", hasDev = !!opts.device, hasCheck = opts.check !== false;
+  const types = new Map(((state.ov && state.ov.devices) || []).map((d) => [d.id, d.type]));
+  const cols = [["st", "Status"], hasDev && ["dev", "Gerät"], hasCheck && ["name", "Dienst"], ["msg", "Meldung"],
+    ...(mode === "all" ? [["when", "Zeit"], ["dur", "Dauer"]] : [["when", "Seit"]]), mode === "acked" && ["ack", "Quittiert"]].filter(Boolean);
+  const line = (a) => {
+    const off = a.check_key === "reach", href = off && hasDev ? `/devices/${enc(a.device_id)}` : alertHref(a), name = off ? "Gerät nicht erreichbar" : a.check_name || a.check_key;
+    const label = esc(`${a.device_name} · ${off ? "Erreichbarkeit" : name}`), running = mode === "all" && !a.ended;
+    const acked = a.acked_by ? `<div>${esc(a.acked_by)}</div><div class="t-sub">${esc(ackWhen(a))}</div>${ackNoteHTML(a)}` : "";
+    const cell = {
+      st: pill(alertWord(a), off || a.severity === "crit" ? "rose" : "amber", running, running),
+      dev: `<a href="/devices/${enc(a.device_id)}" data-go class="dash-dev">${icon(TYPE_ICONS[types.get(a.device_id)] || "box", "sm")}<b>${esc(a.device_name)}</b></a>`,
+      name: `<a class="t-main row-main" href="${href}" data-go>${esc(name)}</a>`,
+      msg: `<div class="ds-clamp" title="${esc(a.message || "")}">${esc(a.message || "")}</div>${mode === "all" && a.acked_by ? `<div class="t-sub">Quittiert von ${esc(a.acked_by)} am ${esc(fmtTime(a.acked_at, true))}</div>${ackNoteHTML(a)}` : ""}`,
+      when: `<span title="${esc(`Beginn ${fmtTime(a.started, true)}${a.ended ? `, Ende ${fmtTime(a.ended, true)}` : ""}`)}">${esc(mode === "all" ? alertSpan(a) : fmtSince(a.started))}</span>`,
+      dur: running ? `<b>läuft noch</b>` : esc(fmtUptime((a.ended || now) - a.started)),
+      ack: `<span title="Quittiert am ${esc(fmtTime(a.acked_at, true))}">${acked}</span>`,
+    };
+    const act = a.ended ? "" : a.acked_by
+      ? `<button class="ib" type="button" data-unack="${esc(a.id)}" title="Quittierung aufheben – der Alarm zählt wieder als offen" aria-label="Quittierung aufheben: ${label}">${icon("restore")}</button>`
+      : `<button class="ib" type="button" data-ack="${esc(a.id)}" data-ack-label="${label}" title="Quittieren" aria-label="${label} quittieren">${icon("check")}</button>`;
+    return `<tr${hasCheck ? ` class="row-link" data-href="${href}"` : ""}>${cols.map(([k, l]) => td(l, cell[k], "ds-" + k)).join("")}<td class="act">${act}</td></tr>`;
+  };
+  const groups = mode === "all" ? groupBy(list, (a) => dayLabel(a.started)).map(([l, g]) => [l, "", g])
+    : [["Offline", "error"], ["Kritisch", "error"], ["Warnung", "warning"]].map(([w, dot]) => [w, dot, list.filter((a) => alertWord(a) === w).sort((x, y) => y.started - x.started)]).filter(([, , g]) => g.length);
+  const table = `<table class="dash-tab al-tab"><thead><tr>${cols.map(([k, l]) => `<th class="al-${k}">${l}</th>`).join("")}<th class="al-act"><span class="sr-only">Aktion</span></th></tr></thead>
+    ${groups.map(([l, dot, g]) => `<tbody><tr class="ds-group"><th colspan="${cols.length + 1}" scope="rowgroup">${dot ? `<span class="sdot ${dot}" aria-hidden="true"></span>` : ""}${esc(l)}${dot ? ` <span class="muted">${g.length}</span>` : ""}</th></tr>${g.map(line).join("")}</tbody>`).join("")}</table>`;
+  const foot = opts.foot || "";
+  return `<div class="panel flush al-panel">${opts.scroll ? `<div class="dash-scroll al-scroll" tabindex="0" role="region" aria-label="Alarme">${table}${foot}</div>` : table + foot}</div>`;
 }
 
-// alertsBlock loads alerts with paging ("Mehr laden" uses before=<id of the last alert>).
+// alertsBlock loads alerts into box. Active alerts are always loaded completely; the history comes
+// in pages (before=<id of the last alert>), the next one when its end is scrolled into view.
 async function alertsBlock(box, query, opts, alive) {
-  const LIMIT = 50;
-  let list = [], more = false;
+  const PAGE = 100, MAX = 500, all = opts.mode === "open" || opts.mode === "acked";
+  let list = [], more = false, seen = null;
+  const page = (limit, before) => GET(`/api/alerts?${query}&limit=${limit}${before ? `&before=${enc(before)}` : ""}`);
   const load = async (append) => {
-    const before = append && list.length ? list[list.length - 1].id : 0;
-    const r = await GET(`/api/alerts?${query}&limit=${LIMIT}${before ? `&before=${enc(before)}` : ""}`);
-    if (!alive()) return;
-    const got = r.alerts || [];
-    list = append ? list.concat(got) : got;
-    more = r.more !== undefined ? !!r.more : got.length >= LIMIT;
-    box.innerHTML = list.length ? alertsTable(list, opts) + (more ? `<div style="text-align:center;margin:12px"><button class="btn gray" type="button" data-more>Mehr laden</button></div>` : "")
+    // a refresh keeps as many lines of the history as are shown
+    let got = append ? list.slice() : [], r;
+    do {
+      r = await page(all ? MAX : append ? PAGE : Math.min(MAX, Math.max(PAGE, list.length)), got.length ? got[got.length - 1].id : 0);
+      if (!alive()) return;
+      got = got.concat(r.alerts || []);
+    } while (all && r.more && (r.alerts || []).length);
+    list = got; more = !all && !!r.more;
+    const was = qs(".al-scroll", box), top = was ? was.scrollTop : 0, focused = !!was && document.activeElement === was;
+    if (seen) seen.disconnect();
+    box.innerHTML = list.length ? alertsTable(list, { ...opts, foot: more ? `<button class="dash-more" type="button" data-more>Ältere Alarme laden</button>` : "" })
       : empty(opts.emptyTitle, opts.emptyText || "", "", "bell");
+    const sc = qs(".al-scroll", box);
+    if (sc) { sc.scrollTop = top; if (focused) sc.focus({ preventScroll: true }); }
     const m = qs("[data-more]", box);
-    if (m) m.onclick = () => run(m, () => load(true));
+    if (m) {
+      m.onclick = () => run(m, () => load(true));
+      seen = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting) && !m.disabled) { seen.disconnect(); m.click(); } });
+      seen.observe(m);
+    }
     bindAck(box, () => load(false));
     bindRowLinks(box);
   };
@@ -4856,9 +4920,9 @@ PAGES["/alerts"] = async (el, token) => {
      <button class="btn gray" type="button" data-refresh>${icon("refresh")} Aktualisieren</button>`) + `<div data-list>${loadingPanel()}</div>`;
   const box = qs("[data-list]", el);
   const opts = {
-    open: { device: true, emptyTitle: "Keine offenen Alarme", emptyText: "Alles im grünen Bereich – oder quittiert." },
-    acked: { device: true, emptyTitle: "Nichts quittiert", emptyText: "Hier stehen die offenen Alarme, um die sich schon jemand kümmert. „Aufheben“ macht sie wieder offen." },
-    all: { device: true, emptyTitle: "Noch keine Alarme", emptyText: "Hier steht später, wann welcher Check auffällig war." },
+    open: { mode: "open", device: true, scroll: true, emptyTitle: "Keine offenen Alarme", emptyText: "Alles im grünen Bereich – oder quittiert." },
+    acked: { mode: "acked", device: true, scroll: true, emptyTitle: "Nichts quittiert", emptyText: "Hier stehen die offenen Alarme, um die sich schon jemand kümmert. „Aufheben“ macht sie wieder offen." },
+    all: { mode: "all", device: true, scroll: true, emptyTitle: "Noch keine Alarme", emptyText: "Hier steht später, wann welcher Check auffällig war." },
   };
   const bind = () => qsa("[data-t]", el).forEach((b) => b.onclick = () => {
     tab = b.dataset.t;
@@ -4866,12 +4930,16 @@ PAGES["/alerts"] = async (el, token) => {
     const u = ATABS.find(([k]) => k === tab)[2];
     history.replaceState({}, "", "/alerts" + (u === "open" ? "" : "?tab=" + u));
     box.innerHTML = loadingPanel();
+    reload = null;
     load().catch(toastErr);
   });
   // the tab counts follow the overview (the bell's data)
   const drawSegs = () => { const s0 = qs("[data-segs]", el); if (s0 && !s0.contains(document.activeElement)) { s0.innerHTML = segs(); bind(); } };
   const load = async () => {
-    reload = await alertsBlock(box, `state=${tab}`, opts[tab], alive);
+    const mine = tab; // a late answer must not replace the list of another tab
+    if (!state.ov) await loadOverview().catch(() => {}); // the device types
+    const r = await alertsBlock(box, `state=${mine}`, opts[mine], () => alive() && tab === mine);
+    if (tab === mine) reload = r;
     loadOverview().catch(() => {});
   };
   const onOverview = () => { if (alive()) drawSegs(); else document.removeEventListener("pk95-overview", onOverview); };
@@ -4995,25 +5063,55 @@ PAGES["/reports"] = async (el, token) => {
 
 // ---------- events ----------
 PAGES["/events"] = async (el, token) => {
-  let sev = "", list = [], more = false;
-  const load = async (append) => {
-    const before = append && list.length ? list[list.length - 1].id : 0;
-    const r = await GET(`/api/events?severity=${enc(sev)}&before=${enc(before)}`);
-    if (token !== pageToken) return;
-    const got = r.events || [];
-    list = append ? list.concat(got) : got;
-    more = r.more !== undefined ? !!r.more : got.length >= 50;
-    const open = new Set(qsa("details.ev-details[open]", el).map((x) => x.dataset.id));
-    qs("[data-list]", el).innerHTML = list.length ? `<div class="panel flush"><div class="rows">${list.map((e) => eventRow(e, false)).join("")}</div></div>${more ? `<div style="text-align:center;margin:12px"><button class="btn gray" type="button" data-more>Ältere laden</button></div>` : ""}` : empty("Keine Ereignisse", "", "", "bell");
-    qsa("details.ev-details", el).forEach((x) => { const id = x.closest(".rows") ? list[qsa(".rows > *", el).indexOf(x)]?.id : ""; x.dataset.id = id; if (open.has(String(id))) x.open = true; });
-    const m = qs("[data-more]", el);
-    if (m) m.onclick = () => run(m, () => load(true));
-  };
+  const PAGE = 100, MAX = 500, SEVS = [["", "Alle"], ["warning", "Ab Warnung"], ["critical", "Nur Kritisch"]];
+  const open = new Set(); // ids of the open events, kept across the refresh
+  let sev = "", list = [], more = false, seen = null;
   el.innerHTML = pageHead("Ereignisse", "Was der Server beobachtet hat: Alarme, „Wieder OK“, neue Agents, Verbindungsprobleme und Systemmeldungen. Benachrichtigungen dafür stellst du unter Einstellungen ein.",
-    `<select data-sev aria-label="Schweregrad" style="width:auto"><option value="">Alle Stufen</option><option value="warning">ab Warnung</option><option value="critical">nur Kritisch</option></select>`) + `<div data-list>${loadingPanel()}</div>`;
-  qs("[data-sev]", el).onchange = (e) => { sev = e.target.value; load(false); };
+    `<div class="seg" role="group" aria-label="Schweregrad">${SEVS.map(([k, l]) => `<button type="button" data-sev="${k}" aria-pressed="${k === sev}">${l}</button>`).join("")}</div>
+     <button class="btn gray" type="button" data-refresh>${icon("refresh")} Aktualisieren</button>`) + `<div data-list>${loadingPanel()}</div>`;
+  const box = qs("[data-list]", el);
+  const toggle = (tr) => {
+    const id = Number(tr.dataset.ev), on = !open.has(id), det = tr.nextElementSibling;
+    if (on) open.add(id); else open.delete(id);
+    tr.classList.toggle("open", on);
+    qs("[data-ev-open]", tr).setAttribute("aria-expanded", on);
+    if (det && det.classList.contains("ev-more")) det.hidden = !on;
+  };
+  const load = async (append) => {
+    const mine = sev, before = append && list.length ? list[list.length - 1].id : 0;
+    // a refresh keeps as many lines as are shown
+    const r = await GET(`/api/events?severity=${enc(mine)}&before=${enc(before)}&limit=${append ? PAGE : Math.min(MAX, Math.max(PAGE, list.length))}`);
+    if (token !== pageToken || mine !== sev) return;
+    list = append ? list.concat(r.events || []) : r.events || [];
+    more = !!r.more;
+    const was = qs(".al-scroll", box), top = was ? was.scrollTop : 0, act = document.activeElement, line = act && box.contains(act) ? act.closest("[data-ev]") : null, focused = !!was && act === was;
+    if (seen) seen.disconnect();
+    box.innerHTML = list.length ? eventsTable(list, open, more ? `<button class="dash-more" type="button" data-more>Ältere Ereignisse laden</button>` : "") : empty("Keine Ereignisse", "", "", "bell");
+    const sc = qs(".al-scroll", box);
+    if (sc) { sc.scrollTop = top; if (focused) sc.focus({ preventScroll: true }); }
+    const back = line && qs(`[data-ev="${line.dataset.ev}"] [data-ev-open]`, box);
+    if (back) back.focus({ preventScroll: true });
+    qsa("tr.ev-line.can", box).forEach((tr) => tr.onclick = (e) => {
+      if (!e.target.closest("[data-ev-open]") && (e.target.closest("a, button") || String(getSelection() || ""))) return;
+      toggle(tr);
+    });
+    const m = qs("[data-more]", box);
+    if (m) {
+      m.onclick = () => run(m, () => load(true));
+      seen = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting) && !m.disabled) { seen.disconnect(); m.click(); } });
+      seen.observe(m);
+    }
+  };
+  qsa("[data-sev]", el).forEach((b) => b.onclick = () => {
+    sev = b.dataset.sev; list = [];
+    qsa("[data-sev]", el).forEach((x) => x.setAttribute("aria-pressed", x === b));
+    box.innerHTML = loadingPanel();
+    load(false).catch(toastErr);
+  });
+  qs("[data-refresh]", el).onclick = (e) => run(e.currentTarget, () => load(false));
+  if (!state.ov) await loadOverview().catch(() => {}); // the device types
   await load(false);
-  every(30000, token, () => (list.length <= 50 ? load(false) : null));
+  every(30000, token, () => (list.length <= MAX ? load(false) : null));
 };
 
 // ---------- Agents ----------

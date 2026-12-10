@@ -1177,6 +1177,12 @@ gets a new VM 108 "build01" and loses CT 203 "proxy", so the discovery sections 
   quittiert" / "Quittierung aufgehoben" with the user). Alerts page tabs: Offen (`?state=open`), Quittiert
   (`?tab=acked`, `state=acked`, with who/when and "Aufheben"), Verlauf; the overview lists the open ones and
   links the acknowledged ones.
+- Alerts table (`alertsTable`, also in the device tab and on the check page): the look of the dashboard table. Offen and
+  Quittiert load every alert, grouped Offline, Kritisch, Warnung, newest first within a group; the history is grouped
+  by the day an alert began, with period and duration, and loads older pages when its end scrolls into view. On the
+  alerts page the list scrolls inside the table, on narrow screens the page does.
+- Events page (`eventsTable`): the same table by day with all levels, "Ab Warnung" or "Nur Kritisch"; a line with details or
+  a long text opens on click and stays open across the refresh every 30 s.
 - Layout: `.wrap` max 1600 px, centred (as in ProxBackup).
 - Reports `/reports` (`GET /api/report?from=&to=`, unix seconds, default the last 30 days, at most 400 days; also
   `GET /api/v1/report` for API tokens; `core.Report`): from the alerts in the period – availability per device
