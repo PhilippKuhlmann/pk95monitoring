@@ -20,4 +20,6 @@ Architecture, keys, metrics and the REST contract: `DESIGN.md`. Shared types: `i
 - Mutating API requests need the header `X-PK95: 1` (CSRF guard); `web/app.js` sets it in `api()`.
 - New Proxmox API calls go into `internal/collect/proxmox` and must also be simulated in `internal/fake/fakepve`.
 - Docker/packaging: `Dockerfile` needs BuildKit; keep `ping_group_range` at `"0 65535"` (unprivileged LXC);
-  keep env defaults in `main.go`, `Dockerfile` and the README/DESIGN tables in sync.
+  keep env defaults in `main.go`, `Dockerfile`, `docs/installation.md` and DESIGN in sync.
+- Docs (German): `README.md` is the short landing page (features, screenshots, installation); details belong in `docs/`
+  (`installation`, `devices`, `agents`, `monitoring`, `api`, `features`, `development`), screenshots of the demo in `docs/images`.

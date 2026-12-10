@@ -1,0 +1,50 @@
+[← Zurück zur Übersicht](../README.md)
+
+# Externe API und Zentrale
+
+Nur lesender Zugriff für andere Programme und Push an eine zentrale Instanz.
+
+Für eine zentrale Übersicht über alle Kunden-Container: unter **Einstellungen → API-Token** ein Token erstellen
+(wird nur einmal angezeigt, beginnt mit `pk95_`). Die API ist nur lesend:
+
+| Endpunkt | Inhalt |
+|---|---|
+| `GET /api/v1/summary` | Instanz, Version, Gesamtzustand, Zähler, alle Geräte, aktive Alarme |
+| `GET /api/v1/devices` | `{"devices": [...]}` |
+| `GET /api/v1/devices/{id}` | `{"device": {...}, "checks": [...]}` mit allen Checks des Geräts |
+| `GET /api/v1/alerts?state=active` | `{"alerts": [...]}` (`state=all` mit beendeten, neueste zuerst; `limit` bis 1000, Standard 100, `before` zum Blättern) |
+
+Höchstens 60 Anfragen pro Minute und Absender (sonst 429).
+
+```bash
+curl -fsS -k -H "Authorization: Bearer pk95_…" https://monitor.example.de:8443/api/v1/summary
+```
+
+```json
+{
+  "instance": "Kunde Muster GmbH",
+  "version": "1.0.0",
+  "url": "https://monitor.example.de:8443",
+  "time": 1762887600,
+  "state": "warn",
+  "counts": { "ok": 11, "warn": 1, "crit": 0, "unknown": 0, "maintenance": 1, "disabled": 0 },
+  "devices": [
+    {
+      "id": "k3x9q2", "name": "srv-dc01", "type": "agent", "group": "Server", "host": "10.0.0.10",
+      "enabled": true, "maintenance": false, "state": "warn", "message": "Festplatte C: 91 % ≥ 85 %",
+      "last_seen": 1762887590, "checks": { "ok": 14, "warn": 1, "crit": 0, "unknown": 0 }
+    }
+  ],
+  "alerts": [
+    {
+      "id": 42, "device_id": "k3x9q2", "device_name": "srv-dc01", "check_key": "disk:C:",
+      "check_name": "Festplatte C:", "severity": "warn", "message": "Festplatte C: 91 % ≥ 85 %",
+      "started": 1762880000
+    }
+  ]
+}
+```
+
+Zeiten sind Unix-Sekunden. **Push zur Zentrale** (Einstellungen → Zentrale), wenn die Zentrale den Container nicht
+erreicht: alle N Minuten (Standard 5) geht dieselbe Zusammenfassung per `POST` an die eingetragene URL, mit
+`Authorization: Bearer <Token>`. Schlägt das fehl, steht einmalig eine Warnung unter Ereignisse.

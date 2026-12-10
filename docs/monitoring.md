@@ -1,0 +1,268 @@
+[← Zurück zur Übersicht](../README.md)
+
+# Überwachen und benachrichtigen
+
+Checks auswählen, Schwellwerte, Alarme, Benachrichtigungen, Übersichten und Statusseiten.
+
+- [Was wird überwacht? – Checks auswählen](#was-wird-überwacht--checks-auswählen)
+- [Schwellwerte und Alarme](#schwellwerte-und-alarme)
+- [Benachrichtigungen](#benachrichtigungen)
+- [Statusseiten](#statusseiten)
+- [Sicherungen (Übersicht)](#sicherungen-übersicht)
+- [Updates überwachen oder nicht](#updates-überwachen-oder-nicht)
+- [Speicherprognose](#speicherprognose)
+- [Netzwerk-Scan](#netzwerk-scan)
+
+## Was wird überwacht? – Checks auswählen
+
+Jedes Gerät liefert seine Checks (Ports, Festplatten, VMs, Dienste, Updates …). Am Gerät legst du unter
+„Checks auswählen“ für jeden Check – oder für viele auf einmal per Muster – fest, was damit passiert:
+
+| Auswahl | Wirkung |
+|---|---|
+| **Überwachen** (Standard) | Zustand zählt, Warnung/Kritisch öffnet einen Alarm mit Benachrichtigung. |
+| **Nur anzeigen** | Wird abgefragt, angezeigt und aufgezeichnet (Diagramme), aber nie gelb oder rot und nie alarmiert. Ein Wert, der sonst Warnung/Kritisch wäre, ist als „stumm“ markiert. |
+| **Ausblenden** | Der Check verschwindet samt Messwerten; es wird nichts gespeichert. Ausgeblendete Checks stehen am Gerät in einer eigenen Liste und lassen sich dort wieder einblenden (sie erscheinen bei der nächsten Abfrage). |
+
+Eine Regel nennt einen Check-Schlüssel (`snmp:if:Gi1/0/1`) oder ein Muster mit `*` für beliebigen Text:
+
+| Muster | trifft |
+|---|---|
+| `snmp:if:*` | alle Switch-Ports |
+| `snmp:if:Gi1/0/2*` | Ports Gi1/0/2 und Gi1/0/20 … Gi1/0/29 |
+| `pve:vm:*` | alle VMs eines Proxmox-Clusters (`pve:ct:*` alle Container) |
+| `pve:updates:*` | Updates aller Proxmox-Knoten |
+| `disk:/boot*` | `/boot` und `/boot/efi` eines Agents |
+| `svc:*` | alle Dienste eines Agents |
+| `*` | alle Checks des Geräts |
+
+- Eine Regel mit genauem Schlüssel gewinnt immer gegen Muster, unter mehreren Mustern das längste. Beispiel:
+  `pve:vm:*` = Nur anzeigen und `pve:vm:100` = Überwachen – nur VM 100 alarmiert.
+- Die Änderung wirkt sofort: Ein offener Alarm eines Checks, der auf „Nur anzeigen“ oder „Ausblenden“ gestellt
+  wird, endet ohne „Wieder OK“-Nachricht (Ereignis „… wird nicht mehr alarmiert“ bzw. „… ausgeblendet“).
+  Zurück auf „Überwachen“ alarmiert sofort, wenn der Check noch schlecht ist.
+- Die **Erreichbarkeit** lässt sich nicht abwählen; für ein Gerät ganz ohne Alarme gibt es „Keine Alarme“.
+- **Switch:** Alle Ports überwachen, aber Ports dürfen offline gehen – das ist der Standard. Für Ports, deren
+  Ausfall zählt, „Alarm bei Link-Ausfall“ in der SNMP-Konfiguration wählen; unwichtige Ports (z. B.
+  `snmp:if:vlan*`) bei Bedarf ausblenden.
+
+### Wechseldatenträger (USB-Festplatten)
+
+Eine USB-Festplatte, die gewechselt oder nur zeitweise angesteckt wird, ist ein **Wechseldatenträger**: Ist sie
+angesteckt, wird sie überwacht wie jede Festplatte (Belegung, Prognose). Fehlt sie, bleibt sie mit „Nicht
+angesteckt – zuletzt gesehen …“ in der Liste stehen, ohne Werte und **ohne Alarm**. Steckt sie wieder, geht es
+weiter wie zuvor.
+
+- **Automatisch erkannt:** Festplatten am USB-Anschluss (Agent unter Linux und Windows) und Wechsel-Datastores
+  eines Proxmox Backup Servers (ab PBS 3.3). Sie tragen „Wechseldatenträger“ in den Details.
+- **Von Hand:** Auf der Seite einer Festplatte oben „Fest eingebaut“ → **Wechseldatenträger** wählen – oder in der
+  Liste „Verschwunden“ direkt **Wechseldatenträger** anklicken. Ohne diese Einstellung meldet die
+  Dienste-Inventur eine fehlende Festplatte als verschwunden.
+- **Fehlen melden:** Soll eine fehlende Platte doch auffallen (z. B. die Sicherungsplatte, die immer stecken
+  muss), „Wechseldatenträger – Fehlen melden“ wählen: Solange sie fehlt, ist der Check eine Warnung mit Alarm;
+  er endet, sobald sie wieder angesteckt ist.
+
+## Schwellwerte und Alarme
+
+Jeder Check hat einen Zustand: OK, Warnung, Kritisch oder Unbekannt. Gemessene Werte werden mit Schwellwerten
+verglichen; Reihenfolge: Gerät mit Instanz (z. B. `disk.usage:/var`) → Gerät → Profil des Geräts mit Instanz →
+Profil → alle Geräte mit Instanz → alle Geräte → Standard.
+
+Alles dazu steht im Menü **Schwellwerte**:
+
+- **Alle Geräte:** gelten für jedes Gerät, solange weder das Gerät noch sein Profil einen eigenen Wert hat.
+- **Profile:** Schwellwerte für Gruppen von Geräten, z. B. „Server“ und „Clients“ – unabhängig von den Ordnern,
+  also auch über Standorte hinweg. Jedes Gerät hat höchstens ein Profil; zuordnen kannst du es dort („Geräte
+  zuordnen“, mit Suche) oder am Gerät unter Einstellungen („Schwellwert-Profil“). Wird ein Profil gelöscht, folgen
+  seine Geräte wieder den Werten für alle Geräte.
+- **Eigene Werte einzelner Geräte:** listet alle Schwellwerte, die an einem Gerät eingetragen sind. Mit
+  **Übernehmen** verschiebst du einen davon zu allen Geräten oder in ein Profil – das Gerät folgt danach dem
+  gemeinsamen Wert. Auf der Seite eines Checks steht, woher eine Grenze kommt („Gilt aus“).
+
+| Wert | Warnung | Kritisch | Hysterese |
+|---|---|---|---|
+| `cpu.usage` – CPU-Auslastung | ≥ 90 % | ≥ 98 % | 5 Werte in Folge |
+| `mem.usage` – Arbeitsspeicher | ≥ 90 % | ≥ 97 % | 3 Werte in Folge |
+| `disk.usage` – Festplatte | ≥ 85 % | ≥ 95 % | sofort |
+| `storage.usage` – Proxmox-Speicher | ≥ 85 % | ≥ 95 % | sofort |
+| `ping.loss` – Paketverlust | ≥ 20 % | 100 % | 2 Werte in Folge |
+| `http.time` – Antwortzeit | ≥ 5000 ms | ≥ 15000 ms | 2 Werte in Folge |
+| `cert.days` – Zertifikat gültig | ≤ 21 Tage | ≤ 7 Tage | sofort |
+| `ups.battery` – USV-Akku | ≤ 50 % | ≤ 20 % | sofort |
+| `ups.runtime` – USV-Restlaufzeit | ≤ 10 min | ≤ 5 min | sofort |
+| `printer.toner` – Toner | ≤ 10 % | ≤ 2 % | sofort |
+| `poe.usage` – PoE-Budget eines Switches | ≥ 85 % | ≥ 95 % | sofort |
+| `updates.security` – Sicherheitsupdates | ≥ 1 | – | sofort |
+
+- **Vorschau:** Unter jedem Schwellwert (Menü **Schwellwerte** und am Gerät unter Einstellungen) zeigt ein
+  Diagramm den Verlauf des Messwerts – global die höchsten (bei „unterhalb“ die niedrigsten) 8 Messreihen aller
+  Geräte, am Gerät die eigenen – mit den eingetragenen Grenzen als Linien und farbigen Bereichen. Darunter steht,
+  welche Messreihe im Zeitraum (24 Stunden, 7 oder 30 Tage) Warnung oder Kritisch erreicht hätte. Sind beide
+  Felder leer, ist der geltende Standard eingezeichnet. Den Messwert wählst du in einer Liste mit Suche.
+- **Hysterese:** Ein Schwellwert schlägt erst nach der angegebenen Zahl schlechter Werte in Folge an; zurück auf
+  OK geht es sofort. Zustände der Geräte selbst (Dienst gestoppt, VM aus, Port down) gelten sofort.
+- **Erreichbarkeit:** Schlägt die Abfrage zweimal in Folge fehl, ist das Gerät kritisch. Ein Agent gilt als
+  ausgefallen, wenn er sich `max(3 × Intervall, 180 s)` nicht meldet.
+- **Alarme:** Wird ein Check Warnung oder Kritisch, öffnet sich ein Alarm mit Benachrichtigung; steigt er auf
+  Kritisch, kommt eine weitere. Zurück auf OK schließt den Alarm („Wieder OK“). Offene, nicht quittierte Alarme
+  können alle N Stunden erneut melden (Menü Schwellwerte → Benachrichtigung). Quittieren geht in der Übersicht, unter
+  *Alarme*, auf der Seite eines Checks und direkt auf der Geräteseite (Haken neben dem Auge, in Kacheln und Liste):
+  bis es schlimmer wird oder für eine Zeit (1 Tag, 1 Woche, 30 Tage, bis Datum und Uhrzeit), mit Notiz. Läuft die
+  Zeit ab, ist der Alarm wieder offen und meldet sich; wird es vorher schlimmer (Warnung → Kritisch), sofort.
+- **Wartung:** Am Gerät „Wartung“ starten (Dauer oder bis Zeitpunkt, mit Notiz) – bis dahin keine neuen Alarme und
+  keine Benachrichtigungen, die Werte werden weiter aufgezeichnet. Schon offene Alarme bleiben bestehen, samt
+  Quittierung, und laufen nach der Wartung weiter; was in der Wartung wieder in Ordnung kommt, endet ohne
+  Benachrichtigung. „Keine Alarme“ am Gerät schaltet sie dauerhaft ab und beendet die offenen.
+
+## Benachrichtigungen
+
+Unter **Einstellungen → Benachrichtigungen**, mit „Melden ab“ (alles inkl. „Wieder OK“, Warnungen oder nur
+kritische Alarme) und „Testnachricht senden“:
+
+- **E-Mail** über SMTP (STARTTLS, TLS oder unverschlüsselt).
+- **Telegram:** Bot bei @BotFather anlegen (`/newbot`), dem Bot schreiben oder ihn in die Gruppe aufnehmen, dann
+  „Chat-ID ermitteln“.
+- **ntfy**, **Gotify** oder **Webhook (JSON)** mit URL und optionalem Token.
+
+**Erst nach einer Wartezeit benachrichtigen** (Menü **Schwellwerte** → „Benachrichtigen erst nach (Min.)“): Ein
+Alarm erscheint sofort auf der Übersicht und unter Alarme, die Nachricht geht aber erst raus, wenn er nach dieser
+Zeit noch offen ist – dann mit dem Zustand, den er da hat. Ist das Problem vorher behoben (z. B. ein kurzer
+Neustart) oder der Alarm quittiert, kommt gar keine Nachricht, auch kein „Wieder OK“. 0 = sofort (Standard).
+Dort steht auch „Erneut benachrichtigen nach (Std.)“.
+
+**Benachrichtigungsregeln** (darunter): Ohne Regel geht jeder Alarm an alle eingeschalteten Wege. Mit Regeln
+entscheiden nur sie – je Regel:
+
+- **Wofür:** Geräte und Ordner (leer = alle), Art der Alarme (Erreichbarkeit, Checks, Updates,
+  Systemprotokolle) und ab Warnung oder nur kritisch.
+- **Wohin:** E-Mail (eigene Empfänger oder die oben), Telegram, Push; Erinnerung alle N Minuten, solange
+  niemand quittiert.
+- **Eskalation:** nach N Minuten ohne Quittung einmal zusätzlich an andere Empfänger (z. B. den Chef).
+- **Ruhezeit:** z. B. 22–7 Uhr an Werktagen. Meldungen werden zurückgehalten; am Ende kommt eine Zusammenfassung
+  mit allen Alarmen der Nacht, dem Grund und ob sie schon wieder behoben sind. Kritische Alarme auf Wunsch trotzdem sofort.
+  Alarme, die innerhalb der Benachrichtigungs-Verzögerung wieder weg waren, fehlen auch in der Zusammenfassung.
+
+**Diagramm in der Mail:** Geht es um einen Messwert (CPU, Arbeitsspeicher, Netzwerk, IO-Wartezeit, Festplatte …),
+zeigt die Mail seinen Verlauf mit den Schwellwerten und dem markierten Alarm, auch bei „Wieder OK“ und in der
+Zusammenfassung der Ruhezeit. Telegram bekommt das Diagramm als Bild.
+
+Wer über mehrere Regeln dran ist, bekommt jede Meldung nur einmal. Systemmeldungen gehen immer an alle Wege.
+
+## Statusseiten
+
+Unter **Statusseiten** entstehen öffentliche Seiten für die Kunden: oben der Gesamtzustand („Alle Dienste
+betriebsbereit“, „Einzelne Dienste eingeschränkt“, „Störung …“, „Wartungsarbeiten laufen“), darunter die
+**Dienste** mit ihrem Zustand, dem Verlauf als Balken und der Verfügbarkeit, dann die anstehende **Wartung**. Die
+Seite aktualisiert sich jede Minute.
+
+- **Zeitraum:** je Seite wählbar – letzte Stunde (ein Balken je 2 Minuten), letzte 24 Stunden (je 30 Minuten) oder
+  letzte 30 Tage (je Tag). Er gilt für den Verlauf und die Verfügbarkeit.
+- **Mehrere Seiten** (höchstens 10), z. B. eine für die letzten 24 Stunden und eine für die letzten 30 Tage: „Neue
+  Statusseite“ legt eine leere Seite an oder kopiert Dienste und Texte einer vorhandenen. Jede Seite hat ihren eigenen
+  Link und ist danach eigenständig; angekündigte Wartungsfenster stehen auf allen.
+
+- **Dienste** fasst du aus Geräten und Ordnern zusammen (z. B. „Dateiablage“ = fs01 + NAS). Auf der Seite stehen nur
+  Name und Beschreibung des Dienstes – nie Gerätenamen, Adressen, Checks oder Meldungen.
+- **Nur ausgewählte Checks:** Statt ganzer Geräte zählen nur bestimmte Checks oder ganze Check-Gruppen, z. B. für
+  „Windows-Anmeldung“ nur die Gruppe „Active Directory“ der Domänencontroller – ein voller Datenträger oder ein
+  Ereignis im Protokoll stört dann nicht. Eine ganze Gruppe nimmt später neue Checks mit. Ist ein Gerät nicht
+  erreichbar, zählen seine Checks als ausgefallen.
+- **Vorlagen** legen fertige Dienste an:
+  - **Internet:** legt (falls noch nicht vorhanden) das Gerät „Internet“ an – Ping zu 1.1.1.1 und 8.8.8.8, eine
+    DNS-Auflösung und die Microsoft-Testseite. Fällt alles aus, ist es eine Störung, fällt ein Teil aus „Teilweise
+    gestört“.
+  - **Webseite:** fragt nach der Adresse und legt ein Gerät mit HTTPS-Prüfung und Domain-Ablauf an (oder nutzt ein
+    vorhandenes); für den Dienst zählt die HTTPS-Prüfung.
+  - **Windows-Anmeldung:** alle Domänencontroller (Agent), nur ihre Active-Directory-Checks.
+  - **Microsoft 365:** der Microsoft-Dienststatus der Mandanten.
+  - **Drucken:** die per SNMP überwachten Drucker (nur Erreichbarkeit).
+- **Als gestört zeigen bei:** „Nur Ausfälle“ (Standard) – ein Gerät ist nicht erreichbar oder sein Agent schweigt (bei Netzwerk-Checks:
+  ein kritischer Check);
+  fehlen nur einige Geräte (oder ausgewählte Checks), heißt es „Teilweise gestört“ – im Verlauf gelb, nur ein
+  vollständiger Ausfall ist rot und zählt gegen die Verfügbarkeit. „Alle Probleme“ – jeder kritische Alarm ist eine
+  Störung, jede Warnung eine Einschränkung (auch ein gestoppter Dienst oder eine gestörte AD-Replikation).
+- **Wartung:** Ein Gerät in Wartung zeigt „Wartungsarbeiten“. Wartungsfenster mit „Auf der Statusseite ankündigen“
+  stehen dort ab 14 Tage vorher mit Name, Notiz, Zeit und den betroffenen Diensten.
+- **Hinweis:** ein freier Text (Hinweis, Einschränkung oder Störung) oben auf der Seite, z. B. „Der Internetanbieter
+  hat eine Störung, wir sind dran“ – bis du ihn wieder leerst.
+- **Link:** `https://<server>/status/<geheimer Teil>`; wer ihn kennt, sieht die Seite ohne Anmeldung. „Neuer Link“
+  macht den alten ungültig. Ausgeschaltet zeigt der Link nichts an. Suchmaschinen werden ausgeschlossen.
+
+Soll nur die Statusseite aus dem Internet erreichbar sein, gibt der Reverse Proxy `/status/`, `/api/status/` und die
+statischen Dateien (`/status.js`, `/style.css`, `/theme.js`, `/logo.svg`, `/fonts/`) frei und den Rest (Anmeldung,
+Agents) nur intern.
+
+## Sicherungen (Übersicht)
+
+Sicherungen haben einen eigenen Menüpunkt und stehen nicht bei den Geräten: Die Seite **Sicherungen** fasst alles
+zusammen. Oben stehen die **Jobs** – die Sicherungsjobs von Proxmox VE (Rechenzentrum → Backup), die Veeam-Jobs und
+die Sync-, Prune-, Verify- und Garbage-Collection-Jobs der Proxmox Backup Server – mit dem Ergebnis des letzten
+Laufs und den letzten 10 Läufen als Balken wie bei einem Uptime-Monitor (grün erfolgreich, gelb mit Warnungen, rot
+fehlgeschlagen; die Maus zeigt Zeit, Dauer und Ergebnis). Ein Klick auf einen Balken öffnet den Lauf: Beginn, Ende,
+Dauer und Ergebnis, bei Proxmox dazu jeder gesicherte Gast mit Knoten, Dauer und – wenn er fehlschlug – der
+Fehlermeldung aus dem Aufgabenprotokoll (fehlgeschlagene zuerst). Proxmox ordnet die vzdump-Aufgaben der letzten 35 Tage
+ihrem Job zu (ab PVE 8.2 über die Job-ID im Protokoll, sonst über Speicher und Gästeauswahl); ein Lauf über mehrere
+Knoten zählt einmal, „Jetzt sichern“ eines einzelnen Gasts zählt nicht. Darunter stehen die letzte Sicherung jedes
+Proxmox-Gasts, die vzdump-Aufgaben,
+die Gruppen und Verifizierung der Proxmox Backup Server und die Windows-Regeln
+„Windows-Server-Sicherung“ und „Veeam-Sicherung“ – mit Zustand, letzter Sicherung, Ergebnis, Ziel, Größe und nächstem
+Lauf, Handlungsbedarf zuerst. Darunter stehen die Sicherungsziele (Veeam-Repositories, PBS-Datastores) mit ihrer
+Belegung und die Backup-Server (die auch unter „Geräte“ stehen, dort mit dem Zustand ihrer Sicherungen). Wie Updates und Systemprotokolle lösen Sicherungen
+Alarme aus (in den Benachrichtigungsregeln als Art „Sicherungen“), färben aber weder das Gerät noch die Übersicht;
+ein Alarm (in der Alarmliste und im Link der Benachrichtigung) führt auf die Seite des Checks, von dort zurück hierher.
+
+## Updates überwachen oder nicht
+
+Die Seite *Updates* zeigt den Stand aller Windows- und Linux-Rechner mit Agent und der Proxmox-Knoten. Kümmert sich
+schon ein **Patch-Management** darum, schaltest du sie dort unter „Überwachung einstellen“ aus – getrennt für Windows,
+Linux und Proxmox-Knoten (Standard: alle an):
+
+- Die Update-Checks verschwinden überall, offene Alarme dazu enden ohne Benachrichtigung. Das gilt auch für „Neustart
+  erforderlich“ und fehlgeschlagene Updates.
+- Agents suchen dann nicht mehr nach Updates (ab dieser Version des Agents).
+- Wieder eingeschaltet, erscheinen die Checks mit der nächsten Meldung bzw. Abfrage.
+- Firmware-Updates von Firewalls und UniFi-Geräten sind davon nicht betroffen.
+
+Nur einzelne Rechner ausnehmen: unter *Updates* den Rechner öffnen und oben „Überwachen“ auf „Ausblenden“ stellen.
+
+## Speicherprognose
+
+Für jede Festplatte (Agent), jeden Proxmox-Speicher, ZFS-Pool, jedes Veeam-Repository und jeden
+Proxmox-Backup-Server-Datastore berechnet der Server
+stündlich aus dem Verlauf der letzten 14 Tage, wie schnell der Speicher wächst, und daraus, **in wie vielen Tagen er
+voll ist** (Messwert `forecast.days`). Unter 30 Tagen gibt es eine Warnung, unter 7 Tagen einen kritischen Alarm –
+lange bevor die 85-%-Grenze greift. Eine einmalige Bereinigung (Belegung fällt um mehr als 3 Prozentpunkte) startet den
+Trend neu; gebraucht werden mindestens zwei Tage Verlauf danach. Wird regelmäßig aufgeräumt (mindestens zweimal in
+28 Tagen, z. B. Garbage Collection und Prune eines Backup-Datastores: die Belegung steigt und fällt im Sägezahn), zählt
+nicht der letzte Anstieg, sondern ob der Stand vor jedem Aufräumen steigt. Jeder Tag zählt gleich viel, auch wenn ein
+Wechseldatenträger an manchen Tagen nur einmal Werte liefert. Stabiler oder schrumpfender Speicher und Prognosen über
+ein Jahr erscheinen nicht. Die Karte zeigt „voll in N Tagen“, die Fakten „Voll voraussichtlich“ und „Zuwachs“, die
+Seite **Ablaufdaten** listet allen Speicher, der in den nächsten 90 Tagen voll ist. Auf der Seite des Checks setzt
+eine gestrichelte Linie die Belegung als Prognose fort (bis zur Hälfte des gewählten Zeitraums in die Zukunft).
+
+## Netzwerk-Scan
+
+Unter **Netzwerk-Scan** durchsucht der Server Netze nach Geräten, die noch nicht überwacht werden. Vorgeschlagen sind
+die /24-Netze, in denen schon überwachte Geräte und Agents liegen – läuft der Server im Container, ist sein eigenes Netz
+meist nicht das des Kunden. Je Zeile ein Netz (`192.168.1.0/24`, höchstens /22), ein Bereich
+(`192.168.1.10-192.168.1.50`) oder eine Adresse; zusammen höchstens 4096 Adressen.
+
+Gesucht wird nur lesend: Ping, die Ports der bekannten Dienste (SSH, DNS, HTTP(S), SMB, IPP, SQL Server, RDP, NUT,
+Synology, WinRM, Proxmox VE und Backup Server, UniFi, JetDirect, Veeam), SNMP v2c mit der angegebenen Community
+(meist `public`), Titel und Zertifikat von Weboberflächen und der Redfish-Einstieg von Management-Controllern. Ein
+/24-Netz dauert etwa eine Minute; das Ergebnis bleibt gespeichert.
+
+Jedes gefundene Gerät bekommt eine Einordnung und einen Vorschlag:
+
+| Gefunden | Vorschlag |
+|---|---|
+| Proxmox VE (8006), Proxmox Backup Server (8007), Veeam (9419), NUT (3493) | als passendes Gerät hinzufügen |
+| iDRAC, iLO, XCC (Redfish) | als Server-Hardware hinzufügen |
+| Drucker, USV, NAS, Switches, UniFi, Firewalls mit SNMP | als SNMP-Gerät mit passendem Profil |
+| Drucker oder Synology ohne SNMP | SNMP am Gerät einschalten, dann hinzufügen |
+| Windows (SMB, RDP, WinRM, SQL Server), Linux (SSH) | PK95-Agent installieren |
+| nur Weboberfläche oder nur Ping | Netzwerk-Checks (Ping, Weboberfläche) |
+
+„Hinzufügen“ öffnet den Dialog mit Name, Adresse und Port (SNMP-Profil, Web-Check) vorausgefüllt. Was schon überwacht
+wird – über die Adresse eines Geräts, die Adressen eines Agents oder einen Ping-Check –, steht unter „Bereits
+überwacht“; Unwichtiges lässt sich ignorieren.

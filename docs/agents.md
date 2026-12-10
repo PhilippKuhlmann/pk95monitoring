@@ -1,0 +1,191 @@
+[← Zurück zur Übersicht](../README.md)
+
+# Agent für Linux und Windows
+
+Installation des PK95-Agents und was er von selbst erkennt: Active Directory, Hyper-V, SQL Server, Docker und Podman.
+
+- [Active Directory](#active-directory)
+- [Hyper-V](#hyper-v)
+- [SQL Server](#sql-server)
+- [Docker und Podman](#docker-und-podman)
+- [Agent und API kombinieren](#agent-und-api-kombinieren)
+- [Zwei Geräte zusammenführen (z. B. UniFi-Konsole und SNMP)](#zwei-geräte-zusammenführen-z-b-unifi-konsole-und-snmp)
+
+Die Seite **Agents** zeigt die fertigen Befehle mit Anmeldeschlüssel, Fingerabdruck und SHA-256-Prüfsummen. Das
+Skript lädt den Agent vom Server, prüft die Prüfsumme, meldet ihn an und richtet den Dienst ein. Nach etwa einer
+Minute steht der Server in der Liste.
+
+**Linux** (Debian, Ubuntu, RHEL-Familie, Proxmox-Hosts …; amd64 und arm64, systemd) als root oder mit sudo:
+
+```bash
+curl -fsSL -k --pinnedpubkey 'sha256//…' 'https://monitor.example.de:8443/agent/install.sh' | $(command -v sudo) bash -s -- --key '…' --fingerprint … --sha256-amd64 … --sha256-arm64 …
+```
+
+Mit dem selbst erzeugten Zertifikat lädt curl das Skript nur von genau diesem Server (`--pinnedpubkey`), das
+Skript prüft den Agent per SHA-256, und der Agent pinnt den Fingerabdruck. Mit einem CA-Zertifikat (z. B. hinter
+Caddy) fallen `-k`, `--pinnedpubkey` und `--fingerprint` weg.
+
+**Windows** (Server 2016 und neuer, Windows 10/11; 64 Bit) in einer Eingabeaufforderung oder PowerShell „Als
+Administrator“:
+
+```bat
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; [Net.ServicePointManager]::ServerCertificateValidationCallback={ … -eq '…' }; & ([scriptblock]::Create((New-Object Net.WebClient).DownloadString('https://monitor.example.de:8443/agent/install.ps1'))) -Key '…' -Fingerprint '…' -Sha256 '…'"
+```
+
+Der Rückruf akzeptiert nur das Zertifikat mit dem angezeigten Fingerabdruck; mit einem CA-Zertifikat entfällt er
+samt `-Fingerprint`.
+
+**Von Hand:** Datei unter **Agents → Agent-Dateien** laden (oder aus dem GitHub-Release) und
+
+```bash
+pk95agent install --server https://monitor.example.de:8443 --key SCHLÜSSEL --fingerprint SHA256
+```
+
+| Befehl | |
+|---|---|
+| `pk95agent install --server URL --key SCHLÜSSEL [--fingerprint SHA256] [--insecure] [--device GERÄTE-ID [--node KNOTEN]]` | anmelden, Konfiguration schreiben, Dienst einrichten und starten; mit `--device` einem vorhandenen Gerät zuordnen (siehe unten) |
+| `pk95agent uninstall` | Dienst, Konfiguration und Zwischenspeicher entfernen (unter Linux auch das Programm) |
+| `pk95agent once` | einen Bericht erfassen und als JSON ausgeben (Fehlersuche) |
+| `pk95agent run` | im Vordergrund laufen (so startet ihn auch der Dienst) |
+| `pk95agent version` | Version anzeigen |
+
+Alle Befehle verstehen `--config PFAD` (Standard: die Konfigurationsdatei unten).
+
+- Programm: `/usr/local/bin/pk95agent` bzw. `C:\Program Files\PK95Agent\pk95agent.exe`
+- Konfiguration: `/etc/pk95agent/agent.json` bzw. `C:\ProgramData\PK95Agent\agent.json`
+- Der Agent prüft das Server-Zertifikat anhand des Fingerabdrucks – auch wenn es selbst signiert ist; ohne
+  Fingerabdruck (CA-Zertifikat) über die Zertifizierungsstellen des Systems.
+- Welche Dienste laufen müssen, Intervall und Schwellwerte stellst du auf der Seite des Servers ein; der Agent
+  holt sich die Einstellungen mit jeder Meldung.
+- **Updates:** Mit „Agents automatisch aktualisieren“ (Einstellungen → Agents, Standard an) ersetzen sich ältere Agents selbst
+  durch die Version des Servers – nach Prüfung der SHA-256-Prüfsumme.
+- Ein neuer Anmeldeschlüssel (Agents → „Neu erzeugen“) sperrt nur neue Installationen; angemeldete Agents haben
+  eigene Zugangsdaten.
+
+## Active Directory
+
+Läuft der Agent auf einem Domänencontroller, überwacht er Active Directory von selbst – ohne Einstellung und ohne
+eigene Anmeldung (alle fünf Minuten über das PowerShell-Modul ActiveDirectory; andere Server fragt er nur alle sechs
+Stunden, ob sie inzwischen DC sind):
+
+- **Domänencontroller:** Domäne, Standort, globaler Katalog, Funktionsebenen und die FSMO-Rollen dieses DCs.
+- **Replikation:** je Partner-DC ein Check über alle Partitionen – fehlgeschlagene Versuche mit Fehlertext (z. B.
+  „1722: RPC-Server nicht verfügbar“) sind eine Warnung, überschrittene Tombstone-Lebensdauer ist kritisch; das Alter
+  der letzten erfolgreichen Replikation (`ad.repl_age`) warnt ab 12 und ist ab 24 Stunden kritisch.
+- **SYSVOL:** DFSR-Zustand (Fehler = kritisch) und die Freigaben SYSVOL und NETLOGON; SYSVOL noch per FRS = Warnung.
+- **AD-Dienste:** NTDS, Netlogon, KDC, DNS-Server (wenn installiert), DFS-Replikation und Zeitgeber müssen laufen;
+  die AD-Webdienste nur als Warnung.
+- **Zeit:** Abweichung zum PDC-Emulator (`ad.time_offset`, Warnung ab 60 Sekunden, kritisch ab 4 Minuten – ab 5 Minuten
+  schlägt Kerberos fehl); auf dem PDC-Emulator selbst, ob er eine echte Zeitquelle hat statt der eigenen Uhr.
+
+## Hyper-V
+
+Läuft der Agent auf einem Hyper-V-Host, überwacht er dessen VMs von selbst – ohne Einstellung (alle zwei Minuten,
+über die Hyper-V-PowerShell; Hosts ohne Hyper-V fragt er nur alle sechs Stunden):
+
+- **VMs:** je VM ein Check mit CPU, Arbeitsspeicher (Bedarf / zugewiesen) und Laufzeit. Eine VM, die mit dem Host
+  startet (automatische Startaktion „immer“ oder „wenn sie lief“), aber aus ist, ist kritisch; ohne automatischen
+  Start bleibt eine ausgeschaltete VM OK. Angehalten (meist voller Datenträger) = kritisch, verlorener Heartbeat
+  (Gast hängt) = Warnung. Replikat-VMs auf dem Replikatserver sind aus und bleiben OK.
+- **Prüfpunkte:** Alter des ältesten Prüfpunkts (`checkpoint.age`, Warnung ab 7, kritisch ab 30 Tagen) – vergessene
+  Prüfpunkte lassen die Differenzdatei wachsen, bis der Datenträger voll ist.
+- **Replikation (Hyper-V-Replikat):** je replizierter VM die Integrität, wie Hyper-V sie bewertet (Warnung /
+  Kritisch), mit Replikatserver, Intervall und letzter Übertragung. Angehalten, nicht gestartet, Failover oder
+  nötige neue Synchronisierung = Warnung. Meldet Hyper-V „Normal“, obwohl nichts mehr übertragen wird, warnt der
+  Check nach vier ausgelassenen Intervallen (mindestens einer Stunde) und ist nach 24 Stunden kritisch – nur bei
+  laufenden VMs; auf dem Replikatserver gibt es nach 24 Stunden eine Warnung.
+
+Einzelne VMs schaltest du wie jeden Check mit einer Check-Regel ab oder auf „nur anzeigen“ (`hv:vm:<VM-ID>`,
+alle mit `hv:vm:*`). VMs erscheinen und verschwinden ohne Dienste-Inventur, weil sie im Cluster oder bei einem
+Replikat-Failover den Host wechseln.
+
+## SQL Server
+
+Läuft auf einem Windows-Server Microsoft SQL Server, überwacht der Agent alle Instanzen von selbst (alle fünf
+Minuten; Server ohne SQL Server fragt er nur alle sechs Stunden). Er meldet sich lokal mit Windows-Anmeldung als
+**NT-AUTORITÄT\SYSTEM** an. Seit SQL Server 2012 hat dieses Konto dort keine Rechte – einmalig im SQL Server
+Management Studio (oder per `sqlcmd -S .\INSTANZ -E`) Leserechte vergeben:
+
+```sql
+USE master;
+IF SUSER_ID(N'NT AUTHORITY\SYSTEM') IS NULL CREATE LOGIN [NT AUTHORITY\SYSTEM] FROM WINDOWS;
+GRANT VIEW SERVER STATE TO [NT AUTHORITY\SYSTEM];
+GRANT VIEW ANY DEFINITION TO [NT AUTHORITY\SYSTEM];
+USE msdb;
+IF USER_ID(N'NT AUTHORITY\SYSTEM') IS NULL CREATE USER [NT AUTHORITY\SYSTEM] FOR LOGIN [NT AUTHORITY\SYSTEM];
+ALTER ROLE db_datareader ADD MEMBER [NT AUTHORITY\SYSTEM];
+ALTER ROLE SQLAgentReaderRole ADD MEMBER [NT AUTHORITY\SYSTEM];
+```
+
+Fehlen die Rechte, sagt es der Check der Instanz und zeigt das T-SQL in seinen Fakten.
+
+- **Instanz:** Version (Jahr, Edition, CU), Dienst und SQL-Server-Agent. Beendet, obwohl automatisch = kritisch;
+  Agent beendet = Warnung (geplante Aufträge laufen nicht); Version ohne Support von Microsoft (z. B. 2014, 2016) =
+  Warnung.
+- **Datenbanken:** Zustand (offline / Wiederherstellung = Warnung, SUSPECT, RECOVERY_PENDING, Notfallmodus =
+  kritisch), Größe von Daten und Log, Alter der letzten Voll- oder Differenzsicherung (`backup.age`, Warnung ab 30,
+  kritisch ab 54 Stunden; nie gesichert = Warnung). Im Wiederherstellungsmodell „Vollständig“ das Alter der letzten
+  Protokollsicherung (`mssql.log_backup_age`, Warnung ab 24, kritisch ab 72 Stunden) – ohne Protokollsicherung wächst
+  das Log unbegrenzt (Warnung). **SQL Server Express:** Belegung der 10-GB-Grenze (`mssql.express_usage`, Warnung ab
+  80, kritisch ab 95 %). Systemdatenbanken ohne Sicherung warnen nicht, `model` wird nie geprüft.
+- **SQL-Agent-Aufträge:** je aktivem Auftrag der letzte Lauf – fehlgeschlagen = kritisch (mit Meldung),
+  abgebrochen oder in Wiederholung = Warnung.
+
+Sicherungen mit Veeam (anwendungsgesteuert) oder einem Wartungsplan stehen in msdb und zählen. Einzelne Datenbanken
+oder Aufträge schaltest du mit einer Check-Regel ab (`mssql:db:<instanz>/<datenbank>`, `mssql:job:*`).
+
+## Docker und Podman
+
+Läuft auf einem Linux-Server Docker (oder Podman mit seinem Docker-kompatiblen Socket), überwacht der Agent alle
+Container von selbst – ohne Einstellung, jede Minute über den lokalen Socket (`/var/run/docker.sock`,
+`/run/podman/podman.sock` oder `DOCKER_HOST=unix://…`). Er liest nur, er startet und ändert nichts.
+
+- **Docker:** Version und wie viele Container laufen. Antwortet der Socket nicht mehr (Docker-Dienst gestoppt), ist
+  das kritisch; die bekannten Container bleiben dann als „unbekannt“ stehen, ihre Alarme offen.
+- **Container:** je Container ein Check mit CPU (100 % = alle Kerne des Hosts bzw. das CPU-Limit), Arbeitsspeicher
+  (ohne freigebbaren Cache, wie `docker stats`; Anteil am Limit oder am RAM des Hosts), Netzwerk und Laufzeit.
+  Kritisch sind: Healthcheck schlägt fehl (mit der letzten Ausgabe), Neustartschleife („restarting“), und ein
+  gestoppter Container, der laufen müsste – Neustart-Richtlinie „always“ oder „unless-stopped“, oder mit Fehlercode
+  beendet bei „on-failure“ und in Compose-Projekten. Vom Kernel wegen vollem Speicher beendet (OOM) steht dabei.
+  Angehalten (pausiert) = Warnung. Einmal-Container (`docker run` ohne Neustart-Richtlinie, `docker compose run`)
+  dürfen beendet sein und bleiben OK.
+- **Neustarts:** automatische Neustarts der letzten Stunde (`docker.restarts`, Warnung ab 1, kritisch ab 5) – jeder
+  ist ein Absturz; ein `docker restart` von Hand zählt nicht.
+
+Die Checks heißen `docker:ct:<Containername>`, damit sie bleiben, wenn Compose einen Container neu erstellt. Neue
+Container erscheinen in der Dienste-Inventur, entfernte als verschwunden. Einzelne Container schaltest du mit einer
+Check-Regel ab oder auf „nur anzeigen“ (`docker:ct:<name>`, alle eines Projekts z. B. mit `docker:ct:paperless-*`).
+Der Agent läuft als root und darf den Socket daher lesen.
+
+## Agent und API kombinieren
+
+Ein Server, der schon per API oder SNMP überwacht wird – z. B. ein Knoten des Proxmox-Clusters –, kann
+zusätzlich den Agent bekommen. Dann bleibt es **ein Gerät**: Die Agent-Daten (Festplatten, Dienste, systemd,
+Updates …) ergänzen die API-Daten. Bei einem Proxmox-Cluster gehört jeder Agent zu einem Knoten. Das geht für alle
+Gerätearten (Proxmox, SNMP, Netzwerk-Checks).
+
+- **Neu installieren:** Am Gerät „Anhängen“ → „Agent neu installieren“ (bei Proxmox den Knoten wählen). Der
+  angezeigte Befehl enthält zusätzlich `--device <Geräte-ID> --node <Knoten>` (Windows: `-Device … -Node …`);
+  der Agent wird bei der Anmeldung gleich zugeordnet. Ohne `--node` nimmt der Server bei Proxmox den Knoten mit
+  dem Namen des Hosts (Kurzname, ohne Groß-/Kleinschreibung).
+- **Vorhandenen Agent zuordnen:** „Anhängen“ → „Vorhandenen Agent zuordnen“. Passt der Hostname oder eine
+  IP-Adresse eines Agents zu einem Gerät oder Proxmox-Knoten, schlägt die Seite des Agents die Zuordnung vor
+  („Gehört dieser Server zu …?“).
+- **Anzeige:** Gerät und Agent sind ein Gerät. Listen und Übersicht zeigen nur das Gerät mit der Kennzeichnung der
+  Quellen („API + Agent“); sein Zustand ist der schlechteste aus beiden. Auf der Geräteseite stehen die Checks des
+  Agents in derselben Liste wie die des Geräts – mit denselben Zählern, Filtern, Quittieren und Überwachungs-Einstellungen;
+  oben beim Namen steht „API + Agent“ mit einem Link zum Agent. Bei einem Cluster tragen die Checks des Agents den
+  Knoten im Namen („pve1 · CPU“), die Meldung nennt ihn („pve1: …“) und Alarme heißen „Proxmox-Cluster / pve1“; heißt
+  der Knoten wie das Gerät (ein einzelner Host), fällt der Zusatz weg. Einstellungen, Schwellwerte und Regeln der
+  Agent-Checks gelten weiter für den Agent; seine eigene Seite erreicht man über den Link oben.
+- **Lösen:** Auf der Seite des Agents „Lösen“ – er ist dann wieder ein eigenes Gerät. Wird das Gerät gelöscht,
+  werden seine Agents ebenfalls eigenständig.
+
+## Zwei Geräte zusammenführen (z. B. UniFi-Konsole und SNMP)
+
+Wird dasselbe Gerät auf zwei Wegen überwacht – etwa eine Dream Machine als UniFi-Konsole **und** per SNMP, oder ein
+Server-Controller per Redfish und SNMP –, lässt sich das eine an das andere anhängen: am Hauptgerät „Anhängen“ →
+„Anderes Gerät anhängen“. Danach steht in den Listen nur noch das Hauptgerät (Zustand aus beiden), das angehängte
+behält seine Seite, Checks und Alarme („UDM Pro / UDM SNMP“) und lässt sich dort wieder „Lösen“. Haben ein SNMP- oder
+Netzwerk-Gerät und ein anderes Gerät dieselbe Adresse, schlägt die Seite des SNMP-Geräts die Zuordnung vor. Es gibt
+eine Ebene: An ein angehängtes Gerät hängt man nichts weiter; Backup-Server und Microsoft 365 bleiben eigenständig.

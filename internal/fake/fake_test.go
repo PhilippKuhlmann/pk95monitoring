@@ -37,6 +37,10 @@ func TestDemoAttachedAgent(t *testing.T) {
 		if _, err := c.PollNow(context.Background(), "demo-pve"); err != nil {
 			t.Fatal(err)
 		}
+		// the simulated firewall has a new port and certificate on every start
+		if st, err := c.PollNow(context.Background(), "demo-opnsense"); err != nil || st.Error != "" {
+			t.Errorf("demo firewall: %v %s", err, st.Error)
+		}
 		found := false
 		for _, cs := range c.Status("demo-pve").Checks {
 			if cs.Key == "pve:node:pve1" {

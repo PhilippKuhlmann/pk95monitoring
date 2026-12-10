@@ -1,0 +1,218 @@
+[← Zurück zur Übersicht](../README.md)
+
+# Installation und Betrieb
+
+Docker, mehrere Kunden auf einem Host, Reverse Proxy, Anmeldung, Umgebungsvariablen, Sicherung, Update und Sicherheit.
+
+- [Schnellstart (Docker)](#schnellstart-docker)
+- [Ein Container je Kunde](#ein-container-je-kunde)
+- [Hinter einem Reverse Proxy (empfohlen mit eigenem Zertifikat)](#hinter-einem-reverse-proxy-empfohlen-mit-eigenem-zertifikat)
+- [Umgebungsvariablen](#umgebungsvariablen)
+- [Anmeldung mit Passkey](#anmeldung-mit-passkey)
+- [Sicherung und Update](#sicherung-und-update)
+- [Sicherheit](#sicherheit)
+
+## Schnellstart (Docker)
+
+Voraussetzung: Docker mit Compose-Plugin auf einem Linux-Host (amd64 oder arm64), der die zu überwachenden Geräte
+erreicht.
+
+```bash
+mkdir pk95monitoring && cd pk95monitoring
+curl -fsSLO https://raw.githubusercontent.com/PhilippKuhlmann/pk95monitoring/main/docker-compose.yml
+# PK95MON_INSTANCE (Kundenname) in docker-compose.yml anpassen
+docker compose up -d
+docker compose logs pk95monitoring      # Einrichtungscode
+```
+
+1. `https://<host>:8443` öffnen (selbst signiertes Zertifikat), Einrichtungscode eingeben, Konto anlegen.
+   Der Code steht im Log (Zeile `setup code: …`) und in `/data/setup-code`
+   (`docker compose exec pk95monitoring cat /data/setup-code`).
+2. **Geräte → Gerät hinzufügen:** Proxmox VE, SNMP-Gerät oder Netzwerk-Checks.
+3. **Agents:** Befehl kopieren und auf den Linux- und Windows-Servern ausführen.
+4. **Einstellungen:** Benachrichtigungen, Schwellwerte, bei Bedarf API-Token und Zentrale.
+
+Das Image läuft als Benutzer `10001:10001`. Das benannte Volume aus der `docker-compose.yml` übernimmt die
+Rechte von `/data` automatisch. Wer stattdessen ein Verzeichnis einbindet (`./data:/data`), legt es vorher an:
+`mkdir -p data && sudo chown 10001:10001 data`.
+
+Ping-Checks laufen ohne Root-Rechte über ICMP-Sockets; dafür setzt die Compose-Datei
+`net.ipv4.ping_group_range: "0 65535"`. Der Bereich deckt alle Gruppen im Container ab und funktioniert auch in
+einem unprivilegierten LXC-Container (z. B. Docker in einem Proxmox-Container): Dort sind nur 65536 IDs
+zugeordnet, der größere Bereich `"0 2147483647"` lässt sich nicht setzen und der Container startet nicht
+(`write … ping_group_range: invalid argument`). Mit `network_mode: host` ist die Einstellung nicht erlaubt – dort
+muss der Wert auf dem Host gesetzt sein.
+
+Der Container hat einen eingebauten Healthcheck (`docker ps` zeigt `healthy`); er fragt `/api/session` auf dem
+eigenen Port ab und beachtet `PK95MON_LISTEN` und `PK95MON_NO_TLS`.
+
+### Docker in einem Proxmox-LXC-Container
+
+Docker läuft auch in einem unprivilegierten LXC-Container. Dafür am Container die Optionen **nesting** und
+**keyctl** einschalten (Oberfläche: Container → Optionen → Funktionen, oder auf dem Proxmox-Host
+`pct set <CTID> --features nesting=1,keyctl=1`) und den Container neu starten. `ping_group_range` muss dann wie
+in der Compose-Datei `"0 65535"` sein (siehe oben).
+
+### Image selbst bauen
+
+`docker compose up -d` lädt das fertige Image von `ghcr.io`. Aus einem Checkout des Repositorys baut
+`docker compose up -d --build` das Image selbst. Das Dockerfile braucht BuildKit (Cache-Mounts, Heredoc): Docker
+Desktop und die Pakete `docker-ce` von Docker bringen es mit; mit dem Debian-Paket `docker.io` zusätzlich
+`apt install docker-buildx` – sonst bricht der Build mit dem alten Builder ab.
+
+## Ein Container je Kunde
+
+Jeder Kunde bekommt einen eigenen Container mit eigenem Volume und eigenem Port – Daten, Zugänge,
+Benachrichtigungen und Agents sind so sauber getrennt. Beispiel für zwei Kunden auf einem Host:
+
+```yaml
+services:
+  kunde-a:
+    image: ghcr.io/philippkuhlmann/pk95monitoring:latest
+    container_name: pk95mon-kunde-a
+    restart: unless-stopped
+    ports: ["8444:8443"]
+    volumes: ["kunde-a-data:/data"]
+    environment:
+      TZ: Europe/Berlin
+      PK95MON_INSTANCE: "Kunde A GmbH"
+      PK95MON_PUBLIC_URL: "https://monitor.example.de:8444"
+    sysctls:
+      net.ipv4.ping_group_range: "0 65535"
+  kunde-b:
+    image: ghcr.io/philippkuhlmann/pk95monitoring:latest
+    container_name: pk95mon-kunde-b
+    restart: unless-stopped
+    ports: ["8445:8443"]
+    volumes: ["kunde-b-data:/data"]
+    environment:
+      TZ: Europe/Berlin
+      PK95MON_INSTANCE: "Kunde B KG"
+      PK95MON_PUBLIC_URL: "https://monitor.example.de:8445"
+    sysctls:
+      net.ipv4.ping_group_range: "0 65535"
+volumes:
+  kunde-a-data:
+  kunde-b-data:
+```
+
+## Hinter einem Reverse Proxy (empfohlen mit eigenem Zertifikat)
+
+Übernimmt ein Reverse Proxy wie Caddy (oder Traefik, nginx …) TLS mit einem richtigen Zertifikat, ist das der
+empfohlene Aufbau: Der Container spricht dann nur HTTP, der Port ist nur lokal erreichbar, und Browser wie Agents
+sehen ein gültiges Zertifikat (kein Fingerabdruck nötig).
+
+```yaml
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      PK95MON_NO_TLS: "1"
+      PK95MON_LISTEN: ":8080"
+      PK95MON_PUBLIC_URL: "https://monitor.example.de"
+```
+
+```
+# Caddyfile
+monitor.example.de {
+	reverse_proxy 127.0.0.1:8080
+}
+```
+
+Der Proxy reicht alles weiter, auch `/agent/` (Installation, Downloads und Meldungen der Agents).
+`PK95MON_PUBLIC_URL` ist die Adresse, die in den Agent-Befehlen steht. `X-Forwarded-For`/`-Proto`/`-Host` wertet
+der Server nur von lokalen bzw. privaten Adressen aus (wie sie ein Proxy auf demselben Host oder im selben Netz
+hat). Ein vollständiges Beispiel steht auskommentiert in der `docker-compose.yml` (`kunde-c`).
+
+## Umgebungsvariablen
+
+| Variable | Standard (Image) | Bedeutung |
+|---|---|---|
+| `PK95MON_LISTEN` | `:8443` | HTTPS (mit `PK95MON_NO_TLS=1` HTTP) |
+| `PK95MON_HTTP_REDIRECT` | leer | zusätzlicher HTTP-Port, der auf HTTPS umleitet (leer = aus) |
+| `PK95MON_DATA_DIR` | `/data` | SQLite-Datenbank, `cert.pem`/`key.pem`, Einrichtungscode |
+| `PK95MON_AGENT_DIR` | `/opt/pk95monitoring/agents` | Agent-Dateien `pk95agent-linux-amd64`, `pk95agent-linux-arm64`, `pk95agent-windows-amd64.exe` |
+| `PK95MON_PUBLIC_URL` | leer | Adresse, unter der die Agents den Server erreichen; hat Vorrang vor der Einstellung (beide leer = aus der Browser-Anfrage). Ihr Hostname kommt auch ins selbst erzeugte Zertifikat |
+| `PK95MON_INSTANCE` | leer | Instanzname bzw. Kunde; sonst in den Einstellungen, die Variable hat Vorrang |
+| `PK95MON_DEMO` | leer | `1` = simulierte Geräte (Vorführung, Entwicklung) |
+| `PK95MON_NO_TLS` | leer | `1` = nur HTTP (hinter einem Reverse Proxy); `PK95MON_HTTP_REDIRECT` entfällt dann |
+| `TZ` | UTC | Zeitzone, z. B. `Europe/Berlin` |
+
+Für `PK95MON_DEMO` und `PK95MON_NO_TLS` gelten `1`, `true`, `yes` und `on` als eingeschaltet.
+
+Eigenes Zertifikat: `cert.pem` und `key.pem` im Volume (`/data`) ersetzen und den Container neu starten. Ist es
+selbst signiert, pinnen die Agent-Befehle es per Fingerabdruck (Seite **Agents**); ein Zertifikat einer
+öffentlichen CA prüfen curl, PowerShell und der Agent ganz normal.
+
+## Anmeldung mit Passkey
+
+Statt mit Benutzername und Passwort kannst du dich mit einem Passkey anmelden: Fingerabdruck, Gesicht, Geräte-PIN,
+Passwortmanager oder Sicherheitsschlüssel. Einrichten unter **Einstellungen → Konto → Passkey hinzufügen** (Name und
+aktuelles Passwort angeben); danach zeigt die Anmeldeseite „Mit Passkey anmelden“. Mehrere Passkeys je Konto sind
+möglich. Das Passwort funktioniert immer weiter, aussperren kannst du dich damit also nicht.
+
+Voraussetzungen (vom Browser vorgegeben):
+
+- Die Oberfläche wird über einen **Hostnamen** geöffnet, nicht über eine IP-Adresse.
+- **HTTPS mit einem Zertifikat, dem der Browser vertraut.** Mit dem selbst erzeugten Zertifikat geht es nicht, auch
+  nicht nach „Trotzdem fortfahren“ – am einfachsten ist ein [Reverse Proxy](#hinter-einem-reverse-proxy-empfohlen-mit-eigenem-zertifikat).
+  Ausnahme: `localhost`.
+- Der Reverse Proxy reicht den Hostnamen weiter (`Host` oder `X-Forwarded-Host`; Caddy und Traefik tun das von
+  selbst, nginx mit `proxy_set_header Host $http_host;`), oder `PK95MON_PUBLIC_URL` ist die Adresse, die im Browser steht.
+
+Geht es an einer Adresse nicht, steht der Grund in der Oberfläche. Ein Passkey gilt nur für den Hostnamen, unter dem er
+eingerichtet wurde: Nach einer Umbenennung mit dem Passwort anmelden und ihn neu einrichten. Ist ein Gerät verloren,
+den Passkey in der Liste entfernen – damit gestartete Sitzungen enden sofort. Eine Passwortänderung lässt Passkeys
+bestehen.
+
+## Sicherung und Update
+
+Alles Wichtige liegt im Volume `/data` (Datenbank mit Geräten, Einstellungen, Verlauf, Alarmen; Zertifikat).
+Sicherung, z. B. nachts:
+
+```bash
+docker compose stop pk95monitoring
+docker run --rm -v pk95monitoring_pk95mon-data:/data -v "$PWD":/backup alpine \
+  tar czf /backup/pk95mon-$(date +%F).tar.gz -C /data .
+docker compose start pk95monitoring
+```
+
+Der Volume-Name ist `<Projektordner>_pk95mon-data` (`docker volume ls`). Bei einem eingebundenen Verzeichnis
+(`./data`) genügt es, dieses bei gestopptem Container zu kopieren. Wiederherstellen: Archiv in ein leeres Volume
+entpacken, Rechte `10001:10001`.
+
+Update: Unter **Einstellungen → Aktualisierung** zeigt der Server die installierte und die neueste Version (von
+GitHub, alle 12 Stunden oder auf Knopfdruck; dabei geht nur die Versionsnummer hinaus) samt Versionshinweisen. Mit
+dem **Update-Helfer** installiert „Installieren“ die neue Version per Klick. Ein Container kann sich nicht selbst
+austauschen; der Helfer ist ein kleines Skript mit einer systemd-Einheit auf dem Docker-Host. Er reagiert auf eine
+Anforderung im Datenordner und aktualisiert den Container – der Container selbst braucht keinen Zugriff auf Docker.
+Einmalig auf dem Docker-Host einrichten (`pk95monitoring` = Name des Containers, bei mehreren Kunden je Container):
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/PhilippKuhlmann/pk95monitoring/main/deploy/updater.sh
+sudo sh updater.sh install pk95monitoring
+```
+
+Der Helfer führt im compose-Ordner `./update.sh <version>` aus, wenn es dort eines gibt, sonst
+`docker compose pull` und `docker compose up -d` – das Image muss dafür `:latest` heißen. Ergebnis und Protokoll
+stehen danach auf der Seite. Entfernen: `sudo sh updater.sh uninstall pk95monitoring`.
+
+Von Hand:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+Die Datenbank wird beim Start automatisch migriert. Die Agents ziehen mit automatischen Updates selbst nach.
+
+## Sicherheit
+
+- HTTPS mit selbst erzeugtem Zertifikat (`/data/cert.pem`, `key.pem` – durch eigene ersetzbar).
+- Anmeldung mit Sitzungscookie, ändernde Anfragen brauchen einen eigenen Header (CSRF-Schutz). Nach 10 Fehlversuchen
+  (Passwort oder Passkey) ist eine Adresse 15 Minuten gesperrt, nach 10 falschen Passwörtern auch das Konto für die
+  Anmeldung mit Passwort.
+- Passkeys verlangen immer PIN oder Biometrie des Geräts; der Server speichert nur den öffentlichen Schlüssel.
+- Proxmox und Agents pinnen Zertifikate per **SHA-256-Fingerabdruck**; Agent-Downloads werden per SHA-256 geprüft.
+- Secrets (Proxmox-Token, SNMP-Community und -Passwörter, NUT-Passwort, Benachrichtigungs-Token) werden nie an den Browser
+  zurückgegeben. API- und Agent-Tokens liegen nur als Hash in der Datenbank.
+- Die Statusseite ist nur über ihren geheimen Link (32 Zeichen) erreichbar, zeigt keine Gerätedaten und ist wie die
+  externe API auf 60 Abrufe je Minute und Adresse begrenzt.
+- Der Container läuft ohne Root-Rechte. Port 8443 nur dort freigeben, wo Agents und Benutzer ihn brauchen.

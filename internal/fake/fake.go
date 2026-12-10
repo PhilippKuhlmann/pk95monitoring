@@ -322,6 +322,9 @@ func createDevices(c *core.Core, pve *fakepve.Server, ups *fakenut.Server, vbr *
 			if d.UniFi != nil {
 				old.UniFi = d.UniFi // new port and certificate on every start
 			}
+			if d.OPNsense != nil {
+				old.OPNsense = d.OPNsense
+			}
 			if d.Type == model.TypeNet {
 				old.Checks = d.Checks
 			}

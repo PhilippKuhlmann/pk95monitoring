@@ -14,5 +14,6 @@ dist
 /pk95monitoring
 /pk95agent
 docker-compose.yml
+docs
 .env
 .env.*
