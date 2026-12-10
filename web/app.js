@@ -522,6 +522,7 @@ const state = { user: null, setup: false, version: "", instance: "", ov: null, o
 let pageTimer = null;
 let pageToken = 0;
 let onResize = null; // set by pages that draw size-dependent content (charts)
+let onPolled = null; // set by pages that show devices: (id, fresh device data) after "Jetzt prüfen"; may return the text of the toast
 
 const NAV = [
   { path: "/", label: "Übersicht", icon: "home" },
@@ -667,7 +668,7 @@ function route(p) {
 async function render() {
   clearTimeout(pageTimer);
   pageToken++;
-  onResize = null;
+  onResize = onPolled = null;
   if (!state.user) {
     try {
       const s = await GET("/api/session");
@@ -711,6 +712,66 @@ function every(ms, token, fn) {
     if (token === pageToken) pageTimer = setTimeout(tick, ms);
   };
   pageTimer = setTimeout(tick, ms);
+}
+
+// ---------- "Jetzt prüfen" ----------
+// The server polls most devices itself; an agent reports on its own, so checking one means waiting
+// for its next report. The running checks are kept here by device id: the buttons (data-poll) show
+// them and keep doing so when the page is redrawn meanwhile.
+const polls = new Map(); // device id → {due: ms when the agent's report is expected, 0 = the server polls}
+const POLL_WAIT_MAX = 180; // s: an agent reporting less often is not waited for
+const pollText = (p) => {
+  if (!p) return "Jetzt prüfen";
+  const left = p.due ? Math.ceil((p.due - Date.now()) / 1000) : 0;
+  return !p.due ? "Wird geprüft …" : left > 0 ? `Agent meldet sich in ${left} s` : "Agent meldet sich gleich …";
+};
+const pollInner = (id, small) => { const p = polls.get(id); return (p ? `<span class="spinner"></span>` : icon("refresh")) + (small ? "" : ` <span class="poll-t">${esc(pollText(p))}</span>`); };
+// pollBtn: small = icon only (device list)
+const pollBtn = (d, small) => `<button class="${small ? "ib sm-ib" : "btn gray"}" type="button" data-poll="${esc(d.id)}" data-fk="poll" ${small ? `title="${esc(pollText(polls.get(d.id)))}" aria-label="${esc(d.name)} jetzt prüfen"` : ""} ${d.enabled === false ? "disabled" : ""} ${polls.has(d.id) ? `aria-disabled="true" aria-busy="true"` : ""}>${pollInner(d.id, small)}</button>`;
+const pollBtns = (id) => qsa(`[data-poll="${CSS.escape(id)}"]`);
+function paintPoll(id) {
+  const p = polls.get(id);
+  pollBtns(id).forEach((b) => {
+    const small = b.classList.contains("ib"), t = qs(".poll-t", b);
+    if (small) b.title = pollText(p);
+    if (p && b.hasAttribute("aria-busy")) { if (t) t.textContent = pollText(p); return; } // only the countdown: the spinner goes on turning
+    // aria-disabled instead of disabled: the button keeps the focus
+    if (p) { b.setAttribute("aria-busy", "true"); b.setAttribute("aria-disabled", "true"); } else { b.removeAttribute("aria-busy"); b.removeAttribute("aria-disabled"); }
+    b.innerHTML = pollInner(id, small);
+  });
+}
+const bindPoll = (root) => qsa("[data-poll]", root).forEach((b) => b.onclick = () => checkNow(b.dataset.poll));
+async function checkNow(id) {
+  if (polls.has(id)) return;
+  const p = { due: 0 }, token = pageToken, url = `/api/devices/${enc(id)}`;
+  const shown = () => token === pageToken || pollBtns(id).length > 0;
+  polls.set(id, p); paintPoll(id);
+  const tick = setInterval(() => paintPoll(id), 1000);
+  try {
+    const before = await GET(url), dv = before.device, seen = (r) => ((r.device || {}).agent || {}).last_seen || 0;
+    const [r] = await Promise.all([POST(url + "/poll").then(() => GET(url)), new Promise((ok) => setTimeout(ok, 600))]); // long enough to be seen
+    let now = r;
+    if (dv.type === "agent" && seen(now) === seen(before)) {
+      const iv = dv.interval || 60, reach = ((now.status || {}).checks || []).find((c) => c.key === REACH_KEY);
+      if (!seen(now) || (reach && reach.state !== "ok")) throw new Error(`${dv.name}: Der Agent meldet sich nicht${seen(now) ? ` – letzter Bericht ${fmtAgo(seen(now))}` : ""}.`);
+      if (iv > POLL_WAIT_MAX) { toast(`${dv.name}: Der Agent meldet sich alle ${Math.round(iv / 60)} Min. – die Seite zeigt den nächsten Bericht von selbst.`); return; }
+      const start = Date.now();
+      p.due = start + Math.min(iv, Math.max(1, seen(now) + iv - start / 1000)) * 1000;
+      paintPoll(id);
+      while (seen(now) === seen(before)) {
+        if (Date.now() - start > (iv + 30) * 1000) throw new Error(`${dv.name}: Der erwartete Bericht des Agents ist ausgeblieben – letzter Bericht ${fmtAgo(seen(now))}.`);
+        await new Promise((ok) => setTimeout(ok, 2000));
+        if (!shown()) return;
+        now = await GET(url);
+      }
+    }
+    if (!shown()) return;
+    state.ovAt = 0;
+    polls.delete(id); // before the page redraws its button
+    const text = onPolled ? onPolled(id, now) : "";
+    toast(text || `${dv.name} geprüft: ${(STATES[(now.status || {}).state] || STATES.unknown)[0]}.`);
+  } catch (e) { if (shown()) toastErr(e); }
+  finally { clearInterval(tick); polls.delete(id); paintPoll(id); }
 }
 
 // ---------- passkeys (WebAuthn) ----------
@@ -1114,7 +1175,7 @@ PAGES["/devices"] = async (el, token) => {
       <td data-l="CPU" class="bar-cell dt-cpu">${isNum(d.cpu) ? pctBar(d.cpu) : '<span class="muted">—</span>'}</td>
       <td data-l="RAM" class="bar-cell dt-ram">${isNum(d.mem) ? pctBar(d.mem) : '<span class="muted">—</span>'}</td>
       <td data-l="Disk" class="bar-cell dt-disk">${isNum(d.disk) ? pctBar(d.disk) : '<span class="muted">—</span>'}</td>
-      <td class="act dt-act"><button class="ib sm-ib" type="button" title="Jetzt prüfen" aria-label="${esc(d.name)} jetzt prüfen" data-poll="${esc(d.id)}" ${d.enabled === false ? "disabled" : ""}>${icon("refresh")}</button></td></tr>`;
+      <td class="act dt-act">${pollBtn(d, true)}</td></tr>`;
   };
   const folderRow = (node, depth, open) => {
     const devs = folderDevs(node), n = { crit: 0, warn: 0, unknown: 0 };
@@ -1170,13 +1231,7 @@ PAGES["/devices"] = async (el, token) => {
         <button class="btn ghost sm" type="button" data-sel-clear>Auswahl aufheben</button></div>` :
       (all.length ? empty("Nichts gefunden", "Kein Gerät passt zu den Filtern.", `<button class="btn gray" type="button" data-reset>Filter zurücksetzen</button>`, "search") :
         empty("Noch keine Geräte", "Proxmox VE, SNMP-Geräte und Netzwerk-Checks fügst du hier hinzu, Linux- und Windows-Server mit dem Agent.", `<div class="flex" style="justify-content:center"><button class="btn" type="button" data-add2>${icon("plus")} Gerät hinzufügen</button><a class="btn gray" href="/agents" data-go>Agent installieren</a></div>`, "server"));
-    const find = (id) => all.find((d) => d.id === id);
-    qsa("[data-poll]", box).forEach((b) => b.onclick = () => run(b, async () => {
-      const r = await POST(`/api/devices/${enc(b.dataset.poll)}/poll`);
-      const st = (r.status || {}).state;
-      toast(`${find(b.dataset.poll)?.name || "Gerät"} geprüft${st ? ": " + (STATES[st] || STATES.unknown)[0] : ""}.`);
-      await load();
-    }));
+    bindPoll(box);
     bindRowLinks(box);
     // folders: open/close, rename
     qsa("[data-ftoggle]", box).forEach((b) => b.onclick = () => {
@@ -1283,6 +1338,7 @@ PAGES["/devices"] = async (el, token) => {
     `<button class="btn" type="button" data-add>${icon("plus")} Gerät hinzufügen</button>`) + `<div data-toolbar></div><div data-list>${loadingPanel()}</div>`;
   qs("[data-add]", el).onclick = () => addDevice(load);
   await load();
+  if (token === pageToken) onPolled = () => { load().catch(() => {}); };
   every(30000, token, load);
 };
 
@@ -2016,18 +2072,12 @@ PAGES["/devices/:id"] = async (el, token) => {
     if (dv.no_alerts) notes += callout("", "Keine Alarme", "Für dieses Gerät gibt es keine Alarme und Benachrichtigungen – die Zustände werden nur angezeigt.");
     if (dv.type === "agent" && !st.last_poll) notes += callout("", "Wartet auf den Agent", "Der Agent hat noch keinen Bericht geschickt. Läuft der Dienst <code>pk95agent</code> auf dem Server?");
     head.innerHTML = pageHead(`${esc(dv.name)} ${statePill(s)}${att.length ? attTag(dv, att.map((a) => a.device.type)) : ""}`, sub,
-      `<button class="btn gray" type="button" data-poll ${dv.enabled === false ? "disabled" : ""}>${icon("refresh")} Jetzt prüfen</button>
+      `${pollBtn(dv)}
        ${dv.type !== "agent" && dv.type !== "m365" && !par ? `<button class="btn gray" type="button" data-attach>${icon("link")} Anhängen</button>` : ""}
        <button class="btn gray" type="button" data-maint>${icon("wrench")} Wartung</button>
        <button class="btn gray" type="button" data-edit>${icon("pencil")} Bearbeiten</button>
        <button class="ib red" type="button" data-del title="Löschen" aria-label="Gerät löschen">${icon("trash")}</button>`, par ? [`/devices/${enc(par.id)}`, par.name] : ["/devices", "Geräte"]) + notes;
-    qs("[data-poll]", head).onclick = (e) => run(e.currentTarget, async () => {
-      const r = await POST(`/api/devices/${enc(id)}/poll`);
-      if (r.status) data.status = r.status;
-      state.ovAt = 0;
-      drawHead(); if (tab === "overview") drawTab();
-      toast("Geprüft.");
-    });
+    bindPoll(head);
     qs("[data-maint]", head).onclick = () => maintenanceDialog(data.device, reload);
     const me = qs("[data-maint-end]", head);
     if (me) me.onclick = () => run(me, async () => { await POST(`/api/devices/${enc(id)}/maintenance`, { until: 0, note: "" }); await reload(); }, "Wartung beendet.");
@@ -2249,12 +2299,15 @@ PAGES["/devices/:id"] = async (el, token) => {
   });
   drawHead();
   await drawTab();
-  every(30000, token, async () => {
-    const r = await GET(`/api/devices/${enc(id)}`);
-    if (token !== pageToken) return;
+  const show = (r) => {
     data = r; drawHead();
     // no redraw while a mode menu is open or a change is being saved
     if (tab === "overview" && !modeMenuOpen && !busy) drawTab();
+  };
+  if (token === pageToken) onPolled = (d, r) => { if (d === id) show(r); };
+  every(30000, token, async () => {
+    const r = await GET(`/api/devices/${enc(id)}`);
+    if (token === pageToken) show(r);
   });
 };
 
@@ -4763,7 +4816,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
       : par ? [`/devices/${enc(par.id)}`, par.name] : [`/devices/${enc(dv.id)}`, dv.name];
     const group = (c && c.group) || hGroup || "";
     // a check of an attached device is one of its parent's: the source only says where it comes from
-    const sub = [par ? `über ${esc(SRC_LABELS[dv.type] || TYPE_LABELS[dv.type] || dv.type)} <a href="/devices/${enc(dv.id)}" data-go title="Details und Einstellungen">${esc(dv.name)}</a>` : "", group ? esc(group) : "", c && c.since ? `Zustand ${sinceCell(c)}` : "", `<span class="mono">${esc(key)}</span>`].filter(Boolean).join(" · ");
+    const sub = [par ? `über ${esc(SRC_LABELS[dv.type] || TYPE_LABELS[dv.type] || dv.type)} <a href="/devices/${enc(dv.id)}" data-go title="Details und Einstellungen">${esc(dv.name)}</a>` : "", group ? esc(group) : "", c && c.since ? `Zustand ${sinceCell(c)}` : "", data.status && data.status.last_poll ? `<span title="Letzte Prüfung ${esc(fmtTime(data.status.last_poll, true))}">geprüft ${esc(fmtAgo(data.status.last_poll))}</span>` : "", `<span class="mono">${esc(key)}</span>`].filter(Boolean).join(" · ");
     const mode = ruleMode(dv.rules || [], key);
     const modeL = c && isNew(c) ? "Neu – entscheiden" : RULE_MODE_SHORT[mode];
     const modeB = c && key !== REACH_KEY ? `<button class="btn gray ck-mode${isQuiet(c) ? " quiet" : ""}" type="button" data-ck-mode data-fk="mode" aria-haspopup="menu" aria-expanded="false" aria-label="Überwachung: ${esc(modeL)} – ändern">${icon(c && isNew(c) ? "sparkles" : mode === "quiet" ? "eye" : "bell")} ${esc(modeL)}</button>` : "";
@@ -4792,16 +4845,9 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     }
     const ae = document.activeElement, fk = ae && head.contains(ae) ? ae.getAttribute("data-fk") : null;
     head.innerHTML = pageHead(`${esc(name)} ${pillH}`, sub,
-      `${ackB}${remB}${modeB}<button class="btn gray" type="button" data-poll data-fk="poll" ${dv.enabled === false ? "disabled" : ""}>${icon("refresh")} Jetzt prüfen</button>`, back) + top;
+      `${ackB}${remB}${modeB}${pollBtn(dv)}`, back) + top;
     if (fk) { const n = qs(`[data-fk="${CSS.escape(fk)}"]`, head); if (n) n.focus({ preventScroll: true }); }
-    qs("[data-poll]", head).onclick = (e) => run(e.currentTarget, async () => {
-      const r = await POST(`/api/devices/${enc(id)}/poll`);
-      if (!alive()) return;
-      if (r.status) data.status = r.status;
-      state.ovAt = 0;
-      drawHead(); drawFacts();
-      toast("Geprüft.");
-    });
+    bindPoll(head);
     const mb = qs("[data-ck-mode]", head);
     if (mb) mb.onclick = () => {
       const rules = data.device.rules || [], r = ruleFor(rules, key), nw = isNew(check().c || {});
@@ -4956,13 +5002,24 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
   loadHist().catch((e) => { if (alive()) hist.innerHTML = callout("red", "Die Alarme konnten nicht geladen werden", esc(e.message)); });
   onResize = () => { if (alive()) drawCharts(); };
   await loadCharts();
-  every(60000, token, async () => {
+  // show draws fresh data; the charts and the alerts only after a new check (all: whatever the range)
+  const show = async (r, all) => {
+    const fresh = (r.status || {}).last_poll !== (data.status || {}).last_poll;
+    data = r; drawHead(); drawFacts(); drawThr();
+    if (!fresh && !all) return;
+    if (!win.win && (all || ["1h", "6h", "24h"].includes(win.range))) await loadCharts();
+    await loadHist();
+  };
+  if (alive()) onPolled = (d, r) => {
+    if (d !== id) return "";
+    if (!modeMenuOpen && !busy) show(r, true).catch(() => {});
+    const c = ((r.status || {}).checks || []).find((x) => x.key === key);
+    return c ? `${c.name || key} geprüft: ${(STATES[c.state] || STATES.unknown)[0]}.` : "";
+  };
+  every(15000, token, async () => {
     if (modeMenuOpen || busy) return;
     const r = await GET(`/api/devices/${enc(id)}`);
-    if (!alive()) return;
-    data = r; drawHead(); drawFacts(); drawThr();
-    if (!win.win && ["1h", "6h", "24h"].includes(win.range)) await loadCharts();
-    await loadHist();
+    if (alive()) await show(r, false);
   });
 };
 

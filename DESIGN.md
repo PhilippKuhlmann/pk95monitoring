@@ -868,7 +868,8 @@ Authenticated:
   `agent_id`/`node`, 404 for an unknown parent); `POST /api/devices/{id}/detach` (id = the attached agent) → `{device}`
   (`status.checks[].mode` "quiet" and `.muted` warn/crit for quiet checks, `status.hidden: [{key, name, group}]`
   for checks switched off by a rule, omitted when empty)
-- `POST /api/devices/{id}/poll` → `{status}`
+- `POST /api/devices/{id}/poll` → `{status}` (polls now; an agent cannot be polled, only its network checks: the UI – `checkNow` – then waits
+  for a new `device.agent.last_seen`, counting down to the expected report)
 - `POST /api/devices/{id}/maintenance {until, note}` (until 0 = end) → Device. Ending a maintenance a window set
   keeps `{until: now, window, start}`, so the window does not start it again in that occurrence.
 - `GET /api/maintenance` → `{windows:[WindowView]}` (by name); `POST /api/maintenance` (MaintWindow) and

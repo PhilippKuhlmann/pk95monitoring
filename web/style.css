@@ -155,6 +155,8 @@ main { margin-left: 256px; padding: 64px 0 40px; min-height: 100vh; }
 .ib.red { color: #dc2626; } .ib.red:hover { border-color: #fca5a5; background: #fef2f2; }
 .ib.gray { color: var(--muted); }
 .ib:disabled { opacity: 0.45; cursor: default; }
+[data-poll][aria-busy] { cursor: progress; }
+.poll-t { font-variant-numeric: tabular-nums; }
 .ib .icon { width: 18px; height: 18px; }
 :root[data-theme="dark"] .ib { border-color: #4b5563; background: #1f2937; color: var(--c400); } :root[data-theme="dark"] .ib:hover { background: #374151; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .ib { border-color: #4b5563; background: #1f2937; color: var(--c400); } :root:not([data-theme="light"]) .ib:hover { background: #374151; } }
