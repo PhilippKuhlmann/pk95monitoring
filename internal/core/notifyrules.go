@@ -252,6 +252,7 @@ func (oa *openAlert) state(rule string) (*ruleState, bool) {
 // ended (ok = true) to the matching rules, or – without rules – to all channels when gate
 // passes the severity filter. Caller holds c.mu.
 func (c *Core) notifyAlert(oa *openAlert, d model.Device, m notify.Message, gate string, ok bool) {
+	m.Pictures = c.alertPictures(oa.a)
 	if len(c.nrules) == 0 {
 		c.send(m, gate)
 		return
@@ -343,13 +344,17 @@ func (c *Core) notifyTick() {
 		sev := sevName(oa.a.Severity)
 		if !remind.empty() {
 			title := fmt.Sprintf("Weiterhin %s: %s – %s", stateWord(oa.a.Severity), name, oa.a.CheckName)
-			c.sendTarget(c.message(sev, name, title, oa.a.Message, c.alertDetails(d, rt, cs, "", oa.a.Started)), remind)
+			m := c.message(sev, name, title, oa.a.Message, c.alertDetails(d, rt, cs, "", oa.a.Started))
+			m.Pictures = c.alertPictures(oa.a)
+			c.sendTarget(m, remind)
 		}
 		if !esc.empty() {
 			title := fmt.Sprintf("Eskalation: %s – %s seit %s nicht quittiert", name, oa.a.CheckName, durText(now.Unix()-oa.a.Started))
 			det := c.alertDetails(d, rt, cs, "", oa.a.Started)
 			det.Note = "Diese Meldung geht an die Eskalation, weil der Alarm nicht rechtzeitig quittiert wurde."
-			c.sendTarget(c.message(sev, name, title, oa.a.Message, det), esc)
+			m := c.message(sev, name, title, oa.a.Message, det)
+			m.Pictures = c.alertPictures(oa.a)
+			c.sendTarget(m, esc)
 		}
 	}
 	type due struct {
@@ -393,6 +398,7 @@ func (c *Core) sendDigest(r NotifyRule, from, to time.Time) {
 	now := c.Now().Unix()
 	c.mu.Lock()
 	var rows []notify.Row
+	var shown []model.Alert
 	open := 0
 	for _, a := range alerts {
 		d, ok := c.devices[a.DeviceID]
@@ -401,7 +407,7 @@ func (c *Core) sendDigest(r NotifyRule, from, to time.Time) {
 		if !ok || a.Held || a.Started < from.Unix() || !atLeast(a.Severity, r.MinSeverity) || !c.ruleMatches(r, d, a.CheckKey) {
 			continue
 		}
-		row := notify.Row{Kind: stateWord(a.Severity), ID: a.DeviceName, Name: a.CheckName, Time: a.Started}
+		row := notify.Row{Kind: stateWord(a.Severity), ID: a.DeviceName, Name: a.CheckName, Reason: a.Message, Time: a.Started}
 		if a.Ended > 0 {
 			row.Status, row.Duration = "ok", durText(a.Ended-a.Started)
 			row.Info = "Behoben um " + time.Unix(a.Ended, 0).Format("15:04") + " Uhr"
@@ -414,12 +420,12 @@ func (c *Core) sendDigest(r NotifyRule, from, to time.Time) {
 			if a.Severity == model.StateCrit {
 				row.Status = "error"
 			}
-			row.Info = "Noch offen – " + a.Message
+			row.Info = "Noch offen"
 			if a.AckedBy != "" {
-				row.Info = "Noch offen, quittiert von " + a.AckedBy + " – " + a.Message
+				row.Info = "Noch offen, quittiert von " + a.AckedBy
 			}
 		}
-		rows = append(rows, row)
+		rows, shown = append(rows, row), append(shown, a)
 	}
 	t := c.ruleTarget(r, false)
 	c.mu.Unlock()
@@ -444,7 +450,9 @@ func (c *Core) sendDigest(r NotifyRule, from, to time.Time) {
 		CountWords: [3]string{"behoben", "Warnung offen", "kritisch offen"},
 		Facts:      []notify.Fact{{Label: "Regel", Value: r.Name}}}
 	c.Event("info", "Benachrichtigung", "Zusammenfassung der Ruhezeit gesendet", r.Name+": "+title+".", nil, false)
-	c.sendTarget(c.message(sev, "Benachrichtigung", title, body, det), t)
+	m := c.message(sev, "Benachrichtigung", title, body, det)
+	m.Pictures = c.digestPictures(shown, from.Unix(), to.Unix())
+	c.sendTarget(m, t)
 }
 
 // sendTarget delivers m to the channels of t that are switched on in the notify settings.

@@ -165,6 +165,9 @@ func telegramText(m Message) string {
 			if r.Name != "" {
 				line += " <b>" + e(r.Name) + "</b>"
 			}
+			if r.Reason != "" {
+				line += ": " + e(r.Reason)
+			}
 			var extra []string
 			for _, x := range []string{r.Duration, r.Size, r.Info} {
 				if x != "" {
@@ -252,6 +255,7 @@ func sendTelegram(ctx context.Context, s Settings, m Message) error {
 		var b bytes.Buffer
 		w := multipart.NewWriter(&b)
 		_ = w.WriteField("chat_id", s.TelegramChat)
+		_ = w.WriteField("disable_notification", "true") // the message itself already rang
 		if caption != "" {
 			_ = w.WriteField("caption", truncateRunes(caption, 1000))
 		}

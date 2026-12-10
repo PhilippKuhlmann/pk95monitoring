@@ -833,6 +833,19 @@ type Alert struct {
 	// Held: nobody was notified yet – the notification waits for the notification delay and
 	// is dropped when the alert ends before.
 	Held bool `json:"held,omitempty"`
+	// Metrics broke their threshold when the alert got its severity (charts in the
+	// notifications); empty for a state reported by the collector.
+	Metrics []AlertMetric `json:"-"`
+}
+
+// AlertMetric is a metric that raised an alert, with the threshold of that time.
+type AlertMetric struct {
+	Name     string   `json:"n"`
+	Instance string   `json:"i,omitempty"`
+	Unit     string   `json:"u,omitempty"`
+	Warn     *float64 `json:"warn,omitempty"`
+	Crit     *float64 `json:"crit,omitempty"`
+	Below    bool     `json:"below,omitempty"`
 }
 
 // ---- agent protocol (HTTPS, JSON) ----

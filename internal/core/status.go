@@ -22,7 +22,7 @@ const msgNoData = "Keine aktuellen Daten"
 type devState struct {
 	st       model.DeviceStatus
 	thr      map[string]string    // check key → threshold state after hysteresis (only bad ones)
-	detail   map[string][2]string // check key → value and limit text of the threshold verdict
+	detail   map[string]thrDetail // check key → the threshold verdict in effect
 	fails    int                  // consecutive failed polls
 	lastEval int64                // agents: time of the newest evaluated report
 	saved    int64                // agents: LastSeen persisted with the device
@@ -50,8 +50,14 @@ type updateOffer struct {
 func newDevState(id string) *devState {
 	return &devState{
 		st:  model.DeviceStatus{DeviceID: id, State: model.StateUnknown, Checks: []model.CheckStatus{}},
-		thr: map[string]string{}, detail: map[string][2]string{}, newKeys: map[string]bool{},
+		thr: map[string]string{}, detail: map[string]thrDetail{}, newKeys: map[string]bool{},
 	}
+}
+
+// thrDetail describes a threshold verdict: value and limit as text and the metrics at fault.
+type thrDetail struct {
+	value, limit string
+	metrics      []model.AlertMetric
 }
 
 // openAlert is an active alert with the time of its last notification.
@@ -264,7 +270,7 @@ func (c *Core) alertDetails(d model.Device, rt *devState, cs model.CheckStatus, 
 	}
 	facts := []notify.Fact{{Label: "Gerät", Value: dev}, {Label: "Check", Value: cs.Name}}
 	if det, ok := rt.detail[cs.Key]; ok && cs.State != model.StateOK {
-		facts = append(facts, notify.Fact{Label: "Wert", Value: det[0]}, notify.Fact{Label: "Schwelle", Value: det[1]})
+		facts = append(facts, notify.Fact{Label: "Wert", Value: det.value}, notify.Fact{Label: "Schwelle", Value: det.limit})
 	} else if r := checkReason(cs); r != "" {
 		facts = append(facts, notify.Fact{Label: "Wert", Value: r})
 	}
@@ -321,7 +327,8 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 				// with a notification delay the alert is shown at once, but notified only when
 				// it is still open after the delay (releaseHeld)
 				a := model.Alert{DeviceID: d.ID, DeviceName: name, CheckKey: cs.Key, CheckName: cs.Name,
-					Severity: cs.State, Message: body, Started: now, Held: c.Settings().General.NotifyDelayMin > 0}
+					Severity: cs.State, Message: body, Started: now, Held: c.Settings().General.NotifyDelayMin > 0,
+					Metrics: rt.detail[cs.Key].metrics}
 				id, err := c.St.OpenAlert(a)
 				if err != nil {
 					log.Printf("open alert: %v", err)
@@ -341,11 +348,11 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 				continue
 			}
 			escalate := model.Rank(cs.State) > model.Rank(oa.a.Severity)
-			if err := c.St.UpdateAlert(oa.a.ID, cs.State, body); err != nil {
+			if err := c.St.UpdateAlert(oa.a.ID, cs.State, body, rt.detail[cs.Key].metrics); err != nil {
 				log.Printf("update alert: %v", err)
 				continue
 			}
-			oa.a.Severity, oa.a.Message = cs.State, body
+			oa.a.Severity, oa.a.Message, oa.a.Metrics = cs.State, body, rt.detail[cs.Key].metrics
 			if escalate {
 				// An acknowledgement holds until the alert gets worse: then it counts (and
 				// reminds) again.
@@ -556,7 +563,9 @@ func (c *Core) renotify() {
 		}
 		name := c.displayName(d)
 		title := fmt.Sprintf("Weiterhin %s: %s – %s", stateWord(oa.a.Severity), name, oa.a.CheckName)
-		c.send(c.message(sevName(oa.a.Severity), name, title, oa.a.Message, c.alertDetails(d, rt, cs, "", oa.a.Started)), sevName(oa.a.Severity))
+		m := c.message(sevName(oa.a.Severity), name, title, oa.a.Message, c.alertDetails(d, rt, cs, "", oa.a.Started))
+		m.Pictures = c.alertPictures(oa.a)
+		c.send(m, sevName(oa.a.Severity))
 	}
 }
 

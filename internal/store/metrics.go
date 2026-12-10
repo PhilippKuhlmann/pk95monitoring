@@ -32,10 +32,10 @@ func seriesCacheKey(deviceID, name, instance string) string {
 	return deviceID + "\x00" + name + "\x00" + instance
 }
 
-// seriesInstance is the instance a metric is stored under. Network checks report their
+// SeriesInstance is the instance a metric is stored under. Network checks report their
 // metrics without one (ping.rtt, http.time, …) and a device can have several of a kind, so
 // each network check gets its own series under its check ID.
-func seriesInstance(checkKey, instance string) string {
+func SeriesInstance(checkKey, instance string) string {
 	if id, ok := strings.CutPrefix(checkKey, "net:"); ok && instance == "" {
 		return id
 	}
@@ -86,7 +86,7 @@ func (s *Store) WriteMetrics(deviceID string, ts int64, checks []model.Check) er
 			if math.IsNaN(m.Value) || math.IsInf(m.Value, 0) {
 				continue
 			}
-			inst := seriesInstance(c.Key, m.Instance)
+			inst := SeriesInstance(c.Key, m.Instance)
 			key := seriesCacheKey(deviceID, m.Name, inst)
 			id, ok := fresh[key]
 			if !ok {

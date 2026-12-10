@@ -907,8 +907,12 @@ entscheiden nur sie – je Regel:
   niemand quittiert.
 - **Eskalation:** nach N Minuten ohne Quittung einmal zusätzlich an andere Empfänger (z. B. den Chef).
 - **Ruhezeit:** z. B. 22–7 Uhr an Werktagen. Meldungen werden zurückgehalten; am Ende kommt eine Zusammenfassung
-  mit allen Alarmen der Nacht und ob sie schon wieder behoben sind. Kritische Alarme auf Wunsch trotzdem sofort.
+  mit allen Alarmen der Nacht, dem Grund und ob sie schon wieder behoben sind. Kritische Alarme auf Wunsch trotzdem sofort.
   Alarme, die innerhalb der Benachrichtigungs-Verzögerung wieder weg waren, fehlen auch in der Zusammenfassung.
+
+**Diagramm in der Mail:** Geht es um einen Messwert (CPU, Arbeitsspeicher, Netzwerk, IO-Wartezeit, Festplatte …),
+zeigt die Mail seinen Verlauf mit den Schwellwerten und dem markierten Alarm, auch bei „Wieder OK“ und in der
+Zusammenfassung der Ruhezeit. Telegram bekommt das Diagramm als Bild.
 
 Wer über mehrere Regeln dran ist, bekommt jede Meldung nur einmal. Systemmeldungen gehen immer an alle Wege.
 

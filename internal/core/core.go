@@ -642,6 +642,9 @@ func (c *Core) deliver(ns notify.Settings, m notify.Message) {
 	c.notifyWG.Add(1)
 	go func() {
 		defer c.notifyWG.Done()
+		if ns.MailEnabled || ns.TelegramEnabled && ns.TelegramFiles {
+			m = withPictures(m)
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
 		defer cancel()
 		err := c.Notify(ctx, ns, m)

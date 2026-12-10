@@ -45,7 +45,7 @@ func TestTelegramSend(t *testing.T) {
 	})
 	m := Message{Severity: "warning", Title: "Datensicherung unvollständig", Body: "3 von 4 <Servern> gesichert.", Host: "pk95",
 		Details: &Details{Status: "warning", Facts: []Fact{{Label: "Dauer", Value: "12 Min."}}, RowsTitle: "Server",
-			Rows:   []Row{{Kind: "VM", ID: "100", Name: "dc01", Status: "ok", Size: "32 GiB"}, {Kind: "VM", ID: "112", Name: "win", Status: "error", Info: "nicht gesichert"}},
+			Rows:   []Row{{Kind: "VM", ID: "100", Name: "dc01", Status: "ok", Size: "32 GiB"}, {Kind: "VM", ID: "112", Name: "win", Reason: "Platte <voll>", Status: "error", Info: "nicht gesichert"}},
 			Log:    []string{"ERROR: VM 112 failed"},
 			Images: []Image{{CID: "s1", Caption: "dc01 startet", Status: "ok"}}},
 		Attachments: []Attachment{{Name: "s1.jpg", ContentType: "image/jpeg", Data: []byte("x"), ContentID: "s1"}, {Name: "bericht.html", ContentType: "text/html", Data: []byte("<p>")}}}
@@ -54,7 +54,7 @@ func TestTelegramSend(t *testing.T) {
 		t.Fatal(err)
 	}
 	text, _ := msg["text"].(string)
-	for _, want := range []string{"⚠️ <b>Datensicherung unvollständig</b>", "&lt;Servern&gt;", "<b>Dauer:</b> 12 Min.", "❌ VM 112 <b>win</b> – nicht gesichert", "<pre>ERROR: VM 112 failed</pre>"} {
+	for _, want := range []string{"⚠️ <b>Datensicherung unvollständig</b>", "&lt;Servern&gt;", "<b>Dauer:</b> 12 Min.", "❌ VM 112 <b>win</b>: Platte &lt;voll&gt; – nicht gesichert", "<pre>ERROR: VM 112 failed</pre>"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text misses %q:\n%s", want, text)
 		}

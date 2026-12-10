@@ -70,6 +70,9 @@ func Text(m Message) string {
 			for _, r := range d.Rows {
 				mark := map[string]string{"ok": "OK  ", "warning": "WARN", "error": "FEHL"}[rowStatus(r.Status)]
 				line := fmt.Sprintf("  %s %s %s %s", mark, r.Kind, r.ID, r.Name)
+				if r.Reason != "" {
+					line = strings.TrimRight(line, " ") + ": " + r.Reason
+				}
 				var extra []string
 				for _, x := range []string{r.Duration, r.Size, timeShort(r.Time), r.Info} {
 					if x != "" {
@@ -155,7 +158,7 @@ var mailTmpl = template.Must(template.New("mail").Funcs(template.FuncMap{
       </tr>
       {{range .Rows}}{{$t := tone .Status}}<tr>
         <td style="padding:9px 10px;border-top:1px solid #f3f4f6;vertical-align:top;white-space:nowrap;"><span style="display:inline-block;padding:2px 8px;border-radius:2px;background:{{$t.Wash}};color:{{$t.Ink}};font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.03em;">{{$t.Mark}} {{$t.Word}}</span></td>
-        <td style="padding:9px 10px;border-top:1px solid #f3f4f6;vertical-align:top;"><span style="display:inline-block;padding:0 5px;border-radius:2px;background:#f3f4f6;color:#374151;font-family:Menlo,Consolas,monospace;font-size:11px;">{{.Kind}}</span> <b>{{.ID}}</b> {{.Name}}</td>
+        <td style="padding:9px 10px;border-top:1px solid #f3f4f6;vertical-align:top;"><span style="display:inline-block;padding:0 5px;border-radius:2px;background:#f3f4f6;color:#374151;font-family:Menlo,Consolas,monospace;font-size:11px;">{{.Kind}}</span> <b>{{.ID}}</b> {{.Name}}{{if .Reason}}<div style="color:#111827;margin-top:4px;">{{.Reason}}</div>{{end}}</td>
         <td style="padding:9px 10px;border-top:1px solid #f3f4f6;vertical-align:top;color:#374151;">{{if .Duration}}{{.Duration}}{{end}}{{if .Size}}{{if .Duration}} · {{end}}{{.Size}}{{end}}{{if .Time}}{{if or .Duration .Size}} · {{end}}{{when .Time}}{{end}}{{if .Info}}<div style="color:{{if eq .Status "ok"}}#6b7280{{else}}{{$t.Accent}}{{end}};font-size:12px;margin-top:2px;">{{.Info}}</div>{{end}}</td>
       </tr>{{end}}
     </table></td></tr>{{end}}
@@ -164,11 +167,11 @@ var mailTmpl = template.Must(template.New("mail").Funcs(template.FuncMap{
     <div style="background:#f9fafb;color:#374151;border:1px solid #e5e7eb;border-radius:3px;padding:10px 12px;font-family:Menlo,Consolas,monospace;font-size:11.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word;">{{range .Log}}{{.}}
 {{end}}</div></td></tr>{{end}}{{end}}
   {{with .D}}{{if .Images}}<tr><td style="padding:20px 24px 0;">
-    <div style="font-size:15px;font-weight:700;color:#111827;margin-bottom:8px;">Bildschirm nach dem Start</div>
+    <div style="font-size:15px;font-weight:700;color:#111827;margin-bottom:8px;">{{if .ImagesTitle}}{{.ImagesTitle}}{{else}}Bilder{{end}}</div>
     {{range .Images}}{{$t := tone .Status}}<div style="margin:0 0 14px;border:1px solid #e5e7eb;border-radius:3px;overflow:hidden;">
-      <img src="{{index $.Imgs .CID}}" alt="{{.Caption}}" width="630" style="display:block;width:100%;max-width:630px;height:auto;background:#000;">
-      <div style="padding:7px 10px;font-size:12px;color:#374151;background:#f9fafb;"><span style="display:inline-block;padding:1px 6px;border-radius:2px;background:{{$t.Wash}};color:{{$t.Ink}};font-weight:700;font-size:10px;text-transform:uppercase;">{{$t.Mark}} {{$t.Word}}</span> {{.Caption}}</div></div>{{end}}
-  </td></tr>{{end}}{{if .Note}}<tr><td style="padding:16px 24px 0;font-size:14px;color:#374151;">📎 {{.Note}}</td></tr>{{end}}{{end}}
+      <img src="{{index $.Imgs .CID}}" alt="{{.Caption}}" width="630" style="display:block;width:100%;max-width:630px;height:auto;">
+      <div style="padding:7px 10px;font-size:12px;color:#374151;background:#f9fafb;">{{if .Status}}<span style="display:inline-block;padding:1px 6px;border-radius:2px;background:{{$t.Wash}};color:{{$t.Ink}};font-weight:700;font-size:10px;text-transform:uppercase;">{{$t.Mark}} {{$t.Word}}</span> {{end}}{{.Caption}}</div></div>{{end}}
+  </td></tr>{{end}}{{if .Note}}<tr><td style="padding:16px 24px 0;font-size:14px;color:#374151;">{{if $.Files}}📎 {{end}}{{.Note}}</td></tr>{{end}}{{end}}
   {{if .Link}}<tr><td style="padding:24px 24px 0;">
     <a href="{{.Link}}" style="display:inline-block;background:#1f73d6;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:10px 18px;border-radius:3px;">Details ansehen</a></td></tr>{{end}}
   <tr><td style="padding:24px;"><div style="border-top:1px solid #e5e7eb;padding-top:14px;font-size:12px;color:#6b7280;line-height:1.6;">
@@ -210,6 +213,7 @@ func renderHTML(m Message, preview bool) string {
 	imgs := map[string]template.URL{}
 	for _, a := range m.Attachments {
 		if a.ContentID == "" {
+			data["Files"] = true // attached for the reader, not shown in the mail
 			continue
 		}
 		if preview {

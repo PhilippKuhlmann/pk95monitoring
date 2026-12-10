@@ -267,7 +267,8 @@ func TestNotifyQuietDigest(t *testing.T) {
 	}
 	rows := l[0].m.Details.Rows
 	if len(rows) != 2 || rows[0].Name != "App" || rows[0].Status != "ok" || !strings.HasPrefix(rows[0].Info, "Behoben um 01:00") ||
-		rows[1].Name != "CPU" || rows[1].Status != "warning" || !strings.HasPrefix(rows[1].Info, "Noch offen") {
+		rows[1].Name != "CPU" || rows[1].Status != "warning" || rows[1].Info != "Noch offen" ||
+		rows[0].Reason == "" || rows[1].Reason != "CPU hoch" {
 		t.Fatalf("rows: %+v", rows)
 	}
 	evs, err := e.st.Events(context.Background(), "info", 0, 100)

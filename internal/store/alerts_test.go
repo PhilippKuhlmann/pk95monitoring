@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	"pk95monitoring/internal/model"
@@ -16,7 +17,9 @@ func TestAlertLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpdateAlert(id, model.StateCrit, "Festplatte / 97 % ≥ 95 %"); err != nil {
+	limit := 95.0
+	metrics := []model.AlertMetric{{Name: "disk.usage", Instance: "/", Unit: "%", Crit: &limit}}
+	if err := s.UpdateAlert(id, model.StateCrit, "Festplatte / 97 % ≥ 95 %", metrics); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.AckAlert(id, "admin", 1100, 0, ""); err != nil {
@@ -27,8 +30,9 @@ func TestAlertLifecycle(t *testing.T) {
 		t.Fatalf("ActiveAlerts = %v %v", active, err)
 	}
 	want := a
+	want.Metrics = metrics
 	want.ID, want.Severity, want.Message, want.AckedBy, want.AckedAt = id, model.StateCrit, "Festplatte / 97 % ≥ 95 %", "admin", 1100
-	if active[0] != want {
+	if !reflect.DeepEqual(active[0], want) {
 		t.Fatalf("alert = %+v\nwant  %+v", active[0], want)
 	}
 	if err := s.CloseAlert(id, 1200); err != nil {
@@ -44,7 +48,7 @@ func TestAlertLifecycle(t *testing.T) {
 	if len(all) != 1 || all[0].Ended != 1200 {
 		t.Fatalf("closed alert = %+v", all)
 	}
-	for _, err := range []error{s.UpdateAlert(999, "crit", ""), s.AckAlert(999, "x", 1, 0, "")} {
+	for _, err := range []error{s.UpdateAlert(999, "crit", "", nil), s.AckAlert(999, "x", 1, 0, "")} {
 		if !errors.Is(err, ErrNotFound) {
 			t.Errorf("unknown alert: %v", err)
 		}

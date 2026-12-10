@@ -189,11 +189,12 @@ func judge(t model.Threshold, v float64) (state string, limit float64) {
 // thrResult is the threshold verdict of one check (before hysteresis).
 type thrResult struct {
 	state   string
-	count   int    // consecutive bad values needed (of the worst metric)
-	reason  string // e.g. "Festplattenbelegung / 91 % ≥ 85 %" (all metrics at the worst state)
-	value   string // value of the first worst metric, e.g. "91 %"
-	limit   string // its limit, e.g. "≥ 85 %"
-	metrics int    // number of metrics that had a threshold
+	count   int                 // consecutive bad values needed (of the worst metric)
+	reason  string              // e.g. "Festplattenbelegung / 91 % ≥ 85 %" (all metrics at the worst state)
+	value   string              // value of the first worst metric, e.g. "91 %"
+	limit   string              // its limit, e.g. "≥ 85 %"
+	metrics int                 // number of metrics that had a threshold
+	bad     []model.AlertMetric // the metrics named in reason
 }
 
 // thresholdsOf judges all metrics of a check.
@@ -225,11 +226,12 @@ func thresholdsOf(ch model.Check, lists ...[]model.Threshold) thrResult {
 		label := instanceLabel(MetricLabel(m.Name), inst)
 		text := label + " " + fmtValue(m.Value, unit) + " " + op + " " + fmtLimit(limit, unit)
 		if model.Rank(st) > model.Rank(r.state) {
-			r.state, r.count, reasons = st, max(t.Count, 1), nil
+			r.state, r.count, reasons, r.bad = st, max(t.Count, 1), nil, nil
 			r.value, r.limit = fmtValue(m.Value, unit), op+" "+fmtLimit(limit, unit)
 		}
 		if st == r.state {
 			reasons = append(reasons, text)
+			r.bad = append(r.bad, model.AlertMetric{Name: m.Name, Instance: m.Instance, Unit: unit, Warn: t.Warn, Crit: t.Crit, Below: t.Below})
 		}
 	}
 	r.reason = strings.Join(reasons, ", ")
@@ -274,7 +276,7 @@ func (c *Core) evaluate(d model.Device, rt *devState, prev map[string]model.Chec
 	case thr != model.StateOK && model.Rank(thr) >= model.Rank(native):
 		if thr == tr.state {
 			cs.Reason = tr.reason
-			rt.detail[ch.Key] = [2]string{tr.value, tr.limit}
+			rt.detail[ch.Key] = thrDetail{tr.value, tr.limit, tr.bad}
 		} else { // hysteresis keeps the previous verdict while the value got worse
 			cs.Reason = p.Reason
 		}
@@ -315,7 +317,7 @@ func fmtNum(v float64) string {
 }
 
 func humanBytes(b float64) string {
-	units := []string{"B", "KB", "MB", "GB", "TB", "PB"}
+	units := []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB"}
 	i := 0
 	for math.Abs(b) >= 1024 && i < len(units)-1 {
 		b /= 1024
@@ -337,7 +339,7 @@ func withUnit(num, unit string) string {
 	return num + " " + unit
 }
 
-// fmtValue formats a measured value with its unit, e.g. "91 %", "1,2 GB", "350 ms".
+// fmtValue formats a measured value with its unit, e.g. "91 %", "1,2 GiB", "350 ms".
 func fmtValue(v float64, unit string) string {
 	switch unit {
 	case "B":

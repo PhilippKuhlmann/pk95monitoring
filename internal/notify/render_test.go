@@ -38,6 +38,18 @@ func TestHTMLColorsAndContent(t *testing.T) {
 	}
 }
 
+// The quiet-time summary says what was wrong, also for alerts that are over.
+func TestRowReason(t *testing.T) {
+	m := Message{Severity: "info", Title: "Ruhezeit", Details: &Details{Status: "ok", Rows: []Row{{Kind: "Warnung", ID: "pve02", Name: "Knoten",
+		Reason: "IO-Wartezeit <sda> 15 % ≥ 10 %", Status: "ok", Duration: "20 Min.", Info: "Behoben um 06:25 Uhr"}}}}
+	if h := HTML(m); !strings.Contains(h, "IO-Wartezeit &lt;sda&gt; 15 % ≥ 10 %</div>") {
+		t.Errorf("html:\n%s", h)
+	}
+	if x := Text(m); !strings.Contains(x, "OK   Warnung pve02 Knoten: IO-Wartezeit <sda> 15 % ≥ 10 % – 20 Min., Behoben um 06:25 Uhr") {
+		t.Errorf("text:\n%s", x)
+	}
+}
+
 func TestBuildMailWithImagesAndAttachment(t *testing.T) {
 	m := sample("ok")
 	m.Details.Images = []Image{{CID: "shot-100@pk95", Caption: "100 dc01", Status: "ok"}}

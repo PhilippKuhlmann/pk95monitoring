@@ -733,6 +733,7 @@ func TestMigrateNetCheckSeries(t *testing.T) {
 		`INSERT INTO series (device_id, name, instance, unit, check_key) VALUES ('d1', 'ping.rtt', '', 'ms', 'net:aaaaaa')`,
 		`INSERT INTO series (device_id, name, instance, unit, check_key) VALUES ('d1', 'disk.usage', '/', '%', 'disk:/')`,
 		// a version 2 database has no later columns and tables
+		`ALTER TABLE alerts DROP COLUMN metrics`,
 		`ALTER TABLE alerts DROP COLUMN held`,
 		`ALTER TABLE sessions DROP COLUMN passkey_id`,
 		`ALTER TABLE users DROP COLUMN passkey_handle`,

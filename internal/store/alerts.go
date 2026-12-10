@@ -13,19 +13,30 @@ import (
 
 // ---- alerts ----
 
-const alertCols = "id, device_id, device_name, check_key, check_name, severity, message, started, ended, acked_by, acked_at, ack_until, ack_note, held"
+const alertCols = "id, device_id, device_name, check_key, check_name, severity, message, started, ended, acked_by, acked_at, ack_until, ack_note, held, metrics"
 
 // OpenAlert stores a new active alert (Started 0 = now) and returns its id.
 func (s *Store) OpenAlert(a model.Alert) (int64, error) {
 	if a.Started == 0 {
 		a.Started = time.Now().Unix()
 	}
-	res, err := s.db.Exec(`INSERT INTO alerts (device_id, device_name, check_key, check_name, severity, message, started, ended, held)
-		VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`, a.DeviceID, a.DeviceName, a.CheckKey, a.CheckName, a.Severity, a.Message, a.Started, a.Held)
+	res, err := s.db.Exec(`INSERT INTO alerts (device_id, device_name, check_key, check_name, severity, message, started, ended, held, metrics)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`, a.DeviceID, a.DeviceName, a.CheckKey, a.CheckName, a.Severity, a.Message, a.Started, a.Held, metricsJSON(a.Metrics))
 	if err != nil {
 		return 0, err
 	}
 	return res.LastInsertId()
+}
+
+func metricsJSON(list []model.AlertMetric) string {
+	if len(list) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(list)
+	if err != nil {
+		return "" // a limit that is no number: the alert matters more than its chart
+	}
+	return string(b)
 }
 
 func affected(res sql.Result, err error) error {
@@ -40,9 +51,9 @@ func affected(res sql.Result, err error) error {
 	return nil
 }
 
-// UpdateAlert changes severity and message of an alert (e.g. escalation warn → crit).
-func (s *Store) UpdateAlert(id int64, severity, message string) error {
-	return affected(s.db.Exec("UPDATE alerts SET severity = ?, message = ? WHERE id = ?", severity, message, id))
+// UpdateAlert changes severity, message and metrics of an alert (e.g. escalation warn → crit).
+func (s *Store) UpdateAlert(id int64, severity, message string, metrics []model.AlertMetric) error {
+	return affected(s.db.Exec("UPDATE alerts SET severity = ?, message = ?, metrics = ? WHERE id = ?", severity, message, metricsJSON(metrics), id))
 }
 
 // ReleaseAlert marks the notification of a held alert as due (sent or no longer needed).
@@ -82,9 +93,15 @@ func (s *Store) queryAlerts(ctx context.Context, q string, args ...any) ([]model
 	out := []model.Alert{}
 	for rows.Next() {
 		var a model.Alert
+		var metrics string
 		if err := rows.Scan(&a.ID, &a.DeviceID, &a.DeviceName, &a.CheckKey, &a.CheckName, &a.Severity, &a.Message,
-			&a.Started, &a.Ended, &a.AckedBy, &a.AckedAt, &a.AckUntil, &a.AckNote, &a.Held); err != nil {
+			&a.Started, &a.Ended, &a.AckedBy, &a.AckedAt, &a.AckUntil, &a.AckNote, &a.Held, &metrics); err != nil {
 			return nil, err
+		}
+		if metrics != "" {
+			if err := json.Unmarshal([]byte(metrics), &a.Metrics); err != nil {
+				return nil, fmt.Errorf("alert %d: %w", a.ID, err)
+			}
 		}
 		out = append(out, a)
 	}

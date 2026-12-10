@@ -23,6 +23,7 @@ the overview for them. Shared types: `internal/model/model.go` (read it first �
 | `internal/model` | shared types (no deps) |
 | `internal/store` | SQLite: settings, objects (JSON docs), users, sessions, passkeys, events, metrics, rollups, alerts, statuses, API tokens, agent tokens |
 | `internal/notify` | e-mail / Telegram / ntfy / Gotify / webhook (copied from ProxBackup, done) |
+| `internal/chart` | line charts as PNG for notifications (mail programs do not show SVG) |
 | `internal/collect/proxmox` | Proxmox VE API client + collector |
 | `internal/collect/snmp` | SNMP collector (gosnmp); profiles incl. `unifi` and `sophos` (SFOS-FIREWALL-MIB), switch MIBs (LLDP, PoE) |
 | `internal/collect/nut` | NUT client + collector (upsd protocol, TCP 3493) |
@@ -500,10 +501,17 @@ rule exists, only the enabled rules decide (alerts no rule matches are not sent;
 - Quiet time: notifications of the rule are held (critical ones too unless quiet_critical); reminders and
   escalations wait. With `digest` the end of each quiet time sends one summary to the rule's targets (settings key
   `notify_digests` remembers the last one; caught up for 6 h after a server restart): every alert of the rule
-  that started in the quiet time with its state – "Behoben um 01:00 Uhr" (duration) or "Noch offen" (quittiert
+  that started in the quiet time with its reason (the alert message) and its state – "Behoben um 01:00 Uhr" (duration) or "Noch offen" (quittiert
   von …) – as `notify.Details.Rows`; title "Ruhezeit 22:00–07:00 Uhr: 3 Alarme, 1 noch offen". No alerts = no
   message. Alerts still `held` by the notification delay (ended within it, or within it at the end) are left out.
   Alerts held without digest are sent as "Weiterhin …" when the quiet time ends.
+- Charts (`internal/core/charts.go`, drawn as PNG by `internal/chart`): mails and Telegram (`telegram_files`) show
+  the course of the metrics that broke their threshold – alert, reminder, escalation and "Wieder OK" (at most 3), the
+  summary one per metric over the quiet time (at most 8, open and critical first) – with the limits and the alert
+  periods marked. `alerts.metrics` keeps those metrics with the limits of that time. Period: 6 h, fill levels and wear
+  7 days, a storage forecast 30 days of its fill level; longer for an older alert. An alert without a threshold shows
+  traffic or response time when the check has them. No chart for ages, remaining days and update counts. They are
+  drawn while sending (`notify.Message.Pictures`); an error only costs the picture, never the notification.
 - Events "Benachrichtigungsregel angelegt/geändert/gelöscht", "Zusammenfassung der Ruhezeit gesendet".
 
 ## System logs (Windows event log, Linux journal)

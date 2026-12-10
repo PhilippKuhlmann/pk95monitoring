@@ -64,6 +64,16 @@ type Message struct {
 	Time     time.Time
 	// Attachments go along with the mail (Inline ones are shown in the HTML via cid:).
 	Attachments []Attachment
+	// Pictures draws pictures for the message; called by the sender, in the background, and
+	// only when a channel shows them. nil = none.
+	Pictures func() Pictures
+}
+
+// Pictures are images with their inline attachments and a heading.
+type Pictures struct {
+	Title       string
+	Images      []Image
+	Attachments []Attachment
 }
 
 // Attachment is a file sent with a mail.
