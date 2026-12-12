@@ -31,7 +31,7 @@ type snapEntry struct {
 
 func (c *client) snapshots(ctx context.Context, node, kind, vmid string) ([]snapshotInfo, error) {
 	var all []snapshotInfo
-	if err := c.get(ctx, nodePath(node)+"/"+kind+"/"+url.PathEscape(vmid)+"/snapshot", nil, &all); err != nil {
+	if err := c.get(ctx, nodePath(node)+"/"+url.PathEscape(kind)+"/"+url.PathEscape(vmid)+"/snapshot", nil, &all); err != nil {
 		return nil, err
 	}
 	out := all[:0]

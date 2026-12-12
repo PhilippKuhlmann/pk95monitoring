@@ -275,8 +275,10 @@ func withDefaults(o Options) Options {
 		tr := &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // reads only titles and certificates
 			DialContext: (&net.Dialer{Timeout: timeout}).DialContext, TLSHandshakeTimeout: 3 * time.Second, DisableKeepAlives: true}
 		o.HTTP = &http.Client{Transport: tr, Timeout: 5 * time.Second,
+			// Follow redirects only on the scanned host (e.g. http → https): a device must not
+			// make the server fetch pages from elsewhere.
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) >= 3 {
+				if len(via) >= 3 || req.URL.Hostname() != via[0].URL.Hostname() {
 					return http.ErrUseLastResponse
 				}
 				return nil

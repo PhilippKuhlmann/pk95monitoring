@@ -174,6 +174,15 @@ func (c *Core) ReportMessage(ctx context.Context, month time.Time) (notify.Messa
 }
 
 // reportCSV is the full report as CSV (semicolons and decimal commas for German spreadsheets).
+// csvCell keeps spreadsheets from evaluating a text cell as a formula: device names and
+// groups can come from agents (host name), and "=HYPERLINK(…)" would run on opening.
+func csvCell(s string) string {
+	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
+		return "'" + s
+	}
+	return s
+}
+
 func reportCSV(rep Report) []byte {
 	var b bytes.Buffer
 	b.WriteString("\ufeff") // BOM: spreadsheets open UTF-8 correctly
@@ -182,7 +191,7 @@ func reportCSV(rep Report) []byte {
 	_ = w.Write([]string{"Gerät", "Typ", "Gruppe", "Verfügbarkeit %", "Ausfälle", "Ausfallzeit (Min.)", "Längster Ausfall (Min.)", "Alarme", "Problemzeit (Min.)"})
 	minutes := func(s int64) string { return strconv.FormatInt((s+30)/60, 10) }
 	for _, d := range rep.Devices {
-		_ = w.Write([]string{d.Name, typeLabel(d.Type), d.Group, strings.Replace(strconv.FormatFloat(d.Availability, 'f', 3, 64), ".", ",", 1),
+		_ = w.Write([]string{csvCell(d.Name), typeLabel(d.Type), csvCell(d.Group), strings.Replace(strconv.FormatFloat(d.Availability, 'f', 3, 64), ".", ",", 1),
 			strconv.Itoa(d.Outages), minutes(d.Downtime), minutes(d.Longest), strconv.Itoa(d.Alerts), minutes(d.ProblemTime)})
 	}
 	w.Flush()

@@ -648,11 +648,17 @@ func TestPasswordBurst(t *testing.T) {
 			t.Fatalf("setup again: %+v", a)
 		}
 	}
+	e.s.slowDown = 10 * time.Millisecond
 	burst("login", e.browser(), "/api/login", map[string]string{"username": "Admin", "password": "falsch"}, 401)
-	// the account is blocked for other addresses too
+	// Another address is not locked out of the account (the burst only counts as a slow-down
+	// for it): the owner can still sign in.
 	delete(e.s.fails, "127.0.0.1")
-	if a := e.browser().do("POST", "/api/login", map[string]string{"username": "admin", "password": testPassword}); a.code != 429 {
-		t.Errorf("account not blocked: %+v", a)
+	delete(e.s.fails, "user:admin@127.0.0.1")
+	if !e.s.limited(softKey("user:admin")) {
+		t.Error("account-wide failures not counted")
+	}
+	if a := e.browser().do("POST", "/api/login", map[string]string{"username": "admin", "password": testPassword}); a.code != 200 {
+		t.Errorf("owner locked out by another address: %+v", a)
 	}
 	for path, body := range map[string]any{
 		"/api/passkeys/begin":   map[string]string{"name": "x", "password": "falsch"},

@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"pk95monitoring/internal/collect/httpx"
 	"pk95monitoring/internal/model"
 )
 
@@ -99,7 +100,7 @@ func newClient(host string, cfg model.PBSConfig) *client {
 	}
 	return &client{base: "https://" + net.JoinHostPort(host, strconv.Itoa(port(cfg.Port))) + "/api2/json",
 		auth: "PBSAPIToken=" + strings.TrimSpace(cfg.TokenID) + ":" + strings.TrimSpace(cfg.Secret),
-		http: &http.Client{Transport: tr, Timeout: requestTimeout}}
+		http: &http.Client{Transport: tr, Timeout: requestTimeout, CheckRedirect: httpx.SameOrigin}}
 }
 
 func signature(host string, cfg model.PBSConfig) string {

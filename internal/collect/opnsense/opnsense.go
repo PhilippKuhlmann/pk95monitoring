@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"pk95monitoring/internal/collect/httpx"
 	"pk95monitoring/internal/model"
 )
 
@@ -105,7 +106,7 @@ func newClient(host string, cfg model.OPNsenseConfig) *client {
 		}
 	}
 	return &client{sig: signature(host, cfg), base: "https://" + net.JoinHostPort(host, strconv.Itoa(port(cfg.Port))),
-		key: cfg.Key, secret: cfg.Secret, http: &http.Client{Transport: tr, Timeout: requestTimeout}}
+		key: cfg.Key, secret: cfg.Secret, http: &http.Client{Transport: tr, Timeout: requestTimeout, CheckRedirect: httpx.SameOrigin}}
 }
 
 func (c *Collector) client(d model.Device) *client {

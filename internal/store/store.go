@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -165,6 +166,10 @@ type Store struct {
 	// waiting here instead of in busy_timeout keeps large batches from failing).
 	wmu    sync.Mutex
 	series map[string]int64 // series IDs by seriesCacheKey, guarded by wmu
+	// nseries is the number of series per device (loaded on first write), guarded by wmu.
+	nseries map[string]int
+	// capWarned: devices whose series cap was hit and logged, guarded by wmu.
+	capWarned map[string]bool
 
 	// rollMu serializes Rollup calls; rmu guards the rollup watermarks (see rollup.go).
 	rollMu   sync.Mutex
@@ -176,12 +181,22 @@ type Store struct {
 
 // Open opens (and migrates) the database file.
 func Open(path string) (*Store, error) {
+	// The database holds password hashes, tokens and device secrets: readable by its owner
+	// only, whatever the umask (SQLite creates the file and its -wal/-shm with 0644).
+	if f, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE, 0o600); err == nil {
+		f.Close()
+	}
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().Perm()&0o077 != 0 {
+			os.Chmod(p, 0o600)
+		}
+	}
 	db, err := sql.Open("sqlite", "file:"+path+"?"+dsnOptions)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(4)
-	s := &Store{db: db, series: map[string]int64{}}
+	s := &Store{db: db, series: map[string]int64{}, nseries: map[string]int{}, capWarned: map[string]bool{}}
 	if err := s.migrate(); err != nil {
 		db.Close()
 		return nil, err

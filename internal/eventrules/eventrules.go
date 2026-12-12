@@ -639,6 +639,16 @@ func Evaluate(rules []model.EventRule, ignore []model.EventIgnore, results map[s
 			count = "Mindestens " + count
 		}
 		switch {
+		case res.Full && n < max(1, r.Count):
+			// The newest entries filled the read, but filters or exceptions dropped them:
+			// older matching events may have been cut off (a flood of unimportant entries
+			// would otherwise turn an error into a clean OK).
+			ch.State = model.StateUnknown
+			ch.Message = fmt.Sprintf("Zu viele andere Einträge %s: nur die neuesten %d gelesen, darin %d %s – ältere Ereignisse ungeprüft",
+				Window(r.Hours), len(res.Events), n, plural(n, "Treffer", "Treffer"))
+			if n > 0 {
+				ch.Message += " – zuletzt " + Summary(hits[0])
+			}
 		case n == 0:
 			ch.Message = "Keine Ereignisse " + Window(r.Hours)
 		case n >= max(1, r.Count):

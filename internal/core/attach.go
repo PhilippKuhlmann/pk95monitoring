@@ -221,6 +221,12 @@ func attachable(typ string) bool {
 // (node optional; for an agent on a Proxmox parent it defaults to the node named like the
 // agent's host). It returns the parent. Field errors ("agent_id", "node") are German;
 // store.ErrNotFound when the parent is unknown.
+// isAttached reports whether d hangs at another device (c.mu held).
+func (c *Core) isAttached(d model.Device) bool {
+	_, ok := c.parentOf(d)
+	return ok
+}
+
 func (c *Core) Attach(parentID, agentID, node string) (model.Device, map[string]string, error) {
 	agentID = strings.TrimSpace(agentID)
 	errs := map[string]string{}

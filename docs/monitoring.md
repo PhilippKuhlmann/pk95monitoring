@@ -122,7 +122,12 @@ kritische Alarme) und „Testnachricht senden“:
 - **E-Mail** über SMTP (STARTTLS, TLS oder unverschlüsselt).
 - **Telegram:** Bot bei @BotFather anlegen (`/newbot`), dem Bot schreiben oder ihn in die Gruppe aufnehmen, dann
   „Chat-ID ermitteln“.
-- **ntfy**, **Gotify** oder **Webhook (JSON)** mit URL und optionalem Token.
+- **ntfy**, **Gotify** oder **Webhook (JSON)** mit URL und optionalem Token (bei Gotify im Header
+  `X-Gotify-Key`, nicht in der URL).
+
+Gespeicherte Passwörter und Tokens bleiben beim Speichern oder Testen nur erhalten, solange Server und Port (bei
+E-Mail) bzw. die Adresse (Webhook, Zentrale) gleich bleiben. Wer die Adresse ändert, gibt das Passwort neu ein – so
+gehen gespeicherte Zugangsdaten nie an einen anderen Server.
 
 **Erst nach einer Wartezeit benachrichtigen** (Menü **Schwellwerte** → „Benachrichtigen erst nach (Min.)“): Ein
 Alarm erscheint sofort auf der Übersicht und unter Alarme, die Nachricht geht aber erst raus, wenn er nach dieser
@@ -147,6 +152,11 @@ zeigt die Mail seinen Verlauf mit den Schwellwerten und dem markierten Alarm, au
 Zusammenfassung der Ruhezeit. Telegram bekommt das Diagramm als Bild.
 
 Wer über mehrere Regeln dran ist, bekommt jede Meldung nur einmal. Systemmeldungen gehen immer an alle Wege.
+
+**Viele Meldungen auf einmal:** Je Gerät gehen höchstens 30 Nachrichten in 10 Minuten raus, und eine Abfrage öffnet
+höchstens 50 neue Alarme. Was darüber hinausgeht, fasst eine Nachricht „Gerät: viele Meldungen auf einmal“
+zusammen; die Alarme selbst stehen trotzdem unter **Alarme**. So kann ein Gerät mit sehr vielen Checks (oder ein
+manipulierter Agent) die Benachrichtigungswege nicht fluten.
 
 ## Statusseiten
 

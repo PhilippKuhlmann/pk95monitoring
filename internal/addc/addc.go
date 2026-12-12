@@ -372,7 +372,11 @@ func replChecks(r Report, now time.Time) []model.Check {
 	var out []model.Check
 	for _, name := range slices.Sorted(maps.Keys(byPartner)) {
 		links := byPartner[name]
-		key := KeyRepl + strings.ToLower(strings.Fields(name)[0])
+		first := "unbekannt" // an empty or blank partner name has no first word
+		if f := strings.Fields(name); len(f) > 0 {
+			first = f[0]
+		}
+		key := KeyRepl + strings.ToLower(first)
 		ch := model.Check{Key: key, Name: "Replikation von " + name, Group: group, State: model.StateOK, Facts: map[string]string{}}
 		var failing, parts []string
 		oldest, worstFails := int64(0), 0

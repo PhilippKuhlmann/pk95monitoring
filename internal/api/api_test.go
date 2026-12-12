@@ -329,6 +329,17 @@ func TestAuthAndCSRF(t *testing.T) {
 	if rec.Code != 403 {
 		t.Errorf("X-PK95 must be exactly 1: %d", rec.Code)
 	}
+	// The public sign-in routes need it too (login CSRF).
+	srv := testServer()
+	srv.routes()
+	for _, path := range []string{"/api/login", "/api/logout", "/api/setup"} {
+		r := httptest.NewRequest("POST", path, strings.NewReader(`{"username":"admin","password":"x"}`))
+		rec := httptest.NewRecorder()
+		srv.mux.ServeHTTP(rec, r)
+		if rec.Code != 403 {
+			t.Errorf("%s without X-PK95: %d", path, rec.Code)
+		}
+	}
 }
 
 func TestExternalAPIAuthAndRate(t *testing.T) {
@@ -474,6 +485,7 @@ func TestClientIP(t *testing.T) {
 		}
 		return q
 	}
+	viaTLS := func(q *http.Request) *http.Request { q.TLS = &tls.ConnectionState{}; return q }
 	tlsSrv := &Server{Opt: Options{Secure: true}}
 	proxied := &Server{}
 	for _, tc := range []struct {
@@ -483,13 +495,31 @@ func TestClientIP(t *testing.T) {
 		want string
 	}{
 		{"direct", tlsSrv, r("203.0.113.9:1234", ""), "203.0.113.9"},
-		{"tls ignores xff", tlsSrv, r("10.0.0.1:1234", "198.51.100.7"), "10.0.0.1"},
+		{"tls ignores xff", tlsSrv, viaTLS(r("10.0.0.1:1234", "198.51.100.7")), "10.0.0.1"},
+		// the redirect listener of the TLS mode serves a proxy that terminates TLS
+		{"redirect listener behind proxy", tlsSrv, r("10.0.0.1:1234", "198.51.100.7"), "198.51.100.7"},
+		{"redirect listener public peer", tlsSrv, r("203.0.113.9:1234", "198.51.100.7"), "203.0.113.9"},
 		{"proxy", proxied, r("172.17.0.1:1234", "203.0.113.1, 198.51.100.7"), "198.51.100.7"},
 		{"public peer ignores xff", proxied, r("203.0.113.9:1234", "198.51.100.7"), "203.0.113.9"},
 		{"garbage xff", proxied, r("127.0.0.1:1234", "nonsense"), "127.0.0.1"},
 	} {
 		if got := tc.s.clientIP(tc.r); got != tc.want {
 			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestIPKey(t *testing.T) {
+	for in, want := range map[string]string{
+		"203.0.113.9":          "203.0.113.9",
+		"2001:db8:1:2:3:4:5:6": "2001:db8:1:2::/64",
+		"2001:db8:1:2:ffff::1": "2001:db8:1:2::/64",
+		"::ffff:198.51.100.7":  "::ffff:198.51.100.7",
+		"not-an-address":       "not-an-address",
+		"fe80::1%eth0":         "fe80::/64",
+	} {
+		if got := ipKey(in); got != want {
+			t.Errorf("ipKey(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

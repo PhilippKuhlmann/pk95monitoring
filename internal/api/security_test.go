@@ -115,7 +115,7 @@ func TestForwardedHeadersTrust(t *testing.T) {
 func TestLimitReport(t *testing.T) {
 	long := strings.Repeat("ä", 5000)
 	rep := model.AgentReport{}
-	for i := 0; i < maxReportChecks+50; i++ {
+	for i := 0; i < model.MaxReportChecks+50; i++ {
 		ch := model.Check{Key: fmt.Sprintf("k%d", i), Name: long, Group: long, Message: long, State: "ok"}
 		if i < 3 {
 			for j := 0; j < 100; j++ {
@@ -129,22 +129,22 @@ func TestLimitReport(t *testing.T) {
 		rep.Checks = append(rep.Checks, ch)
 	}
 	limitReport(&rep)
-	if len(rep.Checks) != maxReportChecks {
+	if len(rep.Checks) != model.MaxReportChecks {
 		t.Errorf("checks %d", len(rep.Checks))
 	}
 	c := rep.Checks[0]
-	if len([]rune(c.Name)) != maxCheckNameLen || len([]rune(c.Message)) != maxCheckMessageLen || len([]rune(c.Group)) != maxCheckGroupLen {
+	if len([]rune(c.Name)) != model.MaxCheckNameLen || len([]rune(c.Message)) != model.MaxCheckMessageLen || len([]rune(c.Group)) != model.MaxCheckGroupLen {
 		t.Errorf("strings not clipped: %d %d %d", len([]rune(c.Name)), len([]rune(c.Message)), len([]rune(c.Group)))
 	}
-	if len(c.Metrics) != maxCheckMetrics || len([]rune(c.Metrics[0].Name)) != maxMetricNameLen ||
-		len([]rune(c.Metrics[0].Instance)) != maxMetricInstLen || len([]rune(c.Metrics[0].Unit)) != maxMetricUnitLen {
+	if len(c.Metrics) != model.MaxCheckMetrics || len([]rune(c.Metrics[0].Name)) != model.MaxMetricNameLen ||
+		len([]rune(c.Metrics[0].Instance)) != model.MaxMetricInstLen || len([]rune(c.Metrics[0].Unit)) != model.MaxMetricUnitLen {
 		t.Errorf("metrics not limited: %d", len(c.Metrics))
 	}
-	if len(c.Facts) != maxCheckFacts {
+	if len(c.Facts) != model.MaxCheckFacts {
 		t.Errorf("facts %d", len(c.Facts))
 	}
 	for k, v := range c.Facts {
-		if len([]rune(k)) > maxFactKeyLen || len([]rune(v)) > maxFactValueLen {
+		if len([]rune(k)) > model.MaxFactKeyLen || len([]rune(v)) > model.MaxFactValueLen {
 			t.Error("fact not clipped")
 		}
 	}
@@ -154,9 +154,9 @@ func TestLimitReport(t *testing.T) {
 
 	// The total number of metrics is bounded as well.
 	rep = model.AgentReport{}
-	for i := 0; i < maxReportChecks; i++ {
+	for i := 0; i < model.MaxReportChecks; i++ {
 		ch := model.Check{Key: fmt.Sprintf("k%d", i)}
-		for j := 0; j < maxCheckMetrics; j++ {
+		for j := 0; j < model.MaxCheckMetrics; j++ {
 			ch.Metrics = append(ch.Metrics, model.Metric{Name: "m", Instance: fmt.Sprint(j)})
 		}
 		rep.Checks = append(rep.Checks, ch)
@@ -166,8 +166,8 @@ func TestLimitReport(t *testing.T) {
 	for _, ch := range rep.Checks {
 		n += len(ch.Metrics)
 	}
-	if n != maxReportMetrics {
-		t.Errorf("total metrics %d, want %d", n, maxReportMetrics)
+	if n != model.MaxReportMetrics {
+		t.Errorf("total metrics %d, want %d", n, model.MaxReportMetrics)
 	}
 }
 

@@ -137,6 +137,20 @@ func (s *Server) detach(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"device": redactDevice(d)})
 }
 
+// allowRebind lets the agent of the device register again without its token for an hour.
+func (s *Server) allowRebind(w http.ResponseWriter, r *http.Request) {
+	if err := s.C.AllowRebind(r.PathValue("id"), currentUser(r).Username); err != nil {
+		fail(w, err)
+		return
+	}
+	d, err := s.C.Device(r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"device": redactDevice(d)})
+}
+
 // saveDevice handles POST /api/devices (new) and PUT /api/devices/{id}.
 func (s *Server) saveDevice(w http.ResponseWriter, r *http.Request) {
 	var d model.Device

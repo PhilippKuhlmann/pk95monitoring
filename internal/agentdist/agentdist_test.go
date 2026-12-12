@@ -91,7 +91,7 @@ func TestInstallScripts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"$Server = 'https://mon.example:8443'", "/agent/download/windows/amd64", "Get-FileHash",
+	for _, want := range []string{"$Server = 'https://mon.example:8443'", "/agent/download/windows/amd64", "ComputeHash($bytes)", "WriteAllBytes($Exe, $bytes)", "PK95_ENROLL_KEY",
 		"PK95Agent", "pk95agent.exe", "& $Exe @installArgs", "\r\n"} {
 		if !bytes.Contains(ps, []byte(want)) {
 			t.Errorf("install.ps1 lacks %q", want)
@@ -197,7 +197,7 @@ func TestShellScriptRefuses(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"missing key", []string{"--sha256-amd64", sum(payload)}, "--key fehlt"},
+		{"missing key", []string{"--sha256-amd64", sum(payload)}, "Registrierungsschlüssel fehlt"},
 		{"missing hash", []string{"--key", "k"}, "Keine SHA-256-Prüfsumme"},
 		{"hash for other arch only", []string{"--key", "k", "--sha256-arm64", sum(payload)}, "Keine SHA-256-Prüfsumme"},
 		{"invalid hash", []string{"--key", "k", "--sha256-amd64", "xyz"}, "Ungültige SHA-256-Prüfsumme"},
@@ -226,7 +226,7 @@ func bins(linuxAmd, linuxArm, win bool) []Binary {
 func TestCommandsSelfSigned(t *testing.T) {
 	linux, windows := Commands(params, "KEY-123_abc", bins(true, true, true))
 	fp := "abcd" + strings.Repeat("ef", 30)
-	wantLinux := "curl -fsSL -k 'https://mon.example:8443/agent/install.sh' | $(command -v sudo) bash -s -- --key 'KEY-123_abc'" +
+	wantLinux := `{ printf "PK95_KEY='%s'\n" 'KEY-123_abc'; curl -fsSL -k 'https://mon.example:8443/agent/install.sh'; } | $(command -v sudo) bash -s --` +
 		" --fingerprint " + fp + " --sha256-amd64 " + strings.Repeat("a", 64) + " --sha256-arm64 " + strings.Repeat("b", 64)
 	if linux != wantLinux {
 		t.Errorf("linux:\n got %s\nwant %s", linux, wantLinux)
@@ -247,7 +247,7 @@ func TestCommandsCACertificate(t *testing.T) {
 	if strings.Contains(linux, " -k ") || strings.Contains(linux, "--fingerprint") || strings.Contains(linux, "arm64") {
 		t.Errorf("linux: %s", linux)
 	}
-	if !strings.HasPrefix(linux, "curl -fsSL 'https://mon.example.com/agent/install.sh'") {
+	if !strings.Contains(linux, "; curl -fsSL 'https://mon.example.com/agent/install.sh'; }") {
 		t.Errorf("linux: %s", linux)
 	}
 	if strings.Contains(windows, "ServerCertificateValidationCallback") || strings.Contains(windows, "-Fingerprint") {
@@ -262,7 +262,7 @@ func TestCommandsUnavailable(t *testing.T) {
 		t.Errorf("commands without binaries: %q %q", linux, windows)
 	}
 	linux, windows = Commands(params, "k';reboot;'", bins(false, true, false))
-	if windows != "" || !strings.Contains(linux, "--key 'kreboot' --fingerprint") {
+	if windows != "" || !strings.Contains(linux, `printf "PK95_KEY='%s'\n" 'kreboot';`) {
 		t.Errorf("linux=%q windows=%q", linux, windows)
 	}
 }
@@ -358,20 +358,21 @@ func TestShellScriptPassesDevice(t *testing.T) {
 	// Cut the script before the download and call the install step with a stub binary.
 	body := string(sh)
 	start := strings.Index(body, "\tlocal args=(install")
-	end := strings.Index(body, "\t/usr/local/bin/pk95agent \"${args[@]}\"")
+	end := strings.Index(body, "\t# The key goes in the environment")
 	if start < 0 || end < 0 {
 		t.Fatal("install step not found")
 	}
 	parse := body[strings.Index(body, "main() {"):strings.Index(body, "\t[ \"$(id -u)\"")]
 	script := "set -euo pipefail\ndie() { echo \"$*\" >&2; exit 1; }\nneed_value() { [ \"$1\" -ge 2 ] || die x; }\n" +
-		parse + body[start:end] + "\tprintf '%s\\n' \"${args[@]}\"\n}\nmain \"$@\"\n"
-	f := filepath.Join(t.TempDir(), "step.sh")
-	os.WriteFile(f, []byte(script), 0o600)
-	out, err := exec.Command(bash, f, "--key", "K", "--device", "demo-pve", "--node", "pve1").CombinedOutput()
+		parse + body[start:end] + "\tprintf '%s\\n' \"${args[@]}\" \"key=$key\"\n}\nmain \"$@\"\n"
+	// As the one-liner runs it: the key line in front of the script, both on stdin.
+	cmd := exec.Command(bash, "-s", "--", "--device", "demo-pve", "--node", "pve1")
+	cmd.Stdin = strings.NewReader("PK95_KEY='K'\n" + script)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if got := strings.Fields(string(out)); strings.Join(got, " ") != "install --server http://127.0.0.1:1 --key K --device demo-pve --node pve1" {
+	if got := strings.Fields(string(out)); strings.Join(got, " ") != "install --server http://127.0.0.1:1 --device demo-pve --node pve1 key=K" {
 		t.Errorf("args %q", got)
 	}
 }

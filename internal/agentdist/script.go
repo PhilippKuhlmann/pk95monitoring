@@ -131,8 +131,11 @@ func Commands(p Params, key string, bins []Binary) (linux, windows string) {
 	}
 
 	if sums["linux/amd64"] != "" || sums["linux/arm64"] != "" {
+		// The key goes into the script stream (printf is a shell builtin), not onto a command
+		// line: the arguments of sudo and bash are readable by every local account (ps,
+		// /proc/PID/cmdline) and often logged by sudo.
 		var sb strings.Builder
-		sb.WriteString("curl -fsSL")
+		fmt.Fprintf(&sb, "{ printf \"PK95_KEY='%%s'\\n\" %s; curl -fsSL", shQuote(key))
 		if p.Fingerprint != "" {
 			sb.WriteString(" -k")
 		}
@@ -142,7 +145,7 @@ func Commands(p Params, key string, bins []Binary) (linux, windows string) {
 			fmt.Fprintf(&sb, " --pinnedpubkey %s", shQuote("sha256//"+p.PubKeyPin))
 		}
 		// $(command -v sudo) is empty when sudo is missing (e.g. Proxmox VE as root).
-		fmt.Fprintf(&sb, " %s | $(command -v sudo) bash -s -- --key %s", shQuote(p.ServerURL+"/agent/install.sh"), shQuote(key))
+		fmt.Fprintf(&sb, " %s; } | $(command -v sudo) bash -s --", shQuote(p.ServerURL+"/agent/install.sh"))
 		if p.Fingerprint != "" {
 			fmt.Fprintf(&sb, " --fingerprint %s", p.Fingerprint)
 		}

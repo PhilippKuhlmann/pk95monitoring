@@ -36,6 +36,16 @@ type devState struct {
 	// the first time are accepted and keys it misses are dropped (the device's configuration
 	// or the central service selection changed, so the difference is expected).
 	acceptUnseen bool
+	// acceptMax bounds how many unseen keys acceptUnseen adopts (0 = all).
+	acceptMax int
+	// acceptedFor is the agent version whose new keys were accepted (once per version).
+	acceptedFor string
+	evalAt      int64 // agents: server time of the last evaluated report
+	// notifyFrom and notifyN count the notifications of the device in the current window;
+	// overflowSent: the summary for that window went out (see syncAlerts).
+	notifyFrom   int64
+	notifyN      int
+	overflowSent bool
 }
 
 // updateOffer remembers an update offered to an agent, so an agent that keeps reporting its
@@ -296,9 +306,53 @@ func muteReason(d model.Device, now int64) string {
 	return ""
 }
 
+// Bounds of one device's alerts: an agent token holder or a misbehaving device can report
+// thousands of failing checks. Alerts beyond maxOpenPerSync open with the next evaluation;
+// notifications beyond notifyBudget per notifyWindow are left out and summed up once.
+const (
+	maxOpenPerSync = 50
+	notifyBudget   = 30
+	notifyWindow   = 600 // seconds
+)
+
+// alertOverflow collects the notifications syncAlerts left out.
+type alertOverflow struct {
+	n     int
+	worst string
+	keys  []string
+}
+
+// budget reports whether the device may send one more notification now and counts it.
+func (rt *devState) budget(now int64) bool {
+	if now-rt.notifyFrom >= notifyWindow {
+		rt.notifyFrom, rt.notifyN, rt.overflowSent = now, 0, false
+	}
+	if rt.notifyN >= notifyBudget {
+		return false
+	}
+	rt.notifyN++
+	return true
+}
+
+func (o *alertOverflow) add(key, state string) {
+	o.n++
+	o.worst = model.Worst(o.worst, state)
+	if len(o.keys) < 50 {
+		o.keys = append(o.keys, key)
+	}
+}
+
 // syncAlerts opens, escalates and closes the alerts of a device to match its checks.
 // Caller holds c.mu.
 func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
+	var over alertOverflow
+	opened := 0
+	defer func() {
+		if over.n > 0 && !rt.overflowSent {
+			rt.overflowSent = true
+			c.notifyOverflow(d, c.displayName(d), over)
+		}
+	}()
 	muted := muteReason(d, now)
 	// Maintenance only holds back new alerts and notifications: alerts that are open keep
 	// running (with their acknowledgement) and continue after the maintenance. A disabled
@@ -324,6 +378,10 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 				continue
 			}
 			if oa == nil {
+				if opened >= maxOpenPerSync {
+					continue // opened with one of the next evaluations
+				}
+				opened++
 				// with a notification delay the alert is shown at once, but notified only when
 				// it is still open after the delay (releaseHeld)
 				a := model.Alert{DeviceID: d.ID, DeviceName: name, CheckKey: cs.Key, CheckName: cs.Name,
@@ -340,7 +398,11 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 				det := c.alertDetails(d, rt, cs, "", a.Started)
 				c.Event(sevName(cs.State), name, title, body, det, false)
 				if !a.Held {
-					c.notifyAlert(oa, d, c.message(sevName(cs.State), name, title, body, det), sevName(cs.State), false)
+					if rt.budget(now) {
+						c.notifyAlert(oa, d, c.message(sevName(cs.State), name, title, body, det), sevName(cs.State), false)
+					} else {
+						over.add(cs.Key, cs.State)
+					}
 				}
 				continue
 			}
@@ -367,7 +429,11 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 				c.Event(sevName(cs.State), name, title, body, det, false)
 				if !oa.a.Held { // a held alert is notified with the state it has when the delay is over
 					oa.notified, oa.peak = now, model.Worst(oa.peak, cs.State)
-					c.notifyAlert(oa, d, c.message(sevName(cs.State), name, title, body, det), sevName(cs.State), false)
+					if rt.budget(now) {
+						c.notifyAlert(oa, d, c.message(sevName(cs.State), name, title, body, det), sevName(cs.State), false)
+					} else {
+						over.add(cs.Key, cs.State)
+					}
 				}
 			} else {
 				c.Event("info", name, title, body, c.alertDetails(d, rt, cs, "", oa.a.Started), false)
@@ -399,7 +465,11 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 			det := c.alertDetails(d, rt, cs, "ok", 0)
 			c.Event("info", name, title, body, det, false)
 			if muted == "" && !oa.a.Held { // fixed during maintenance or within the delay: logged, not notified
-				c.notifyAlert(oa, d, c.message("info", name, title, body, det), sevName(model.Worst(oa.peak, oa.a.Severity)), true)
+				if rt.budget(now) {
+					c.notifyAlert(oa, d, c.message("info", name, title, body, det), sevName(model.Worst(oa.peak, oa.a.Severity)), true)
+				} else {
+					over.add(oa.a.CheckKey, model.StateOK)
+				}
 			}
 			continue
 		}

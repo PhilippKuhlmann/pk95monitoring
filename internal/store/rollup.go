@@ -65,6 +65,11 @@ func floorTo(t, res int64) int64 {
 func (s *Store) markDirty(ts int64) error {
 	s.rmu.Lock()
 	defer s.rmu.Unlock()
+	if s.roll.RawCut != 0 && ts < s.roll.RawCut {
+		// Samples older than the raw retention are pruned with the next PruneMetrics; they
+		// must not make the next Rollup redo (and PruneMetrics keep) the whole history.
+		ts = s.roll.RawCut
+	}
 	if s.roll.Five == 0 || ts >= s.roll.Five || (s.roll.Dirty != 0 && s.roll.Dirty <= ts) {
 		return nil
 	}

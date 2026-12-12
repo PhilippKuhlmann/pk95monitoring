@@ -256,9 +256,14 @@ func TestRegisterAttach(t *testing.T) {
 	e.agentDevice(t, "ag0", nil)
 	key := e.c.EnrollKey()
 	ctx := context.Background()
+	token := "" // the current token, sent like the agent does on re-registration
 	reg := func(dev, node, host string) (model.AgentRegistered, error) {
-		return e.c.RegisterAgent(ctx, model.AgentRegister{Key: key, AgentID: "m-" + host, Hostname: host, OS: "linux",
+		r, err := e.c.RegisterAgent(ctx, model.AgentRegister{Key: key, Token: token, AgentID: "m-" + host, Hostname: host, OS: "linux",
 			DeviceID: dev, Node: node, IPs: []string{"10.0.10.12"}}, "10.0.10.12")
+		if err == nil {
+			token = r.Token
+		}
+		return r, err
 	}
 	var ie *InputError
 	if _, err := reg("nope", "", "pve2"); !errors.As(err, &ie) {
@@ -284,6 +289,15 @@ func TestRegisterAttach(t *testing.T) {
 	}
 	if d, _ := e.c.Device(res.DeviceID); d.ParentID != p.ID || d.Node != "pve2" {
 		t.Errorf("re-registered %+v", d)
+	}
+	// Re-registering the same agent at its own node is fine; another host at that node is not
+	// (the rules of attaching in the web UI).
+	if _, err := reg(p.ID, "pve2", "PVE2.lan"); err != nil {
+		t.Errorf("same agent, same node: %v", err)
+	}
+	token = ""
+	if _, err := reg(p.ID, "pve2", "other"); !errors.As(err, &ie) {
+		t.Errorf("second agent at a taken node: %v", err)
 	}
 	// Suggestion by node IP for an agent with another host name.
 	e.agentDevice(t, "ag3", func(d *model.Device) { d.Agent.Hostname = "x"; d.Agent.IPs = []string{"10.0.10.13"} })

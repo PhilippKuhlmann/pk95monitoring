@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"unicode"
 
 	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/store"
@@ -18,6 +19,16 @@ import (
 
 // agentSaveEvery is how often LastSeen alone is written to the device (seconds).
 const agentSaveEvery = 300
+
+// minEvalGap is the shortest time between two evaluated reports of one agent (seconds). The
+// shortest agent interval is 10 s; reports arriving faster only add history, so a token
+// holder cannot make the server open and close alerts at the rate it sends requests.
+// A variable for tests that send several reports at the same simulated time.
+var minEvalGap int64 = 5
+
+// maxAcceptUnseen is how many new check keys an agent update may bring without a decision
+// of the admin; further new keys wait for acceptance like any other new check.
+const maxAcceptUnseen = 200
 
 // updateRetry is how long the same update is not offered again to an agent that still
 // reports the version it had when the update was offered (seconds).
@@ -35,8 +46,14 @@ func firstIP(ips []string, fallback string) string {
 	return ""
 }
 
+// clip trims s, removes control characters (agents send these values) and cuts it to n runes.
 func clip(s string, n int) string {
-	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s))
 	if r := []rune(s); len(r) > n {
 		return string(r[:n])
 	}
@@ -66,15 +83,30 @@ func (c *Core) RegisterAgent(ctx context.Context, req model.AgentRegister, remot
 	}
 	token := hex.EncodeToString(b)
 	now := c.Now().Unix()
+	tokenDev := "" // the device the agent's current token belongs to
+	if t := strings.TrimSpace(req.Token); t != "" {
+		tokenDev, _ = c.St.AgentDevice(t)
+	}
 
 	c.mu.Lock()
 	var d model.Device
-	found := false
+	found, allowed := false, false
 	for _, x := range c.devices {
 		if x.Type == model.TypeAgent && x.Agent != nil && x.Agent.AgentID == req.AgentID {
 			d, found = x, true
 			break
 		}
+	}
+	if found && tokenDev != d.ID {
+		// The agent ID is the machine ID or the host name: anybody with the enrollment key can
+		// send it. Taking over the device (and its token) needs the current token, or the
+		// admin's permission for a new registration.
+		if d.Agent.RebindUntil < now {
+			c.mu.Unlock()
+			return model.AgentRegistered{}, &InputError{Msg: fmt.Sprintf("Für diesen Host ist bereits das Gerät %q registriert. "+
+				"Im Monitoring beim Gerät unter Einstellungen „Neu registrieren erlauben“ wählen oder das Gerät löschen, dann die Installation wiederholen.", d.Name)}
+		}
+		allowed = true
 	}
 	if req.DeviceID != "" {
 		p, ok := c.devices[req.DeviceID]
@@ -84,12 +116,24 @@ func (c *Core) RegisterAgent(ctx context.Context, req model.AgentRegister, remot
 			msg = fmt.Sprintf("Das Gerät %q gibt es auf dem Server nicht (Option --device).", req.DeviceID)
 		case p.Type == model.TypeAgent:
 			msg = fmt.Sprintf("Das Gerät %s ist selbst ein Agent; Agents lassen sich nur an andere Geräte anhängen.", p.Name)
+		case !attachable(p.Type):
+			msg = fmt.Sprintf("An das Gerät %s kann nichts angehängt werden (Option --device).", p.Name)
+		case c.isAttached(p):
+			msg = fmt.Sprintf("Das Gerät %s ist selbst angehängt – an ein angehängtes Gerät kann nichts weiter angehängt werden.", p.Name)
+		case found && len(c.childrenOf(d.ID)) > 0:
+			msg = "An diesem Agent hängen selbst Geräte – erst dort lösen, dann mit --device installieren."
 		default:
 			req.Node, msg = c.checkNode(p, req.Node)
 			if msg != "" {
 				msg = "Option --node: " + msg
 			} else if req.Node == "" {
 				req.Node = c.nodeFor(p, req.Hostname)
+			}
+			// The same rules as attaching in the web UI: one agent per node.
+			for _, o := range c.childrenOf(p.ID) {
+				if msg == "" && req.Node != "" && (!found || o.ID != d.ID) && strings.EqualFold(o.Node, req.Node) {
+					msg = fmt.Sprintf("Option --node: Am Knoten %s ist bereits %s angehängt.", req.Node, o.Name)
+				}
 			}
 		}
 		if msg != "" {
@@ -107,6 +151,7 @@ func (c *Core) RegisterAgent(ctx context.Context, req model.AgentRegister, remot
 	a.Hostname, a.OS, a.Platform = req.Hostname, clip(req.OS, 32), clip(req.Platform, 100)
 	a.PlatformVersion, a.Kernel, a.Arch = clip(req.PlatformVersion, 100), clip(req.Kernel, 100), clip(req.Arch, 32)
 	a.Version, a.IPs = clip(req.Version, 64), clipIPs(req.IPs)
+	a.RebindUntil = 0 // a permission is used up by one registration
 	d.Agent, d.Updated = &a, now
 	if d.Host == "" {
 		d.Host = firstIP(req.IPs, remoteIP)
@@ -135,17 +180,48 @@ func (c *Core) RegisterAgent(ctx context.Context, req model.AgentRegister, remot
 	if err := c.St.SetAgentToken(d.ID, token); err != nil {
 		return model.AgentRegistered{}, err
 	}
-	what := "neu"
+	what, sev := "neu", "info"
 	if found {
 		what = "erneut"
 	}
 	body := fmt.Sprintf("%s (%s) hat sich %s registriert, Adresse %s.", req.Hostname, platformText(a), what, remoteIP)
+	if allowed {
+		sev = "warning"
+		body += " Ohne bisherigen Token, mit der Erlaubnis zur Neuregistrierung; der alte Token gilt nicht mehr."
+	}
 	if parent != "" {
 		body += " Gehört zu " + parent + "."
 	}
-	c.Event("info", d.Name, "Agent registriert", body, nil, false)
+	c.Event(sev, d.Name, "Agent registriert", body, nil, false)
 	c.wakeUp()
 	return model.AgentRegistered{DeviceID: d.ID, Token: token, Interval: d.PollInterval()}, nil
+}
+
+// AllowRebind lets the agent of device id register again without its token within the next
+// hour (the agent was uninstalled or its configuration is lost).
+func (c *Core) AllowRebind(id, by string) error {
+	c.mu.Lock()
+	d, ok := c.devices[id]
+	if !ok {
+		c.mu.Unlock()
+		return store.ErrNotFound
+	}
+	if d.Type != model.TypeAgent || d.Agent == nil {
+		c.mu.Unlock()
+		return &InputError{Msg: "Nur ein Agent kann sich neu registrieren."}
+	}
+	a := *d.Agent
+	a.RebindUntil = c.Now().Unix() + 3600
+	d.Agent = &a
+	if err := c.St.Put(KindDevice, d.ID, d); err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	c.devices[d.ID] = d
+	c.mu.Unlock()
+	c.Event("warning", d.Name, "Neuregistrierung erlaubt",
+		fmt.Sprintf("%s erlaubt, dass sich der Agent in der nächsten Stunde ohne seinen Token neu registriert.", cmp.Or(by, "Ein Admin")), nil, false)
+	return nil
 }
 
 func clipIPs(ips []string) []string {
@@ -204,15 +280,22 @@ func (c *Core) AgentReport(ctx context.Context, token string, rep model.AgentRep
 func (c *Core) IngestReport(deviceID string, rep model.AgentReport) (model.AgentReply, error) {
 	now := c.Now().Unix()
 	ts := rep.Time
+	keepMetrics := true
 	switch {
 	case ts <= 0 || ts > now:
 		ts = now
 	case !rep.Buffered && now-ts > agentSaveEvery:
 		ts = now // clock of the agent is off
+	case rep.Buffered && now-ts > int64(max(c.Settings().General.RetentionRawDays, 2))*86400:
+		// older than the raw retention: the samples would be pruned at once, but first make
+		// the rollup redo the whole history
+		keepMetrics = false
 	}
 	checks := make([]model.Check, 0, len(rep.Checks))
 	for _, ch := range rep.Checks {
-		if ch.Key == "" || ch.Key == reachKey || strings.HasPrefix(ch.Key, "net:") || len(checks) >= 2000 {
+		// Keys the server sets itself (reachability, network checks, the service inventory)
+		// cannot come from an agent.
+		if ch.Key == "" || ch.Key == reachKey || ch.Key == model.DiscoveryKey || strings.HasPrefix(ch.Key, "net:") || len(checks) >= 2000 {
 			continue
 		}
 		checks = append(checks, ch)
@@ -231,10 +314,16 @@ func (c *Core) IngestReport(deviceID string, rep model.AgentReport) (model.Agent
 	}
 	osName, upd := cmp.Or(rep.OS, agentOS(d)), c.Settings().Updates
 	checks = slices.DeleteFunc(checks, func(ch model.Check) bool { return !upd.watches(d.Type, osName, ch.Key) })
-	if !rep.Buffered && ts >= rt.lastEval {
-		// a new agent version may report new or renamed checks: those are expected
-		if d.Agent != nil && d.Agent.Version != "" && rep.Version != "" && rep.Version != d.Agent.Version {
-			rt.acceptUnseen = true
+	// Reports faster than minEvalGap (server time) only add history.
+	eval := !rep.Buffered && ts >= rt.lastEval && now-rt.evalAt >= minEvalGap
+	if eval {
+		// The agent version this server offered may report new or renamed checks: those are
+		// expected. Only that version, only once per version, and only up to maxAcceptUnseen
+		// keys: the reported version is the agent's word, and flipping it must not make every
+		// new key alert at once.
+		if ver := c.Agents.Version(); d.Agent != nil && d.Agent.Version != "" && ver != "" &&
+			rep.Version == ver && d.Agent.Version != ver && rt.acceptedFor != ver {
+			rt.acceptUnseen, rt.acceptMax, rt.acceptedFor = true, maxAcceptUnseen, ver
 		}
 		discover(d, rt, checks, now)
 		checks = c.withAbsent(d, rt, checks)
@@ -280,8 +369,8 @@ func (c *Core) IngestReport(deviceID string, rep model.AgentReport) (model.Agent
 	}
 	rt.st.LastPoll, rt.st.LastOK, rt.st.Error = now, now, ""
 	rt.dirty = true
-	if !rep.Buffered && ts >= rt.lastEval {
-		rt.lastEval = ts
+	if eval {
+		rt.lastEval, rt.evalAt = ts, now
 		prev := map[string]model.CheckStatus{}
 		for _, cs := range rt.st.Checks {
 			prev[cs.Key] = cs
@@ -301,7 +390,9 @@ func (c *Core) IngestReport(deviceID string, rep model.AgentReport) (model.Agent
 	}
 	c.mu.Unlock()
 
-	c.writeMetrics(d.ID, ts, checks)
+	if keepMetrics {
+		c.writeMetrics(d.ID, ts, checks)
+	}
 	reply := c.agentReply(d, rep)
 	if u := reply.Update; u != nil {
 		c.mu.Lock()

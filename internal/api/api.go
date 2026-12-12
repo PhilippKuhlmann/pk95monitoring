@@ -13,6 +13,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,7 +28,7 @@ import (
 const (
 	cookieName = "pk95mon_session"
 	sessionTTL = 7 * 24 * time.Hour
-	csp        = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
+	csp        = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
 )
 
 // Options describe how the server is reached.
@@ -58,7 +59,11 @@ type Server struct {
 
 	limMu sync.Mutex
 	fails map[string][]time.Time // failed logins, setup codes and enrollment keys per IP
-	hits  map[string]*window     // external API requests per IP
+	// slowDown is the delay of a login while its account has many failures from all
+	// addresses together (a variable for tests).
+	slowDown time.Duration
+	swept    time.Time          // last sweep of fails (limMu)
+	hits     map[string]*window // external API requests per IP
 
 	ceremonies ceremonies // open passkey registrations and sign-ins
 
@@ -78,7 +83,7 @@ type route struct {
 // New builds the handler.
 func New(c *core.Core, web fs.FS, opt Options) *Server {
 	s := &Server{C: c, Web: web, Opt: opt, auths: c.St, mux: http.NewServeMux(),
-		fails: map[string][]time.Time{}, hits: map[string]*window{}}
+		fails: map[string][]time.Time{}, hits: map[string]*window{}, slowDown: 2 * time.Second}
 	s.routes()
 	return s
 }
@@ -107,11 +112,13 @@ func (s *Server) routes() {
 	}
 	// public
 	pub("GET /api/session", s.getSession)
-	pub("POST /api/login", s.login)
+	// Sign-in, sign-out and setup need the CSRF header too: another site must not sign a
+	// browser in to an account of its choice (login CSRF) or out of the monitoring.
+	pub("POST /api/login", csrf(s.login))
 	pub("POST /api/login/passkey/begin", s.loginPasskeyBegin)
 	pub("POST /api/login/passkey", s.loginPasskey)
-	pub("POST /api/logout", s.logout)
-	pub("POST /api/setup", s.setup)
+	pub("POST /api/logout", csrf(s.logout))
+	pub("POST /api/setup", csrf(s.setup))
 	// status page behind its secret link
 	pub("GET /status/{token}", s.statusHTML)
 	pub("GET /api/status/{token}", s.publicStatus)
@@ -132,6 +139,7 @@ func (s *Server) routes() {
 	a("POST /api/devices/{id}/discovery", s.discovery)
 	a("POST /api/devices/{id}/attach", s.attach)
 	a("POST /api/devices/{id}/detach", s.detach)
+	a("POST /api/devices/{id}/rebind", s.allowRebind)
 	a("GET /api/devices/{id}/series", s.series)
 	a("GET /api/devices/{id}/metrics", s.metrics)
 	a("GET /api/devices/{id}/sparks", s.sparks)
@@ -315,13 +323,15 @@ func remoteIP(r *http.Request) string {
 	return h
 }
 
-// clientIP is the address of the caller. Without TLS the server runs behind a reverse proxy:
-// when the request comes from a loopback or private address, the last address in
-// X-Forwarded-For is the client (so the rate limits do not lock out everybody).
+// clientIP is the address of the caller. A request on the server's own TLS listener comes
+// from the client itself. A plain-HTTP request (PK95MON_NO_TLS, or the redirect listener
+// serving a reverse proxy that terminates TLS) from a loopback or private address comes
+// through a proxy: the last address in X-Forwarded-For is the client (so the rate limits
+// do not lock out everybody behind the proxy).
 func (s *Server) clientIP(r *http.Request) string {
 	ip := remoteIP(r)
 	xff := r.Header.Get("X-Forwarded-For")
-	if s.Opt.Secure || xff == "" || !fromProxy(r) {
+	if (s.Opt.Secure && r.TLS != nil) || xff == "" || !fromProxy(r) {
 		return ip
 	}
 	parts := strings.Split(xff, ",")
@@ -331,6 +341,24 @@ func (s *Server) clientIP(r *http.Request) string {
 	return ip
 }
 
+// limitKey is the rate limit key of the caller: its address, for IPv6 the /64 network (one
+// connection usually gets a whole /64, so per-address limits would not limit anything).
+func (s *Server) limitKey(r *http.Request) string {
+	return ipKey(s.clientIP(r))
+}
+
+func ipKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil || a.Unmap().Is4() {
+		return ip
+	}
+	p, err := a.Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return p.String()
+}
+
 // fromProxy reports whether the request comes from a loopback or private address, i.e.
 // possibly from a reverse proxy in front of the server. Only then are the X-Forwarded-*
 // headers taken into account; a client on the internet cannot set them for us.
@@ -338,6 +366,10 @@ func fromProxy(r *http.Request) bool {
 	p := net.ParseIP(remoteIP(r))
 	return p != nil && (p.IsLoopback() || p.IsPrivate())
 }
+
+// FromProxy reports whether r comes from an address a reverse proxy may have (loopback or
+// a private network): only then are X-Forwarded-* headers believed.
+func FromProxy(r *http.Request) bool { return fromProxy(r) }
 
 // ---- auth ----
 
@@ -363,6 +395,17 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
 	})
+}
+
+// csrf rejects a request without the header X-PK95: 1 (see auth).
+func csrf(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-PK95") != "1" {
+			writeErr(w, http.StatusForbidden, "Anfrage abgelehnt.")
+			return
+		}
+		next(w, r)
+	}
 }
 
 func currentUser(r *http.Request) store.User {
@@ -426,7 +469,10 @@ func (s *Server) failed(ip string) {
 
 // addFail records a failure (limMu held).
 func (s *Server) addFail(ip string, now time.Time) {
-	if len(s.fails) >= maxFailIPs {
+	// The sweep is O(n): at most once every few seconds, not with every failure once the
+	// map is full of recent entries.
+	if len(s.fails) >= maxFailIPs && now.Sub(s.swept) >= 5*time.Second {
+		s.swept = now
 		for k, list := range s.fails {
 			if len(list) == 0 || now.Sub(list[len(list)-1]) >= 15*time.Minute {
 				delete(s.fails, k)
@@ -486,6 +532,10 @@ func acctKey(name string) string {
 	return "user:" + name
 }
 
+// softKey counts the failed logins of an account from every address; it slows logins down
+// but never refuses them.
+func softKey(acct string) string { return "soft:" + acct }
+
 const tooMany = "Zu viele Fehlversuche. Bitte 15 Minuten warten."
 
 // secureCookie: HTTPS directly, or plain HTTP from a reverse proxy that terminated HTTPS
@@ -510,11 +560,17 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	// also per account: behind a proxy the client address may not be trustworthy
-	done := s.attempt(s.clientIP(r), acctKey(req.Username))
+	// The hard limit counts per address and per account and address: somebody else cannot
+	// lock the owner out of the account. Failures of an account from all addresses together
+	// (many or spoofed addresses) only slow further tries down.
+	ip, acct := s.limitKey(r), acctKey(req.Username)
+	done := s.attempt(ip, acct+"@"+ip)
 	if done == nil {
 		writeErr(w, http.StatusTooManyRequests, tooMany)
 		return
+	}
+	if s.limited(softKey(acct)) {
+		time.Sleep(s.slowDown)
 	}
 	u, err := s.C.St.UserByName(strings.TrimSpace(req.Username))
 	hash := u.Hash
@@ -522,6 +578,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		hash = dummyHash()
 	}
 	if !checkPassword(hash, req.Password) || err != nil {
+		s.failed(softKey(acct))
 		time.Sleep(400 * time.Millisecond)
 		writeErr(w, http.StatusUnauthorized, "Benutzername oder Passwort falsch.")
 		return
@@ -570,7 +627,7 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "Die Einrichtung ist bereits abgeschlossen.")
 		return
 	}
-	done := s.attempt(s.clientIP(r))
+	done := s.attempt(s.limitKey(r))
 	if done == nil {
 		writeErr(w, http.StatusTooManyRequests, tooMany)
 		return
@@ -617,7 +674,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := currentUser(r)
-	done := s.attempt(s.clientIP(r), acctKey(u.Username))
+	done := s.attempt(s.limitKey(r), acctKey(u.Username))
 	if done == nil {
 		writeErr(w, http.StatusTooManyRequests, tooMany)
 		return

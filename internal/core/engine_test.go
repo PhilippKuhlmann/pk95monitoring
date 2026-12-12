@@ -95,7 +95,21 @@ func TestAgentRegisterReportUpdate(t *testing.T) {
 	if d.Type != model.TypeAgent || d.Name != "web01" || d.Host != "10.0.0.21" || !d.Enabled || len(r1.Token) != 64 || r1.Interval != 60 {
 		t.Fatalf("registered: %+v %+v", d, r1)
 	}
-	// Re-registration finds the device by agent ID and replaces the token.
+	// Re-registration with the same agent ID but without the current token is refused: the
+	// device and its token stay as they are.
+	if _, err := e.c.RegisterAgent(ctx, reg, "198.51.100.7"); err == nil {
+		t.Fatal("re-registration without token accepted")
+	}
+	wrong := reg
+	wrong.Token = strings.Repeat("0", 64)
+	if _, err := e.c.RegisterAgent(ctx, wrong, "198.51.100.7"); err == nil {
+		t.Fatal("re-registration with a wrong token accepted")
+	}
+	if id, err := e.st.AgentDevice(r1.Token); err != nil || id != r1.DeviceID {
+		t.Fatalf("old token lost: %q %v", id, err)
+	}
+	// With the current token it finds the device by agent ID and replaces the token.
+	reg.Token = r1.Token
 	r2, err := e.c.RegisterAgent(ctx, reg, "192.0.2.1")
 	if err != nil || r2.DeviceID != r1.DeviceID || r2.Token == r1.Token || len(e.c.Devices()) != 1 {
 		t.Fatalf("re-register: %v %+v", err, r2)

@@ -102,7 +102,7 @@ func TestRegisterAndReport(t *testing.T) {
 	if fs.reg.DeviceID != "" || fs.reg.Node != "" {
 		t.Errorf("plain registration attaches: %+v", fs.reg)
 	}
-	if _, err := RegisterDevice(ctx, srv.URL, "enroll-key", fp, false, " demo-pve ", "pve1"); err != nil {
+	if _, err := RegisterDevice(ctx, srv.URL, "enroll-key", fp, false, " demo-pve ", "pve1", ""); err != nil {
 		t.Fatal(err)
 	}
 	if fs.reg.DeviceID != "demo-pve" || fs.reg.Node != "pve1" {

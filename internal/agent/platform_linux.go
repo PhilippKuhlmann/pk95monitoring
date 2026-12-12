@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -121,12 +120,14 @@ func run(ctx context.Context, timeout time.Duration, name string, args ...string
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C")
-	out, err := cmd.Output()
+	stdout, stderr := newCappedBuffer(maxCommandOutput), newCappedBuffer(maxCommandStderr)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	err := cmd.Run()
 	var ee *exec.ExitError
-	if errors.As(err, &ee) && len(bytes.TrimSpace(ee.Stderr)) > 0 {
-		err = fmt.Errorf("%w: %s", err, truncate(string(ee.Stderr), 200))
+	if errors.As(err, &ee) && strings.TrimSpace(stderr.String()) != "" {
+		err = fmt.Errorf("%w: %s", err, truncate(stderr.String(), 200))
 	}
-	return string(out), err
+	return stdout.String(), err
 }
 
 func systemdCheck(ctx context.Context) model.Check {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"math/rand/v2"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -157,28 +158,37 @@ func (c *Core) pollDevice(ctx context.Context, id string) {
 	)
 	switch d.Type {
 	case model.TypeProxmox:
-		wg.Go(func() { collected, cerr = c.Proxmox.Collect(pctx, d) })
+		wg.Go(func() { defer recoverPoll(d, &cerr); collected, cerr = c.Proxmox.Collect(pctx, d) })
 	case model.TypeSNMP:
-		wg.Go(func() { collected, cerr = c.SNMP.Collect(pctx, d) })
+		wg.Go(func() { defer recoverPoll(d, &cerr); collected, cerr = c.SNMP.Collect(pctx, d) })
 	case model.TypeNUT:
-		wg.Go(func() { collected, cerr = c.NUT.Collect(pctx, d) })
+		wg.Go(func() { defer recoverPoll(d, &cerr); collected, cerr = c.NUT.Collect(pctx, d) })
 	case model.TypeVeeam:
-		wg.Go(func() { collected, cerr = c.Veeam.Collect(pctx, d) })
+		wg.Go(func() { defer recoverPoll(d, &cerr); collected, cerr = c.Veeam.Collect(pctx, d) })
 	case model.TypePBS:
-		wg.Go(func() { collected, cerr = c.PBS.Collect(pctx, d) })
+		wg.Go(func() { defer recoverPoll(d, &cerr); collected, cerr = c.PBS.Collect(pctx, d) })
 	case model.TypeRedfish:
-		wg.Go(func() { collected, cerr = c.Redfish.Collect(pctx, d) })
+		wg.Go(func() { defer recoverPoll(d, &cerr); collected, cerr = c.Redfish.Collect(pctx, d) })
 	case model.TypeM365:
-		wg.Go(func() { collected, cerr = c.M365.Collect(pctx, d) })
+		wg.Go(func() { defer recoverPoll(d, &cerr); collected, cerr = c.M365.Collect(pctx, d) })
 	case model.TypeUniFi:
-		wg.Go(func() { collected, cerr = c.UniFi.Collect(pctx, d) })
+		wg.Go(func() { defer recoverPoll(d, &cerr); collected, cerr = c.UniFi.Collect(pctx, d) })
 	case model.TypeOPNsense:
-		wg.Go(func() { collected, cerr = c.OPNsense.Collect(pctx, d) })
+		wg.Go(func() { defer recoverPoll(d, &cerr); collected, cerr = c.OPNsense.Collect(pctx, d) })
 	}
 	ncs := netChecksOf(d)
 	nets := make([]model.Check, len(ncs))
 	for i, nc := range ncs {
-		wg.Go(func() { nets[i] = netcheck.Run(pctx, nc, d.Host) })
+		wg.Go(func() {
+			var err error
+			defer func() { // runs after recoverPoll (recover must be called by the deferred function itself)
+				if err != nil {
+					nets[i] = model.Check{Key: nc.Key(), Name: nc.Name, Group: netcheck.Group, State: model.StateUnknown, Message: err.Error()}
+				}
+			}()
+			defer recoverPoll(d, &err)
+			nets[i] = netcheck.Run(pctx, nc, d.Host)
+		})
 	}
 	wg.Wait()
 	if ctx.Err() != nil {
@@ -193,6 +203,15 @@ func (c *Core) pollDevice(ctx context.Context, id string) {
 		return
 	}
 	c.writeMetrics(id, now, kept)
+}
+
+// recoverPoll turns a panic in a collector (a bug hit by an odd answer of a device) into a
+// failed poll of that device instead of ending the whole server. Call it deferred.
+func recoverPoll(d model.Device, err *error) {
+	if r := recover(); r != nil {
+		log.Printf("poll %s (%s): panic: %v\n%s", d.ID, d.Type, r, debug.Stack())
+		*err = errors.New("Interner Fehler beim Abfragen – Details im Server-Log")
+	}
 }
 
 // writeMetrics stores the samples of a device unless it was deleted meanwhile.
@@ -214,6 +233,9 @@ func (c *Core) writeMetrics(id string, ts int64, checks []model.Check) {
 // stored (checks switched off by a rule are dropped and listed in Hidden). It returns false
 // when the device is gone.
 func (c *Core) applyPoll(id string, collected []model.Check, cerr error, nets []model.Check, now int64) ([]model.Check, bool) {
+	// The same limits as for agent reports: a monitored system decides how many jobs,
+	// interfaces or guests it reports and how long their names are.
+	collected = model.LimitChecks(slices.Clone(collected))
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	d, ok := c.devices[id]
@@ -222,7 +244,7 @@ func (c *Core) applyPoll(id string, collected []model.Check, cerr error, nets []
 		return nil, false
 	}
 	upd := c.Settings().Updates
-	collected = slices.DeleteFunc(slices.Clone(collected), func(ch model.Check) bool { return !upd.watches(d.Type, agentOS(d), ch.Key) })
+	collected = slices.DeleteFunc(collected, func(ch model.Check) bool { return !upd.watches(d.Type, agentOS(d), ch.Key) })
 	if d.Type == model.TypeProxmox && !upd.Proxmox {
 		for _, ch := range collected {
 			delete(ch.Facts, "Hinweis Updates") // the right for a check nobody wants

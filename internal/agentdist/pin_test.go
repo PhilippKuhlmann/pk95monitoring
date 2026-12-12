@@ -45,7 +45,7 @@ func TestCommandsPinned(t *testing.T) {
 	p := params
 	p.PubKeyPin = testPin
 	linux, windows := Commands(p, "k", bins(true, true, true))
-	if !strings.HasPrefix(linux, "curl -fsSL -k --pinnedpubkey 'sha256//"+testPin+"' 'https://mon.example:8443/agent/install.sh' |") {
+	if !strings.Contains(linux, "; curl -fsSL -k --pinnedpubkey 'sha256//"+testPin+"' 'https://mon.example:8443/agent/install.sh'; } |") {
 		t.Errorf("linux: %s", linux)
 	}
 	fp := "abcd" + strings.Repeat("ef", 30)

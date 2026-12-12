@@ -11,6 +11,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -38,7 +39,12 @@ func runHTTP(ctx context.Context, res *model.Check, c model.NetCheck, timeout ti
 	}
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimSpace(c.Target), nil)
 	if err != nil {
-		res.Message = "Ungültige URL: " + err.Error()
+		// The parse error quotes the URL, which may hold a password.
+		res.Message = "Ungültige URL"
+		var ue *url.Error
+		if errors.As(err, &ue) && ue.Err != nil {
+			res.Message += ": " + ue.Err.Error()
+		}
 		return
 	}
 	req.Header.Set("User-Agent", userAgent)

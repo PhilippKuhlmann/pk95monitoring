@@ -207,7 +207,21 @@ type journalLine struct {
 	Unit       string          `json:"_SYSTEMD_UNIT"`
 	AboutUnit  string          `json:"UNIT"` // systemd's messages about a unit
 	Transport  string          `json:"_TRANSPORT"`
+	UID        string          `json:"_UID"`    // set by journald: the sender cannot fake it
 	Message    json.RawMessage `json:"MESSAGE"` // a string, or an array of bytes for binary data
+}
+
+// ownName reports whether a syslog identifier names the sending process itself: equal to
+// its command name (which the kernel cuts to 15 bytes), also as the last part of
+// "postfix/smtpd".
+func ownName(ident, comm string) bool {
+	if ident == "" || comm == "" {
+		return false
+	}
+	if i := strings.LastIndexByte(ident, '/'); i >= 0 {
+		ident = ident[i+1:]
+	}
+	return ident == comm || (len(comm) == 15 && strings.HasPrefix(ident, comm))
 }
 
 // parseJournal decodes the output of "journalctl -o json" (one object per line). Lines that
@@ -228,16 +242,24 @@ func parseJournal(out string) []model.EventEntry {
 			continue
 		}
 		e := model.EventEntry{Time: us / 1_000_000, Log: eventrules.LogJournal, Source: j.Identifier, Unit: j.Unit, Level: 6}
-		if j.Transport == "kernel" {
+		kernel := j.Transport == "kernel"
+		if kernel {
 			e.Log = eventrules.LogKernel
 			if e.Source == "" {
 				e.Source = "kernel"
 			}
 		}
+		// SYSLOG_IDENTIFIER and UNIT are chosen by the sender ("logger -t smartd"). Root
+		// processes and the kernel are believed; any other process only under its own name,
+		// so a local user cannot raise SMART, crash or SSH alerts.
+		trusted := kernel || j.UID == "0"
+		if !trusted && !ownName(j.Identifier, j.Comm) {
+			e.Source = j.Comm
+		}
 		if e.Source == "" {
 			e.Source = j.Comm
 		}
-		if j.AboutUnit != "" {
+		if j.AboutUnit != "" && trusted {
 			e.Unit = j.AboutUnit
 		}
 		if p, err := strconv.Atoi(j.Priority); err == nil && p >= 0 && p <= 7 {

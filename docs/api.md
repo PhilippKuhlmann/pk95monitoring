@@ -14,7 +14,7 @@ Für eine zentrale Übersicht über alle Kunden-Container: unter **Einstellungen
 | `GET /api/v1/devices/{id}` | `{"device": {...}, "checks": [...]}` mit allen Checks des Geräts |
 | `GET /api/v1/alerts?state=active` | `{"alerts": [...]}` (`state=all` mit beendeten, neueste zuerst; `limit` bis 1000, Standard 100, `before` zum Blättern) |
 
-Höchstens 60 Anfragen pro Minute und Absender (sonst 429).
+Höchstens 60 Anfragen pro Minute und Absender (sonst 429; IPv6-Absender zählen je /64-Netz, die Statusseite zählt getrennt).
 
 ```bash
 curl -fsS -k -H "Authorization: Bearer pk95_…" https://monitor.example.de:8443/api/v1/summary

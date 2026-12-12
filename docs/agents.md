@@ -18,12 +18,14 @@ Minute steht der Server in der Liste.
 **Linux** (Debian, Ubuntu, RHEL-Familie, Proxmox-Hosts …; amd64 und arm64, systemd) als root oder mit sudo:
 
 ```bash
-curl -fsSL -k --pinnedpubkey 'sha256//…' 'https://monitor.example.de:8443/agent/install.sh' | $(command -v sudo) bash -s -- --key '…' --fingerprint … --sha256-amd64 … --sha256-arm64 …
+{ printf "PK95_KEY='%s'\n" '…'; curl -fsSL -k --pinnedpubkey 'sha256//…' 'https://monitor.example.de:8443/agent/install.sh'; } | $(command -v sudo) bash -s -- --fingerprint … --sha256-amd64 … --sha256-arm64 …
 ```
 
 Mit dem selbst erzeugten Zertifikat lädt curl das Skript nur von genau diesem Server (`--pinnedpubkey`), das
 Skript prüft den Agent per SHA-256, und der Agent pinnt den Fingerabdruck. Mit einem CA-Zertifikat (z. B. hinter
-Caddy) fallen `-k`, `--pinnedpubkey` und `--fingerprint` weg.
+Caddy) fallen `-k`, `--pinnedpubkey` und `--fingerprint` weg. Der Anmeldeschlüssel steht vor dem Skript im selben
+Datenstrom (`printf` ist in die Shell eingebaut) und erscheint so in keiner Befehlszeile: Die ist für jedes Konto
+auf dem Host lesbar (`ps`) und landet oft im sudo-Protokoll.
 
 **Windows** (Server 2016 und neuer, Windows 10/11; 64 Bit) in einer Eingabeaufforderung oder PowerShell „Als
 Administrator“:
@@ -38,12 +40,15 @@ samt `-Fingerprint`.
 **Von Hand:** Datei unter **Agents → Agent-Dateien** laden (oder aus dem GitHub-Release) und
 
 ```bash
-pk95agent install --server https://monitor.example.de:8443 --key SCHLÜSSEL --fingerprint SHA256
+PK95_ENROLL_KEY=SCHLÜSSEL pk95agent install --server https://monitor.example.de:8443 --fingerprint SHA256
 ```
+
+Den Schlüssel liest `pk95agent install` aus der Umgebungsvariablen `PK95_ENROLL_KEY`; `--key SCHLÜSSEL` geht
+weiterhin, zeigt ihn aber während der Installation in der Prozessliste.
 
 | Befehl | |
 |---|---|
-| `pk95agent install --server URL --key SCHLÜSSEL [--fingerprint SHA256] [--insecure] [--device GERÄTE-ID [--node KNOTEN]]` | anmelden, Konfiguration schreiben, Dienst einrichten und starten; mit `--device` einem vorhandenen Gerät zuordnen (siehe unten) |
+| `pk95agent install --server URL [--key SCHLÜSSEL] [--fingerprint SHA256] [--insecure] [--device GERÄTE-ID [--node KNOTEN]]` | anmelden, Konfiguration schreiben, Dienst einrichten und starten; mit `--device` einem vorhandenen Gerät zuordnen (siehe unten) |
 | `pk95agent uninstall` | Dienst, Konfiguration und Zwischenspeicher entfernen (unter Linux auch das Programm) |
 | `pk95agent once` | einen Bericht erfassen und als JSON ausgeben (Fehlersuche) |
 | `pk95agent run` | im Vordergrund laufen (so startet ihn auch der Dienst) |
@@ -58,9 +63,18 @@ Alle Befehle verstehen `--config PFAD` (Standard: die Konfigurationsdatei unten)
 - Welche Dienste laufen müssen, Intervall und Schwellwerte stellst du auf der Seite des Servers ein; der Agent
   holt sich die Einstellungen mit jeder Meldung.
 - **Updates:** Mit „Agents automatisch aktualisieren“ (Einstellungen → Agents, Standard an) ersetzen sich ältere Agents selbst
-  durch die Version des Servers – nach Prüfung der SHA-256-Prüfsumme.
+  durch die Version des Servers – nach Prüfung der SHA-256-Prüfsumme, nur vom Server selbst (keine Weiterleitung
+  zu anderen Adressen) und nur über geprüftes HTTPS (CA-Zertifikat oder Fingerabdruck). Ein Agent mit `http://`
+  oder `--insecure` aktualisiert sich nicht selbst: Ihn bitte von Hand neu installieren.
 - Ein neuer Anmeldeschlüssel (Agents → „Neu erzeugen“) sperrt nur neue Installationen; angemeldete Agents haben
   eigene Zugangsdaten.
+- **Neu installieren:** Eine erneute Installation auf demselben Host übernimmt das vorhandene Gerät nur mit dessen
+  Zugangsdaten – die liest `pk95agent install` aus der alten Konfiguration, wenn der Server gleich bleibt. Fehlt die
+  Konfiguration (Host neu aufgesetzt, Agent mit `uninstall` entfernt), beim Gerät unter **Einstellungen →
+  Neu registrieren erlauben** eine Stunde freigeben oder das Gerät löschen. So kann niemand mit dem Anmeldeschlüssel
+  und der Machine-ID eines Hosts dessen Gerät übernehmen.
+- Unter Windows gehört der Ordner `C:\ProgramData\PK95Agent` nach der Installation den Administratoren; ist er ein
+  Verweis (Junction), bricht die Installation ab.
 
 ## Active Directory
 

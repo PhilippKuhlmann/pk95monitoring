@@ -112,15 +112,20 @@ func discover(d model.Device, rt *devState, checks []model.Check, now int64) {
 		have[it.Key] = true
 		inv = append(inv, it)
 	}
+	accepted := 0
 	for _, ch := range checks {
 		if !inventoryKey(ch.Key) || have[ch.Key] {
 			continue
 		}
 		have[ch.Key] = true
+		auto := rt.acceptUnseen && (rt.acceptMax == 0 || accepted < rt.acceptMax)
+		if auto {
+			accepted++
+		}
 		inv = append(inv, model.InventoryItem{Key: ch.Key, Name: ch.Name, Group: ch.Group, First: now, Last: now,
-			New: !first && !rt.acceptUnseen && !decided(ch.Key), Removable: ch.Removable})
+			New: !first && !auto && !decided(ch.Key), Removable: ch.Removable})
 	}
-	rt.acceptUnseen = false
+	rt.acceptUnseen, rt.acceptMax = false, 0
 	if len(inv) > maxInventory {
 		// keep the present keys: drop the ones missing longest
 		slices.SortStableFunc(inv, func(a, b model.InventoryItem) int { return a.Missing - b.Missing })

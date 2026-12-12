@@ -421,6 +421,26 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
    metrics, no forecast) and gives every absent check (also the PBS ones) the state ok, or warn for `warn` (an
    alert that ends when the medium is back). Removable keys never count as vanished (discovery check, vanished
    list, `Discovery` remove); `SaveDevice` re-indexes the inventory and re-states absent checks at once.
+10. Limits against a misbehaving agent or device (the agent token, a device answer and the network are not
+   trusted):
+   - `model.LimitChecks` (`model/limits.go`) caps every report and every collection (`applyPoll`): checks, facts,
+     metrics, texts, `events` (50, newest), `runs` (50, newest), `items` (`MaxRunItems`), `jobs` (500).
+   - Agent reports: keys the server sets (`reach`, `net:*`, `discovery`) are dropped; facts lose control
+     characters. A report is evaluated (alerts, notifications) at most every 5 s per device (`minEvalGap`) and only
+     when not older than the last one; metrics of buffered reports older than `max(retention_raw_days, 2)` days are
+     dropped. `markDirty` clamps the rollup mark to the raw retention, so an old timestamp cannot force a rollup
+     of years.
+   - A new agent version makes the next collection the baseline only when it is the server's agent version, once
+     per version, and accepts at most 200 new keys (`acceptMax`).
+   - Store: at most 10 000 series per device (`store.MaxSeriesPerDevice`); further new series are dropped (logged
+     once per device).
+   - Alerts: one sync opens at most 50 alerts per device; at most 30 notifications per device in 10 minutes, the
+     rest is summed up in one "<Gerät>: viele Meldungen auf einmal" per window (`notifyOverflow`).
+   - SNMP walks stop after 50 000 PDUs or 16 MiB (`snmp.ErrWalkTooLarge`).
+   - Collectors with credentials follow redirects only to the same scheme, host and port (`httpx.SameOrigin`); the
+     network scan only on the scanned host. A panic in a collector or network check fails that poll
+     (`recoverPoll`, logged with the stack) instead of ending the server.
+   - The SQLite file (and its `-wal`/`-shm`) is created or tightened to 0600.
 
 ## Attached agents and devices (one device, several sources)
 
@@ -536,7 +556,11 @@ built-in rules (ID, name, filter, alarm) – Windows:
 
 Linux (systemd journal; logs `journal` = all messages or `kernel` = kernel messages only; sources = syslog
 identifier or systemd unit, the unit also without `.service`; levels = syslog priority 0 Notfall … 7 Debug; kernel
-messages are picked by text since their priority is unreliable):
+messages are picked by text since their priority is unreliable). `SYSLOG_IDENTIFIER` and `UNIT` are chosen by the
+sender, so `parseJournal` believes them only from the kernel and root (`_UID` 0); another process keeps its
+identifier only when it names the process itself (`_COMM`, also as the last part of `postfix/smtpd`), else its
+source is `_COMM` – a local user cannot raise SMART, crash or SSH alerts with `logger -t`. journalctl prints only the
+read fields (`--output-fields`), its output is capped at 32 MiB (other commands at 16 MiB):
 
 | ID | Name | Filter | Alarm |
 |---|---|---|---|
@@ -564,7 +588,9 @@ messages are picked by text since their priority is unreliable):
   rule with a central ID replaces it), `event_ignore` (≤ 200). A device PUT with `null` for one of them keeps it.
   Effective rules = enabled central ones not switched off + enabled own ones (`eventrules.Effective`).
 - Check `ev:<id>`: state = severity when count ≥ Count, else ok ("3 Ereignisse in der letzten Stunde (Alarm ab
-  20)"); "Mindestens …" when a log returned max events; unknown when the log could not be read, and "Das Protokoll wird
+  20)"); "Mindestens …" when a log returned max events; unknown "Zu viele andere Einträge …" when it returned max
+  events but fewer hits than Count survive (older matching events may have been pushed out of the newest-first
+  window); unknown when the log could not be read, and "Das Protokoll wird
   gerade gelesen" (unknown) until the first query of an agent finished – a missing check would end its open alert,
   which would open (and notify) again with the next result. Events log
   "Ereignisregel gespeichert/gelöscht/zurückgesetzt", "Ausnahme angelegt".
@@ -815,17 +841,25 @@ ProxBackup). Errors: `{"error": "…", "fields": {"name": "…"}}` with 4xx. Tim
 Secrets (`proxmox.secret`, `snmp.community`, `snmp.auth_pass`, `snmp.priv_pass`, `nut.password`,
 notify passwords/tokens, central token) are never sent back: they come as `""` plus
 `"has_secret": true`-style flags (`proxmox.has_secret`, `snmp.has_community`, `snmp.has_auth_pass`,
-`snmp.has_priv_pass`, `nut.has_password`); on save an empty secret keeps the stored one.
+`snmp.has_priv_pass`, `nut.has_password`); on save or test an empty secret keeps the stored one only for the
+same destination (`core.sameTarget`: host and port of the device, `sameApp`: tenant and client ID for Microsoft
+365, `keepNotifySecrets`/`sameOrigin`: SMTP host and port, webhook and central URL origin), otherwise it must be
+entered again. CSP: `default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors
+'none'; base-uri 'none'; form-action 'self'; object-src 'none'`.
 
 Public:
 - `GET /api/session` → `{setup, version, instance, passkeys, user?}` (`passkeys`: there is at least one; `user` only with a valid session)
-- `POST /api/login {username, password}` → `{user}` (rate limited: 10 failures / 15 min per client and per account; a try counts before the password is checked); `POST /api/logout` → `{ok}`; `POST /api/setup {code, username, password}` → `{user}`
+- `POST /api/login {username, password}` → `{user}` (rate limited: 10 failures / 15 min per client and per
+  account + client, a try counts before the password is checked; failures of an account from all addresses only
+  slow its sign-ins down by 2 s, so nobody can lock the owner out; clients are IPv4 addresses or IPv6 /64 networks,
+  `X-Forwarded-For` only from a private or loopback peer and not on the TLS listener); `POST /api/logout` → `{ok}`;
+  `POST /api/setup {code, username, password}` → `{user}`. All three need `X-PK95: 1` (login CSRF).
 - `POST /api/login/passkey/begin` → `{id, options}` (`options` = `PublicKeyCredentialRequestOptions`, binary values base64url;
   409 with the reason when passkeys cannot work on this address or none exists for it); `POST /api/login/passkey {id,
   credential}` → `{user}` (401 refused; same rate limit as the password). Both need `X-PK95: 1`.
 - `GET /status/{token}` → `web/status.html` (404 with the same page for an unknown token or a switched-off page;
   `X-Robots-Tag: noindex`, `Referrer-Policy: no-referrer`); `GET /api/status/{token}` → PublicStatus (404 likewise;
-  60 requests per minute and client like the external API). `web/status.js` renders it and reloads every minute.
+  60 requests per minute and client, counted apart from the external API). `web/status.js` renders it and reloads every minute.
 
 Authenticated:
 - `GET /api/overview` → `{counts:{ok,warn,crit,unknown,maintenance,disabled}, totals:Totals, offline:[DashCheck], problems:[DashCheck], devices:[DeviceRow], alerts:[Alert active], events:[Event ×10], recent:[Event of the last 12 h, ≤300], groups:[string], outlook:Outlook, notify_failed:[{channel, error, since}]}`
@@ -869,6 +903,9 @@ Authenticated:
   `agent_id`/`node`, 404 for an unknown parent); `POST /api/devices/{id}/detach` (id = the attached agent) → `{device}`
   (`status.checks[].mode` "quiet" and `.muted` warn/crit for quiet checks, `status.hidden: [{key, name, group}]`
   for checks switched off by a rule, omitted when empty)
+- `POST /api/devices/{id}/rebind` → Device (agent devices: `agent.rebind_until` = now + 1 h, warning event
+  "Neuregistrierung erlaubt"; until then one registration with this host's agent ID may take over the device
+  without its token)
 - `POST /api/devices/{id}/poll` → `{status}` (polls now; an agent cannot be polled, only its network checks: the UI – `checkNow` – then waits
   for a new `device.agent.last_seen`, counting down to the expected report)
 - `POST /api/devices/{id}/maintenance {until, note}` (until 0 = end) → Device. Ending a maintenance a window set
@@ -1061,7 +1098,14 @@ Central push (settings.central): every `interval` minutes `POST <url>` with Summ
   binary), which the service manager logs as 7031 "terminated unexpectedly". The agent records the time in
   `self_restarts` (config, last 5) and drops 7031/7034 events of its own service (`ServiceDisplayName`) within
   −5…+120 s of such a restart before the rules count (`agent/selfrestart.go`).
-- Install: `pk95agent install --server URL --key KEY [--fingerprint SHA256] [--insecure] [--device ID [--node NODE]]`
+- Install: `pk95agent install --server URL [--key KEY] [--fingerprint SHA256] [--insecure] [--device ID [--node NODE]]`,
+  the key preferably in the environment variable `PK95_ENROLL_KEY` (unset after reading; a command line is
+  readable by every local account). With the old config of the same server it sends the old token: a
+  registration for a known agent ID without the device's token is refused (`InputError`) unless
+  `rebind_until` is in the future. `--device` follows the rules of `Attach` (attachable parent, not attached itself,
+  no children of its own, one agent per node). On Windows `secureDir` makes Administrators the owner of the config
+  folder and its entries (DACL SYSTEM + Administrators only) and refuses reparse points; `Save` writes a fresh
+  temp file (`O_EXCL`)
   (root/Administrator) registers (with `--device`: attached to that device, see "Attached agents"), writes the config, copies itself to `/usr/local/bin/pk95agent` or
   `C:\Program Files\PK95Agent\pk95agent.exe`, installs and starts the service (systemd / Windows
   SCM via kardianos/service; re-install replaces an existing service). `uninstall` removes service,
@@ -1073,14 +1117,18 @@ Central push (settings.central): every `interval` minutes `POST <url>` with Summ
   a ring buffer (max 1440, `buffer.jsonl` next to the config) and send them oldest first later with
   `buffered: true`.
 - Self-update when `AgentReply.Update` is set (setting `agent.auto_update`, default on): download,
-  verify SHA-256, replace binary, restart.
+  verify SHA-256, replace binary, restart. Only over authenticated HTTPS (`Client.Authenticated`: CA or
+  fingerprint, not `http://` or `--insecure`), only from the server's own origin (absolute URLs elsewhere refused,
+  redirects only same-origin, at most 5).
 - One-liners (`agentdist.Commands`, shown on the Agents page; a missing binary = empty command):
-  - Linux: `curl -fsSL [-k --pinnedpubkey 'sha256//<SPKI>'] '<url>/agent/install.sh' | $(command -v sudo) bash -s -- --key '<key>' [--fingerprint <hex>] --sha256-amd64 <hex> --sha256-arm64 <hex>`
-    (`-k`/pin/fingerprint only for a self-signed certificate).
+  - Linux: `{ printf "PK95_KEY='%s'\n" '<key>'; curl -fsSL [-k --pinnedpubkey 'sha256//<SPKI>'] '<url>/agent/install.sh'; } | $(command -v sudo) bash -s -- [--fingerprint <hex>] --sha256-amd64 <hex> --sha256-arm64 <hex>`
+    (`-k`/pin/fingerprint only for a self-signed certificate; the key line comes first in the script stream, so the
+    key is on no command line; `install.sh` still accepts `--key`).
   - Windows: `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "…"` (works pasted into
     cmd.exe or PowerShell, as Administrator): TLS 1.2, for a self-signed certificate a validation
     callback that accepts only the certificate with the fingerprint, then `install.ps1` with
-    `-Key`, `-Fingerprint`, `-Sha256`.
+    `-Key`, `-Fingerprint`, `-Sha256`. `install.ps1` hashes and writes the binary from memory (no temp file
+    between check and copy) and passes the key to `pk95agent install` in `PK95_ENROLL_KEY`.
 - Install scripts (`GET /agent/install.sh|.ps1`, templates in `internal/agentdist`): download the
   right binary from `/agent/download/{os}/{arch}`, verify the SHA-256 passed in the one-liner,
   place it and run `pk95agent install …`. They accept `--device`/`--node` (`-Device`/`-Node`) and pass them on;
@@ -1102,7 +1150,10 @@ A container cannot replace itself, so installing goes through the host helper `d
   writes `request.json` `{tag, requested}`. The helper removes it, validates the tag (`^v\d+\.\d+\.\d+$`), writes
   `status.json` `{state: running|done|failed, tag, started, finished, code}` and runs `./update.sh <tag>` in the compose
   dir when present (the production server builds from the repository), else `docker compose pull <service>` +
-  `up -d <service>` (image `:latest`); output in `update.log`.
+  `up -d <service>` (image `:latest`); output in `update.log`. The helper runs as root but reads, writes and deletes in the update folder only
+  as the folder's owner (`setpriv --reuid --regid --clear-groups`, util-linux; `install` requires it): files there
+  are written by the container, so links in it must not make root touch host files. The update output goes to a
+  root-owned temp file and is copied into `update.log` as the owner.
 - The UI polls every 3 s, shows the phase (requested, running, failed with the end of `update.log`), waits through
   the restart and reloads in the new version. `updateTick` (30 s) reports a finished helper run once (key
   `<tag>/<finished>`): "Auf Version X aktualisiert", "Update auf X ohne Wirkung" (done, but the old version runs –

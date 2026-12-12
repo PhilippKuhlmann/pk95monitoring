@@ -46,35 +46,32 @@ if ($Fingerprint) {
     }.GetNewClosure()
 }
 
-$tmp = Join-Path ([IO.Path]::GetTempPath()) ('pk95agent-' + [Guid]::NewGuid().ToString('N') + '.exe')
-try {
-    Write-Host "Lade pk95agent von $Url ..."
-    (New-Object Net.WebClient).DownloadFile($Url, $tmp)
-    $hash = (Get-FileHash -Path $tmp -Algorithm SHA256).Hash
-    if ($hash -ne $Sha256) {
-        throw "Pruefsumme stimmt nicht (erwartet $Sha256, erhalten $hash). Abbruch."
-    }
-    Write-Host 'Pruefsumme in Ordnung.'
-
-    $svc = Get-Service -Name 'pk95agent' -ErrorAction SilentlyContinue
-    if ($svc -and $svc.Status -ne 'Stopped') {
-        Write-Host 'Vorhandener Dienst wird gestoppt ...'
-        Stop-Service -Name 'pk95agent' -Force
-        $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
-    }
-    New-Item -ItemType Directory -Force -Path $Dir | Out-Null
-    if (Test-Path $Exe) {
-        # A running or locked exe can be renamed but not overwritten.
-        Remove-Item "$Exe.old" -Force -ErrorAction SilentlyContinue
-        Move-Item -Path $Exe -Destination "$Exe.old" -Force
-    }
-    Copy-Item -Path $tmp -Destination $Exe -Force
+# The binary stays in memory from the download to the write: what was checked is what gets
+# installed (a file in a temp folder could be swapped between the check and the copy).
+Write-Host "Lade pk95agent von $Url ..."
+$bytes = (New-Object Net.WebClient).DownloadData($Url)
+$hash = ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)) -replace '-', '')
+if ($hash -ne $Sha256) {
+    throw "Pruefsumme stimmt nicht (erwartet $Sha256, erhalten $hash). Abbruch."
 }
-finally {
-    Remove-Item $tmp -Force -ErrorAction SilentlyContinue
-}
+Write-Host 'Pruefsumme in Ordnung.'
 
-$installArgs = @('install', '--server', $Server, '--key', $Key)
+$svc = Get-Service -Name 'pk95agent' -ErrorAction SilentlyContinue
+if ($svc -and $svc.Status -ne 'Stopped') {
+    Write-Host 'Vorhandener Dienst wird gestoppt ...'
+    Stop-Service -Name 'pk95agent' -Force
+    $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+}
+New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+if (Test-Path $Exe) {
+    # A running or locked exe can be renamed but not overwritten.
+    Remove-Item "$Exe.old" -Force -ErrorAction SilentlyContinue
+    Move-Item -Path $Exe -Destination "$Exe.old" -Force
+}
+[IO.File]::WriteAllBytes($Exe, $bytes)
+
+# The key goes in the environment of the agent process, not onto its command line.
+$installArgs = @('install', '--server', $Server)
 if ($Fingerprint) {
     $installArgs += @('--fingerprint', $Fingerprint)
 }
@@ -84,7 +81,13 @@ if ($Device) {
         $installArgs += @('--node', $Node)
     }
 }
-& $Exe @installArgs
+$env:PK95_ENROLL_KEY = $Key
+try {
+    & $Exe @installArgs
+}
+finally {
+    Remove-Item Env:PK95_ENROLL_KEY -ErrorAction SilentlyContinue
+}
 if ($LASTEXITCODE -ne 0) {
     throw "Installation fehlgeschlagen (Exit-Code $LASTEXITCODE)."
 }

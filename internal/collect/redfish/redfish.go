@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"pk95monitoring/internal/collect/httpx"
 	"pk95monitoring/internal/model"
 )
 
@@ -106,7 +107,7 @@ func newClient(host string, cfg model.RedfishConfig) *client {
 		}
 	}
 	return &client{base: "https://" + net.JoinHostPort(host, strconv.Itoa(port(cfg.Port))), user: cfg.Username, pass: cfg.Password,
-		http: &http.Client{Transport: tr, Timeout: requestTimeout}}
+		http: &http.Client{Transport: tr, Timeout: requestTimeout, CheckRedirect: httpx.SameOrigin}}
 }
 
 func signature(host string, cfg model.RedfishConfig) string {

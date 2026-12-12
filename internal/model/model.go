@@ -483,6 +483,9 @@ type AgentConfig struct {
 	Version         string   `json:"version"` // agent version
 	IPs             []string `json:"ips"`
 	LastSeen        int64    `json:"last_seen"`
+	// RebindUntil: until then the host may register again without its token (set by the
+	// admin, e.g. after the agent was uninstalled and its configuration is gone).
+	RebindUntil int64 `json:"rebind_until,omitempty"`
 	// Services that must be running (Windows service names or systemd units). Entries with
 	// "*" are patterns ("veeam*"): every matching service that runs or starts automatically.
 	Services []string `json:"services"`
@@ -852,7 +855,11 @@ type AlertMetric struct {
 
 // AgentRegister is sent once by "pk95agent install" to POST /agent/v1/register.
 type AgentRegister struct {
-	Key     string `json:"key"` // enrollment key shown in the web UI
+	Key string `json:"key"` // enrollment key shown in the web UI
+	// Token is the agent's current token when the host was registered with this server
+	// before. Re-registering an existing device needs it (or the admin's permission, see
+	// AgentConfig.RebindUntil): the agent ID alone (machine ID or host name) is no proof.
+	Token   string `json:"token,omitempty"`
 	AgentID string `json:"agent_id"`
 	// DeviceID (optional, from "pk95agent install --device") attaches the agent to that
 	// existing device (see Device.ParentID); Node optionally names the part, e.g. the PVE node.

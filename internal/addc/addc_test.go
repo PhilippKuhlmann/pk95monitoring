@@ -123,6 +123,11 @@ func TestVariants(t *testing.T) {
 	if tm := m["ad:time"]; tm.State != model.StateWarn || !strings.Contains(tm.Message, "eigenen Uhr") {
 		t.Errorf("PDC with local clock %+v", tm)
 	}
+	// A link without a partner name (a broken or blank DN from the host) must not panic.
+	blank, _ := Parse(`{"available":true,"domain":"a.b","hostname":"DC1.a.b","replication":[{"partner":" ","partition":"DC=a,DC=b"}],"sysvol":{"state":4},"services":{},"time":{}}`)
+	if len(replChecks(blank, time.Now())) != 1 {
+		t.Error("blank partner")
+	}
 	if cs := Checks(Report{}, errors.New("Zeitüberschreitung"), time.Now()); len(cs) != 1 || cs[0].State != model.StateUnknown {
 		t.Errorf("error %+v", cs)
 	}

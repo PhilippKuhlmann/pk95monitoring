@@ -151,13 +151,15 @@ func Run(ctx context.Context, cfg Config) error {
 	return runErr
 }
 
-// redirectHandler sends plain HTTP requests to the HTTPS listener. A reverse proxy that
-// already speaks HTTPS to the browser may talk plain HTTP to us: it is served instead of
-// redirected (which would loop).
+// redirectHandler sends plain HTTP requests to the HTTPS listener. A reverse proxy on a
+// private address that already speaks HTTPS to the browser may talk plain HTTP to us: it is
+// served instead of redirected (which would loop).
 func redirectHandler(listen string, handler http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Only a proxy (loopback or private address) is served; anyone else sending the
+		// headers is redirected like a browser.
 		proto := strings.ToLower(r.Header.Get("X-Forwarded-Proto"))
-		if proto == "https" || (proto == "" && r.Header.Get("X-Forwarded-For") != "") {
+		if api.FromProxy(r) && (proto == "https" || (proto == "" && r.Header.Get("X-Forwarded-For") != "")) {
 			handler.ServeHTTP(w, r)
 			return
 		}

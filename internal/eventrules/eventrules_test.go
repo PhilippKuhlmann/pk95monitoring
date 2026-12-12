@@ -165,6 +165,17 @@ func TestEvaluate(t *testing.T) {
 	if !strings.HasPrefix(full[0].Message, "Mindestens 1 Ereignis") || full[0].State != model.StateWarn {
 		t.Fatalf("full: %+v", full[0])
 	}
+	// A full read whose entries an exception drops is not a clean OK: older errors may have
+	// been pushed out of the window.
+	flood := Evaluate([]model.EventRule{crash}, ignore, map[string]Result{"service_crash": {Full: true, Events: results["service_crash"].Events}}, now)
+	if flood[0].State != model.StateUnknown || !strings.Contains(flood[0].Message, "ältere Ereignisse ungeprüft") {
+		t.Fatalf("full window without hits: %+v", flood[0])
+	}
+	// Below the alarm count, too (2 of 20 failed logons).
+	few := Evaluate([]model.EventRule{logons}, nil, map[string]Result{"failed_logons": {Full: true, Events: results["failed_logons"].Events}}, now)
+	if few[0].State != model.StateUnknown || !strings.Contains(few[0].Message, "zuletzt") {
+		t.Fatalf("full window below count: %+v", few[0])
+	}
 }
 
 func TestTexts(t *testing.T) {

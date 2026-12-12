@@ -145,7 +145,7 @@ func (s *Server) rotateStatusToken(w http.ResponseWriter, r *http.Request) {
 // publicStatus answers the data of the status page.
 func (s *Server) publicStatus(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-	if !s.allow(s.clientIP(r), time.Now()) {
+	if !s.allow("status:"+s.limitKey(r), time.Now()) {
 		w.Header().Set("Retry-After", "60")
 		writeErr(w, http.StatusTooManyRequests, "Zu viele Anfragen. Bitte eine Minute warten.")
 		return

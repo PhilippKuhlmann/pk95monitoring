@@ -106,6 +106,11 @@ func (u *Updater) log() *slog.Logger {
 }
 
 func (u *Updater) install(ctx context.Context, upd model.AgentUpdate) error {
+	// Over plain http or with --insecure the offer and its checksum could come from anyone
+	// on the network path; installing it would run their code as root/SYSTEM.
+	if !u.Client.Authenticated() {
+		return errors.New("automatische Updates nur über geprüftes HTTPS (Zertifikat oder Fingerprint); Agent bitte manuell aktualisieren")
+	}
 	want, err := NormalizeFingerprint(upd.SHA256) // same format: 64 hex characters
 	if err != nil || want == "" {
 		return errors.New("Update ohne gültige SHA-256-Prüfsumme")

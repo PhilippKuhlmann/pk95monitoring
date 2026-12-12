@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -31,8 +32,16 @@ func (c *Core) pushCentral(ctx context.Context) {
 		return
 	}
 	if c.centralFail.CompareAndSwap(true, false) {
-		c.Event("info", "Zentrale", "Übertragung an die Zentrale funktioniert wieder", cs.URL, nil, false)
+		c.Event("info", "Zentrale", "Übertragung an die Zentrale funktioniert wieder", redactedURL(cs.URL), nil, false)
 	}
+}
+
+// redactedURL hides a password in the URL (events are shown to every signed-in user).
+func redactedURL(raw string) string {
+	if u, err := url.Parse(raw); err == nil {
+		return u.Redacted()
+	}
+	return "(ungültige Adresse)"
 }
 
 func (c *Core) postSummary(ctx context.Context, cs CentralSettings) error {

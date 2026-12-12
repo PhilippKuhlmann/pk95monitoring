@@ -22,9 +22,18 @@ func TestRedfishDevice(t *testing.T) {
 	if d.Redfish.Port != 443 {
 		t.Fatalf("default port %d", d.Redfish.Port)
 	}
-	d.Redfish.Port, d.Redfish.Password = srv.Port(), "" // an edit without password keeps it
+	d.Redfish.Password = "" // an edit without password keeps it
 	if d, errs, err = e.c.SaveDevice(d); err != nil || len(errs) > 0 || d.Redfish.Password != fakeredfish.Password {
 		t.Fatalf("edit: %v %v %+v", errs, err, d.Redfish)
+	}
+	// Another port (or host) needs the password again: the stored one is not sent elsewhere.
+	d.Redfish.Port, d.Redfish.Password = srv.Port(), ""
+	if _, errs, _ := e.c.SaveDevice(d); errs["redfish.password"] == "" {
+		t.Fatalf("stored password reused for another port: %v", errs)
+	}
+	d.Redfish.Password = fakeredfish.Password
+	if d, errs, err = e.c.SaveDevice(d); err != nil || len(errs) > 0 {
+		t.Fatalf("edit with password: %v %v", errs, err)
 	}
 	st, err := e.c.PollNow(context.Background(), d.ID)
 	if err != nil {

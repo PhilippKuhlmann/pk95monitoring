@@ -120,6 +120,9 @@ type Client struct {
 	http   *http.Client
 	// dl has no overall timeout: binaries are several MB; the context limits downloads.
 	dl *http.Client
+	// authenticated: the server's replies are authenticated by TLS (https with a pinned
+	// certificate or verified against the system CAs, not insecure).
+	authenticated bool
 }
 
 // NewClient creates a client for server with the given bearer token.
@@ -128,10 +131,28 @@ func NewClient(server, token, fingerprint string, insecure bool) (*Client, error
 	if err != nil {
 		return nil, err
 	}
+	srv := strings.TrimRight(server, "/")
 	dl := *hc
 	dl.Timeout = 0
-	return &Client{server: strings.TrimRight(server, "/"), token: token, http: hc, dl: &dl}, nil
+	// Redirects stay on the server's origin: the token must not follow a redirect to another
+	// scheme, host or port, and update payloads come only from the server itself.
+	dl.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("zu viele Weiterleitungen")
+		}
+		if !sameOrigin(srv, req.URL) {
+			return errors.New("Weiterleitung auf einen anderen Server abgelehnt")
+		}
+		return nil
+	}
+	fp, _ := NormalizeFingerprint(fingerprint)
+	auth := strings.HasPrefix(strings.ToLower(srv), "https://") && (fp != "" || !insecure)
+	return &Client{server: srv, token: token, http: hc, dl: &dl, authenticated: auth}, nil
 }
+
+// Authenticated reports whether the server's replies are authenticated by TLS. Without
+// that, anyone on the network path could answer a report with an update offer.
+func (c *Client) Authenticated() bool { return c.authenticated }
 
 func (c *Client) do(ctx context.Context, path string, body, out any) error {
 	b, err := json.Marshal(body)
@@ -178,11 +199,15 @@ func (c *Client) Report(ctx context.Context, rep model.AgentReport) (model.Agent
 	return reply, err
 }
 
-// Download fetches path (a path on the server or an absolute URL) into w, reading at most
-// limit bytes. The token is only sent to the server's own origin.
+// Download fetches path (a path on the server, or an absolute URL on the server's own
+// origin) into w, reading at most limit bytes.
 func (c *Client) Download(ctx context.Context, path string, w io.Writer, limit int64) (int64, error) {
 	target := path
-	if !strings.HasPrefix(path, "https://") && !strings.HasPrefix(path, "http://") {
+	if strings.Contains(path, "://") || strings.HasPrefix(path, "//") {
+		if u, err := url.Parse(path); err != nil || !sameOrigin(c.server, u) {
+			return 0, errors.New("Download-Adresse gehört nicht zum Server")
+		}
+	} else {
 		target = c.server + "/" + strings.TrimLeft(path, "/")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
@@ -190,7 +215,7 @@ func (c *Client) Download(ctx context.Context, path string, w io.Writer, limit i
 		return 0, err
 	}
 	req.Header.Set("User-Agent", "pk95agent/"+Version)
-	if c.token != "" && sameOrigin(c.server, req.URL) {
+	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
 	resp, err := c.dl.Do(req)
@@ -216,20 +241,21 @@ func sameOrigin(server string, u *url.URL) bool {
 
 // Register enrolls this host with the enrollment key and returns its device ID and token.
 func Register(ctx context.Context, server, key, fingerprint string, insecure bool) (model.AgentRegistered, error) {
-	return RegisterDevice(ctx, server, key, fingerprint, insecure, "", "")
+	return RegisterDevice(ctx, server, key, fingerprint, insecure, "", "", "")
 }
 
 // RegisterDevice is Register that also attaches the agent to the existing device deviceID
 // (e.g. a Proxmox cluster) and, optionally, its part node (e.g. the Proxmox node name).
-// Empty deviceID = a standalone device.
-func RegisterDevice(ctx context.Context, server, key, fingerprint string, insecure bool, deviceID, node string) (model.AgentRegistered, error) {
+// Empty deviceID = a standalone device. token is the agent's current token for this server
+// (empty for a first registration): re-registering an existing device needs it.
+func RegisterDevice(ctx context.Context, server, key, fingerprint string, insecure bool, deviceID, node, token string) (model.AgentRegistered, error) {
 	c, err := NewClient(server, "", fingerprint, insecure)
 	if err != nil {
 		return model.AgentRegistered{}, err
 	}
 	h := HostFacts(ctx)
 	req := model.AgentRegister{
-		Key: key, AgentID: MachineID(), Hostname: h.Hostname, OS: h.OS, Platform: h.Platform,
+		Key: key, Token: token, AgentID: MachineID(), Hostname: h.Hostname, OS: h.OS, Platform: h.Platform,
 		PlatformVersion: h.PlatformVersion, Kernel: h.Kernel, Arch: h.Arch, Version: Version, IPs: h.IPs,
 		DeviceID: strings.TrimSpace(deviceID), Node: strings.TrimSpace(node),
 	}

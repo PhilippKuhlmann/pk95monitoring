@@ -195,6 +195,10 @@ Der Helfer führt im compose-Ordner `./update.sh <version>` aus, wenn es dort ei
 `docker compose pull` und `docker compose up -d` – das Image muss dafür `:latest` heißen. Ergebnis und Protokoll
 stehen danach auf der Seite. Entfernen: `sudo sh updater.sh uninstall pk95monitoring`.
 
+Der Helfer läuft als root, liest und schreibt im Update-Ordner des Containers aber nur mit dessen Benutzer
+(`setpriv` aus util-linux, auf Debian, Ubuntu und RHEL vorhanden). So kann ein übernommener Container über
+Verweise im Ordner keine Dateien des Hosts überschreiben.
+
 Von Hand:
 
 ```bash

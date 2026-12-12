@@ -422,13 +422,33 @@ func cleanList(in []string) []string {
 	return out
 }
 
+// sameTarget reports whether a save or test addresses the host and port a secret was stored
+// for (0 = default port). Only then does an empty secret field mean "keep the stored one":
+// otherwise an admin session could send the stored credentials, which the API never shows,
+// to a host of its choice and read them there.
+func sameTarget(oldHost string, oldPort int, host string, port, def int) bool {
+	if oldPort == 0 {
+		oldPort = def
+	}
+	if port == 0 {
+		port = def
+	}
+	return oldPort == port && strings.EqualFold(strings.TrimSpace(oldHost), strings.TrimSpace(host))
+}
+
+// sameApp: the Microsoft 365 secret belongs to one app registration in one tenant.
+func sameApp(old, cur model.M365Config) bool {
+	return strings.EqualFold(strings.TrimSpace(old.TenantID), strings.TrimSpace(cur.TenantID)) &&
+		strings.EqualFold(strings.TrimSpace(old.ClientID), strings.TrimSpace(cur.ClientID))
+}
+
 func validateProxmox(d *model.Device, old *model.Device, errs map[string]string) {
 	if d.Proxmox == nil {
 		d.Proxmox = &model.ProxmoxConfig{}
 	}
 	p := d.Proxmox
 	p.TokenID, p.Fingerprint = strings.TrimSpace(p.TokenID), strings.TrimSpace(p.Fingerprint)
-	if p.Secret == "" && old != nil && old.Proxmox != nil {
+	if p.Secret == "" && old != nil && old.Proxmox != nil && sameTarget(old.Host, old.Proxmox.Port, d.Host, p.Port, proxmox.DefaultPort) {
 		p.Secret = old.Proxmox.Secret
 	}
 	p.Secret = strings.TrimSpace(p.Secret)
@@ -475,7 +495,7 @@ func validateSNMP(d *model.Device, old *model.Device, errs map[string]string) {
 	}
 	s := d.SNMP
 	var o model.SNMPConfig
-	if old != nil && old.SNMP != nil {
+	if old != nil && old.SNMP != nil && sameTarget(old.Host, old.SNMP.Port, d.Host, s.Port, 161) {
 		o = *old.SNMP
 	}
 	if s.Community == "" {
@@ -607,7 +627,7 @@ func validateVeeam(d *model.Device, old *model.Device, errs map[string]string) {
 		d.Veeam = &model.VeeamConfig{}
 	}
 	v := d.Veeam
-	if v.Password == "" && old != nil && old.Veeam != nil {
+	if v.Password == "" && old != nil && old.Veeam != nil && sameTarget(old.Host, old.Veeam.Port, d.Host, v.Port, veeam.DefaultPort) {
 		v.Password = old.Veeam.Password
 	}
 	v.Username, v.Fingerprint = strings.TrimSpace(v.Username), strings.TrimSpace(v.Fingerprint)
@@ -640,7 +660,7 @@ var fpRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // names an existing Veeam device, the stored password is used.
 func (c *Core) TestVeeam(ctx context.Context, id, host string, cfg model.VeeamConfig) (veeam.TestResult, error) {
 	if cfg.Password == "" && id != "" {
-		if d, err := c.Device(id); err == nil && d.Veeam != nil {
+		if d, err := c.Device(id); err == nil && d.Veeam != nil && sameTarget(d.Host, d.Veeam.Port, host, cfg.Port, veeam.DefaultPort) {
 			cfg.Password = d.Veeam.Password
 		}
 	}
@@ -653,7 +673,7 @@ func validatePBS(d *model.Device, old *model.Device, errs map[string]string) {
 		d.PBS = &model.PBSConfig{}
 	}
 	p := d.PBS
-	if p.Secret == "" && old != nil && old.PBS != nil {
+	if p.Secret == "" && old != nil && old.PBS != nil && sameTarget(old.Host, old.PBS.Port, d.Host, p.Port, pbs.DefaultPort) {
 		p.Secret = old.PBS.Secret
 	}
 	p.TokenID, p.Secret, p.Fingerprint = strings.TrimSpace(p.TokenID), strings.TrimSpace(p.Secret), strings.TrimSpace(p.Fingerprint)
@@ -685,7 +705,7 @@ func validateRedfish(d *model.Device, old *model.Device, errs map[string]string)
 		d.Redfish = &model.RedfishConfig{}
 	}
 	r := d.Redfish
-	if r.Password == "" && old != nil && old.Redfish != nil {
+	if r.Password == "" && old != nil && old.Redfish != nil && sameTarget(old.Host, old.Redfish.Port, d.Host, r.Port, redfish.DefaultPort) {
 		r.Password = old.Redfish.Password
 	}
 	r.Username, r.Fingerprint = strings.TrimSpace(r.Username), strings.TrimSpace(r.Fingerprint)
@@ -717,7 +737,7 @@ func validateUniFi(d *model.Device, old *model.Device, errs map[string]string) {
 		d.UniFi = &model.UniFiConfig{}
 	}
 	u := d.UniFi
-	if u.Password == "" && old != nil && old.UniFi != nil {
+	if u.Password == "" && old != nil && old.UniFi != nil && sameTarget(old.Host, old.UniFi.Port, d.Host, u.Port, unifi.DefaultPort) {
 		u.Password = old.UniFi.Password
 	}
 	u.Username, u.Fingerprint, u.Site = strings.TrimSpace(u.Username), strings.TrimSpace(u.Fingerprint), strings.TrimSpace(u.Site)
@@ -751,7 +771,7 @@ func validateUniFi(d *model.Device, old *model.Device, errs map[string]string) {
 // empty and id names an existing UniFi device, the stored password is used.
 func (c *Core) TestUniFi(ctx context.Context, id, host string, cfg model.UniFiConfig) (unifi.TestResult, error) {
 	if cfg.Password == "" && id != "" {
-		if d, err := c.Device(id); err == nil && d.UniFi != nil {
+		if d, err := c.Device(id); err == nil && d.UniFi != nil && sameTarget(d.Host, d.UniFi.Port, host, cfg.Port, unifi.DefaultPort) {
 			cfg.Password = d.UniFi.Password
 		}
 	}
@@ -764,7 +784,7 @@ func validateOPNsense(d *model.Device, old *model.Device, errs map[string]string
 		d.OPNsense = &model.OPNsenseConfig{}
 	}
 	o := d.OPNsense
-	if o.Secret == "" && old != nil && old.OPNsense != nil {
+	if o.Secret == "" && old != nil && old.OPNsense != nil && sameTarget(old.Host, old.OPNsense.Port, d.Host, o.Port, opnsense.DefaultPort) {
 		o.Secret = old.OPNsense.Secret
 	}
 	o.Key, o.Secret, o.Fingerprint = strings.TrimSpace(o.Key), strings.TrimSpace(o.Secret), strings.TrimSpace(o.Fingerprint)
@@ -795,7 +815,7 @@ func validateOPNsense(d *model.Device, old *model.Device, errs map[string]string
 // existing OPNsense device, the stored secret is used.
 func (c *Core) TestOPNsense(ctx context.Context, id, host string, cfg model.OPNsenseConfig) (opnsense.TestResult, error) {
 	if cfg.Secret == "" && id != "" {
-		if d, err := c.Device(id); err == nil && d.OPNsense != nil {
+		if d, err := c.Device(id); err == nil && d.OPNsense != nil && sameTarget(d.Host, d.OPNsense.Port, host, cfg.Port, opnsense.DefaultPort) {
 			cfg.Secret = d.OPNsense.Secret
 		}
 	}
@@ -811,7 +831,7 @@ func validateM365(d *model.Device, old *model.Device, errs map[string]string) {
 		d.M365 = &model.M365Config{}
 	}
 	m := d.M365
-	if m.Secret == "" && old != nil && old.M365 != nil {
+	if m.Secret == "" && old != nil && old.M365 != nil && sameApp(*old.M365, *m) {
 		m.Secret = old.M365.Secret
 	}
 	m.TenantID, m.ClientID, m.Secret = strings.TrimSpace(m.TenantID), strings.TrimSpace(m.ClientID), strings.TrimSpace(m.Secret)
@@ -839,7 +859,7 @@ func validateM365(d *model.Device, old *model.Device, errs map[string]string) {
 // an existing Microsoft 365 device, the stored secret is used.
 func (c *Core) TestM365(ctx context.Context, id string, cfg model.M365Config) (m365.TestResult, error) {
 	if cfg.Secret == "" && id != "" {
-		if d, err := c.Device(id); err == nil && d.M365 != nil {
+		if d, err := c.Device(id); err == nil && d.M365 != nil && sameApp(*d.M365, cfg) {
 			cfg.Secret = d.M365.Secret
 		}
 	}
@@ -851,7 +871,7 @@ func (c *Core) TestM365(ctx context.Context, id string, cfg model.M365Config) (m
 // empty and id names an existing Redfish device, the stored password is used.
 func (c *Core) TestRedfish(ctx context.Context, id, host string, cfg model.RedfishConfig) (redfish.TestResult, error) {
 	if cfg.Password == "" && id != "" {
-		if d, err := c.Device(id); err == nil && d.Redfish != nil {
+		if d, err := c.Device(id); err == nil && d.Redfish != nil && sameTarget(d.Host, d.Redfish.Port, host, cfg.Port, redfish.DefaultPort) {
 			cfg.Password = d.Redfish.Password
 		}
 	}
@@ -863,7 +883,7 @@ func (c *Core) TestRedfish(ctx context.Context, id, host string, cfg model.Redfi
 // cfg.Secret is empty and id names an existing PBS device, the stored secret is used.
 func (c *Core) TestPBS(ctx context.Context, id, host string, cfg model.PBSConfig) (pbs.TestResult, error) {
 	if cfg.Secret == "" && id != "" {
-		if d, err := c.Device(id); err == nil && d.PBS != nil {
+		if d, err := c.Device(id); err == nil && d.PBS != nil && sameTarget(d.Host, d.PBS.Port, host, cfg.Port, pbs.DefaultPort) {
 			cfg.Secret = d.PBS.Secret
 		}
 	}
@@ -878,7 +898,7 @@ func validateNUT(d *model.Device, old *model.Device, errs map[string]string) {
 		d.NUT = &model.NUTConfig{}
 	}
 	n := d.NUT
-	if n.Password == "" && old != nil && old.NUT != nil {
+	if n.Password == "" && old != nil && old.NUT != nil && sameTarget(old.Host, old.NUT.Port, d.Host, n.Port, nut.DefaultPort) {
 		n.Password = old.NUT.Password
 	}
 	n.UPS, n.Username = strings.TrimSpace(n.UPS), strings.TrimSpace(n.Username)
@@ -1034,10 +1054,10 @@ func (c *Core) SetGroup(ids []string, group string) (int, map[string]string, err
 // ---- connection tests (used by the device dialogs) ----
 
 // TestProxmox tests a Proxmox VE connection. When cfg.Secret is empty and id names an existing
-// device, the stored secret is used.
+// device with the same host and port, the stored secret is used (likewise in the other tests).
 func (c *Core) TestProxmox(ctx context.Context, id, host string, cfg model.ProxmoxConfig) (proxmox.TestResult, error) {
 	if cfg.Secret == "" && id != "" {
-		if d, err := c.Device(id); err == nil && d.Proxmox != nil {
+		if d, err := c.Device(id); err == nil && d.Proxmox != nil && sameTarget(d.Host, d.Proxmox.Port, host, cfg.Port, proxmox.DefaultPort) {
 			cfg.Secret = d.Proxmox.Secret
 		}
 	}
@@ -1047,7 +1067,7 @@ func (c *Core) TestProxmox(ctx context.Context, id, host string, cfg model.Proxm
 // TestSNMP tests an SNMP connection (empty secrets taken from device id, as above).
 func (c *Core) TestSNMP(ctx context.Context, id, host string, cfg model.SNMPConfig) (snmp.TestResult, error) {
 	if id != "" {
-		if d, err := c.Device(id); err == nil && d.SNMP != nil {
+		if d, err := c.Device(id); err == nil && d.SNMP != nil && sameTarget(d.Host, d.SNMP.Port, host, cfg.Port, 161) {
 			if cfg.Community == "" {
 				cfg.Community = d.SNMP.Community
 			}
@@ -1066,7 +1086,7 @@ func (c *Core) TestSNMP(ctx context.Context, id, host string, cfg model.SNMPConf
 // existing NUT device, the stored password is used.
 func (c *Core) TestNUT(ctx context.Context, id, host string, cfg model.NUTConfig) (nut.TestResult, error) {
 	if cfg.Password == "" && id != "" {
-		if d, err := c.Device(id); err == nil && d.NUT != nil {
+		if d, err := c.Device(id); err == nil && d.NUT != nil && sameTarget(d.Host, d.NUT.Port, host, cfg.Port, nut.DefaultPort) {
 			cfg.Password = d.NUT.Password
 		}
 	}

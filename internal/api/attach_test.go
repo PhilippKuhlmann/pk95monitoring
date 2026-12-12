@@ -220,7 +220,7 @@ func TestAttachEndToEnd(t *testing.T) {
 		DeviceID: regA.DeviceID}, &e); code != 400 || e.Error == "" {
 		t.Errorf("register with an agent as device: %d %+v", code, e)
 	}
-	regB, err := agent.RegisterDevice(context.Background(), srv.URL, ag.EnrollKey, fp, false, parent.ID, "n2")
+	regB, err := agent.RegisterDevice(context.Background(), srv.URL, ag.EnrollKey, fp, false, parent.ID, "n2", "")
 	if err != nil {
 		t.Fatal(err)
 	}

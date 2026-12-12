@@ -203,7 +203,7 @@ func (s *Server) loginPasskeyBegin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "Anfrage abgelehnt.")
 		return
 	}
-	ip := s.clientIP(r)
+	ip := s.limitKey(r)
 	if s.limited(ip) {
 		writeErr(w, http.StatusTooManyRequests, tooMany)
 		return
@@ -242,7 +242,7 @@ func (s *Server) loginPasskey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "Anfrage abgelehnt.")
 		return
 	}
-	ip := s.clientIP(r)
+	ip := s.limitKey(r)
 	if s.limited(ip) {
 		writeErr(w, http.StatusTooManyRequests, tooMany)
 		return
@@ -374,7 +374,7 @@ func (s *Server) addPasskeyBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := currentUser(r)
-	ip := s.clientIP(r)
+	ip := s.limitKey(r)
 	done := s.attempt(ip, acctKey(u.Username))
 	if done == nil {
 		writeErr(w, http.StatusTooManyRequests, tooMany)

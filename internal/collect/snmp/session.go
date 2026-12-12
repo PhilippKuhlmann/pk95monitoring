@@ -254,11 +254,44 @@ func (c *client) get(oids []string) ([]gosnmp.SnmpPDU, error) {
 	return out, nil
 }
 
+// Limits of one walk. A real table stays far below; a device (or whoever answers in its
+// name) that keeps sending increasing OIDs must not make the server buffer data until the
+// poll deadline.
+const (
+	maxWalkPDUs  = 50000
+	maxWalkBytes = 16 << 20
+)
+
+// ErrWalkTooLarge: a walk exceeded maxWalkPDUs or maxWalkBytes.
+var ErrWalkTooLarge = errors.New("SNMP: Tabelle zu groß (mehr als 50.000 Einträge oder 16 MiB)")
+
 func (c *client) Walk(root string) ([]gosnmp.SnmpPDU, error) {
-	if c.g.Version == gosnmp.Version1 {
-		return c.g.WalkAll(root)
+	var out []gosnmp.SnmpPDU
+	size := 0
+	fn := func(p gosnmp.SnmpPDU) error {
+		size += len(p.Name) + 16
+		switch v := p.Value.(type) {
+		case []byte:
+			size += len(v)
+		case string:
+			size += len(v)
+		}
+		if len(out) >= maxWalkPDUs || size > maxWalkBytes {
+			return ErrWalkTooLarge
+		}
+		out = append(out, p)
+		return nil
 	}
-	return c.g.BulkWalkAll(root)
+	var err error
+	if c.g.Version == gosnmp.Version1 {
+		err = c.g.Walk(root, fn)
+	} else {
+		err = c.g.BulkWalk(root, fn)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *client) Close() error { return c.g.Close() }

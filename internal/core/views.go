@@ -312,19 +312,25 @@ type AckOptions struct {
 func (c *Core) AckAlert(id int64, user string, o AckOptions) error {
 	now := c.Now().Unix()
 	o.Note = strings.TrimSpace(o.Note)
+	// Store and memory change under one lock: a sync in between would write the open
+	// alert back without the acknowledgement.
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if err := c.St.AckAlert(id, user, now, o.Until, o.Note); err != nil {
 		return err
 	}
-	c.setAck(id, user, now, o, user)
+	c.setAckLocked(id, user, now, o, user)
 	return nil
 }
 
 // UnackAlert removes the acknowledgement of an alert (store.ErrNotFound when unknown).
 func (c *Core) UnackAlert(id int64, user string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if err := c.St.UnackAlert(id); err != nil {
 		return err
 	}
-	c.setAck(id, "", 0, AckOptions{}, user)
+	c.setAckLocked(id, "", 0, AckOptions{}, user)
 	return nil
 }
 
@@ -340,11 +346,9 @@ func (c *Core) ackText(actor string, o AckOptions) string {
 	return t
 }
 
-// setAck updates an open alert in memory, re-derives its device state (an acknowledged
+// setAckLocked (c.mu held) updates an open alert in memory, re-derives its device state (an acknowledged
 // problem counts as ok) and logs the change.
-func (c *Core) setAck(id int64, ackedBy string, at int64, o AckOptions, actor string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+func (c *Core) setAckLocked(id int64, ackedBy string, at int64, o AckOptions, actor string) {
 	now := c.Now().Unix()
 	for _, oa := range c.open {
 		if oa.a.ID != id {

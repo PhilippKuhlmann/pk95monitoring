@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"pk95monitoring/internal/collect/httpx"
 	"pk95monitoring/internal/model"
 )
 
@@ -143,7 +144,7 @@ func newClient(host string, cfg model.ProxmoxConfig) *client {
 	return &client{
 		base: "https://" + net.JoinHostPort(host, strconv.Itoa(p)) + "/api2/json",
 		auth: "PVEAPIToken=" + strings.TrimSpace(cfg.TokenID) + "=" + strings.TrimSpace(cfg.Secret),
-		http: &http.Client{Transport: newTransport(cfg.Fingerprint), Timeout: requestTimeout},
+		http: &http.Client{Transport: newTransport(cfg.Fingerprint), Timeout: requestTimeout, CheckRedirect: httpx.SameOrigin},
 		host: host,
 		port: p,
 		sig:  signature(host, cfg),

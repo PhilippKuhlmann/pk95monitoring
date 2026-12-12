@@ -21,12 +21,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"pk95monitoring/internal/collect/httpx"
 	"pk95monitoring/internal/model"
 )
 
@@ -105,7 +107,7 @@ func newSession(host string, cfg model.UniFiConfig) *session {
 	}
 	jar, _ := cookiejar.New(nil)
 	return &session{sig: signature(host, cfg), base: "https://" + net.JoinHostPort(host, strconv.Itoa(port(cfg.Port))),
-		user: cfg.Username, pass: cfg.Password, http: &http.Client{Transport: tr, Timeout: requestTimeout, Jar: jar}}
+		user: cfg.Username, pass: cfg.Password, http: &http.Client{Transport: tr, Timeout: requestTimeout, CheckRedirect: httpx.SameOrigin, Jar: jar}}
 }
 
 func signature(host string, cfg model.UniFiConfig) string {
@@ -393,14 +395,14 @@ func collect(ctx context.Context, s *session, onlySite string, now time.Time) ([
 			continue
 		}
 		var devs list[netDevice]
-		if err := s.get(ctx, "/proxy/network/api/s/"+st.Name+"/stat/device", &devs); err != nil {
+		if err := s.get(ctx, "/proxy/network/api/s/"+url.PathEscape(st.Name)+"/stat/device", &devs); err != nil {
 			return nil, err
 		}
 		var hs list[health]
-		_ = s.get(ctx, "/proxy/network/api/s/"+st.Name+"/stat/health", &hs)
+		_ = s.get(ctx, "/proxy/network/api/s/"+url.PathEscape(st.Name)+"/stat/health", &hs)
 		if netVersion == "" {
 			var si list[sysinfo]
-			if s.get(ctx, "/proxy/network/api/s/"+st.Name+"/stat/sysinfo", &si) == nil && len(si.Data) > 0 {
+			if s.get(ctx, "/proxy/network/api/s/"+url.PathEscape(st.Name)+"/stat/sysinfo", &si) == nil && len(si.Data) > 0 {
 				netVersion, netUpdate = si.Data[0].Version, si.Data[0].UpdateAvailable
 			}
 		}

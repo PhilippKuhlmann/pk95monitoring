@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"log"
 	"math"
 	"strings"
 	"time"
@@ -48,10 +49,15 @@ func SeriesInstance(checkKey, instance string) string {
 	return instance
 }
 
+// MaxSeriesPerDevice bounds the series one device can own. A real device stays far below it;
+// an agent or a monitored system that keeps inventing metric names or instances must not
+// grow the database without limit. Beyond it new series are dropped, existing ones go on.
+const MaxSeriesPerDevice = 10000
+
 // WriteMetrics stores all metrics of the checks as samples at time ts (unix seconds, 0 = now).
-// Series are created on first use; unit, check key and the latest value are kept current
-// (older samples, e.g. from buffered agent reports, never replace a newer latest value).
-// Non-finite values are skipped.
+// Series are created on first use (at most MaxSeriesPerDevice per device); unit, check key and
+// the latest value are kept current (older samples, e.g. from buffered agent reports, never
+// replace a newer latest value). Non-finite values are skipped.
 func (s *Store) WriteMetrics(deviceID string, ts int64, checks []model.Check) error {
 	if ts == 0 {
 		ts = time.Now().Unix()
@@ -86,7 +92,14 @@ func (s *Store) WriteMetrics(deviceID string, ts int64, checks []model.Check) er
 	}
 
 	fresh := map[string]int64{} // IDs learned in this transaction, cached after commit
-	written := 0
+	written, dropped := 0, 0
+	count, known := s.nseries[deviceID]
+	if !known {
+		if err := tx.QueryRow("SELECT COUNT(*) FROM series WHERE device_id = ?", deviceID).Scan(&count); err != nil {
+			return err
+		}
+	}
+	created := 0
 	for _, c := range checks {
 		for _, m := range c.Metrics {
 			if math.IsNaN(m.Value) || math.IsInf(m.Value, 0) {
@@ -108,10 +121,15 @@ func (s *Store) WriteMetrics(deviceID string, ts int64, checks []model.Check) er
 				}
 			}
 			if !ok {
+				if count+created >= MaxSeriesPerDevice {
+					dropped++
+					continue
+				}
 				if err := upsert.QueryRow(deviceID, m.Name, inst, m.Unit, c.Key, ts, m.Value).Scan(&id); err != nil {
 					return err
 				}
 				fresh[key] = id
+				created++ // an upsert of a series pruned meanwhile counts once too much: harmless
 			}
 			if _, err := insert.Exec(id, ts, m.Value); err != nil {
 				return err
@@ -124,6 +142,11 @@ func (s *Store) WriteMetrics(deviceID string, ts int64, checks []model.Check) er
 	}
 	for k, id := range fresh {
 		s.series[k] = id
+	}
+	s.nseries[deviceID] = count + created
+	if dropped > 0 && !s.capWarned[deviceID] {
+		s.capWarned[deviceID] = true
+		log.Printf("metrics: device %s has %d series, the limit; %d new series dropped", deviceID, MaxSeriesPerDevice, dropped)
 	}
 	if written > 0 {
 		return s.markDirty(ts)
@@ -213,6 +236,8 @@ func (s *Store) DeleteDeviceData(deviceID string) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	delete(s.nseries, deviceID)
+	delete(s.capWarned, deviceID)
 	prefix := deviceID + "\x00"
 	for k := range s.series {
 		if strings.HasPrefix(k, prefix) {
@@ -287,6 +312,8 @@ func (s *Store) PruneMetrics(now int64, rawDays, fiveDays, hourDays int) error {
 	}
 	if removed > 0 {
 		clear(s.series)
+		clear(s.nseries)
+		clear(s.capWarned)
 	}
 
 	s.rmu.Lock()

@@ -289,6 +289,9 @@ func (c *Core) fetchRelease(ctx context.Context, st *updateState) error {
 	if len(notes) > 4000 {
 		notes = append(notes[:3999], '…')
 	}
+	if !strings.HasPrefix(rel.URL, "https://") {
+		rel.URL = "" // the link is shown in the UI
+	}
 	st.Tag, st.Latest, st.Notes, st.URL, st.Published = rel.Tag, strings.TrimPrefix(rel.Tag, "v"), string(notes), rel.URL, rel.Published.Unix()
 	return nil
 }

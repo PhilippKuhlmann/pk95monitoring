@@ -76,10 +76,13 @@ func configFlag(fs *flag.FlagSet) *string {
 	return fs.String("config", agent.DefaultConfigPath(), "Pfad der Konfigurationsdatei")
 }
 
+// enrollKeyEnv holds the enrollment key for "pk95agent install" instead of --key.
+const enrollKeyEnv = "PK95_ENROLL_KEY"
+
 func install(args []string) error {
 	fs := flag.NewFlagSet("install", flag.ExitOnError)
 	server := fs.String("server", "", "Server-URL, z. B. https://monitoring.example:8443")
-	key := fs.String("key", "", "Registrierungsschlüssel aus der Weboberfläche")
+	key := fs.String("key", "", "Registrierungsschlüssel aus der Weboberfläche (besser: Umgebungsvariable "+enrollKeyEnv+")")
 	fingerprint := fs.String("fingerprint", "", "SHA-256-Fingerprint des Serverzertifikats (selbstsigniert)")
 	insecure := fs.Bool("insecure", false, "Zertifikat nicht prüfen (nur zum Testen)")
 	device := fs.String("device", "", "an dieses vorhandene Gerät anhängen (Geräte-ID, z. B. Proxmox-Cluster)")
@@ -91,8 +94,14 @@ func install(args []string) error {
 	if err != nil {
 		return err
 	}
+	// The installers pass the key in the environment: a command line is readable by every
+	// local account.
+	if *key == "" {
+		*key = os.Getenv(enrollKeyEnv)
+	}
+	os.Unsetenv(enrollKeyEnv)
 	if strings.TrimSpace(*key) == "" {
-		return errors.New("--key fehlt (Registrierungsschlüssel aus der Weboberfläche, Seite „Agenten“)")
+		return errors.New("Registrierungsschlüssel fehlt: Umgebungsvariable " + enrollKeyEnv + " oder --key (Weboberfläche, Seite „Agenten“)")
 	}
 	fp, err := agent.NormalizeFingerprint(*fingerprint)
 	if err != nil {
@@ -109,7 +118,13 @@ func install(args []string) error {
 	fmt.Printf("Registrierung bei %s …\n", srv)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	reg, err := agent.RegisterDevice(ctx, srv, strings.TrimSpace(*key), fp, *insecure, dev, nd)
+	// The current token proves that this host owns its device on the server. It goes only to
+	// the server it belongs to.
+	token := ""
+	if old, err := agent.Load(*cfgPath); err == nil && strings.EqualFold(strings.TrimRight(old.Server, "/"), strings.TrimRight(srv, "/")) {
+		token = old.Token
+	}
+	reg, err := agent.RegisterDevice(ctx, srv, strings.TrimSpace(*key), fp, *insecure, dev, nd, token)
 	if err != nil {
 		return fmt.Errorf("Registrierung fehlgeschlagen: %w", err)
 	}
@@ -195,7 +210,7 @@ func checkServerURL(raw string) (string, error) {
 		return "", errors.New("--server muss eine URL mit https:// sein, z. B. https://monitoring.example:8443")
 	}
 	if u.Scheme == "http" {
-		fmt.Fprintln(os.Stderr, "Hinweis: Die Verbindung zum Server ist unverschlüsselt (http).")
+		fmt.Fprintln(os.Stderr, "Hinweis: Die Verbindung zum Server ist unverschlüsselt (http); automatische Updates des Agents sind damit ausgeschaltet.")
 	}
 	return s, nil
 }

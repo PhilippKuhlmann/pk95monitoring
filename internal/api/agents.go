@@ -19,72 +19,11 @@ const (
 	registerBody = 64 << 10
 )
 
-// Limits of one agent report. A real agent stays far below; a broken or hostile agent must not
-// create unbounded series or store megabytes of text per check. Excess entries are dropped
-// (not rejected: the agent would discard the whole report on a 4xx).
-const (
-	maxReportChecks    = 2000
-	maxCheckMetrics    = 64
-	maxReportMetrics   = 8000
-	maxCheckFacts      = 32
-	maxCheckKeyLen     = 200
-	maxCheckNameLen    = 200
-	maxCheckGroupLen   = 64
-	maxCheckMessageLen = 2000
-	maxMetricNameLen   = 64
-	maxMetricInstLen   = 200
-	maxMetricUnitLen   = 16
-	maxFactKeyLen      = 64
-	maxFactValueLen    = 500
-)
+func clipText(s string, n int) string { return model.ClipText(s, n) }
 
-// clipText cuts s to at most n runes.
-func clipText(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	if r := []rune(s); len(r) > n {
-		return string(r[:n])
-	}
-	return s
-}
-
-// limitReport applies the report limits in place.
+// limitReport applies the check limits (model.LimitChecks) to a report in place.
 func limitReport(rep *model.AgentReport) {
-	if len(rep.Checks) > maxReportChecks {
-		rep.Checks = rep.Checks[:maxReportChecks]
-	}
-	metrics := 0
-	for i := range rep.Checks {
-		ch := &rep.Checks[i]
-		ch.Key = clipText(ch.Key, maxCheckKeyLen)
-		ch.Name = clipText(ch.Name, maxCheckNameLen)
-		ch.Group = clipText(ch.Group, maxCheckGroupLen)
-		ch.Message = clipText(ch.Message, maxCheckMessageLen)
-		if len(ch.Metrics) > maxCheckMetrics {
-			ch.Metrics = ch.Metrics[:maxCheckMetrics]
-		}
-		if left := maxReportMetrics - metrics; len(ch.Metrics) > left {
-			ch.Metrics = ch.Metrics[:max(left, 0)]
-		}
-		metrics += len(ch.Metrics)
-		for j := range ch.Metrics {
-			m := &ch.Metrics[j]
-			m.Name = clipText(m.Name, maxMetricNameLen)
-			m.Instance = clipText(m.Instance, maxMetricInstLen)
-			m.Unit = clipText(m.Unit, maxMetricUnitLen)
-		}
-		if len(ch.Facts) > 0 {
-			facts := make(map[string]string, min(len(ch.Facts), maxCheckFacts))
-			for k, v := range ch.Facts {
-				if len(facts) >= maxCheckFacts {
-					break
-				}
-				facts[clipText(k, maxFactKeyLen)] = clipText(v, maxFactValueLen)
-			}
-			ch.Facts = facts
-		}
-	}
+	rep.Checks = model.LimitChecks(rep.Checks)
 }
 
 func firstValue(h string) string {
@@ -241,7 +180,7 @@ func bearer(r *http.Request) string {
 
 // register enrolls an agent with the enrollment key (401 on a wrong key, rate limited).
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {
-	ip := s.clientIP(r)
+	ip := s.limitKey(r)
 	if s.limited(ip) {
 		writeErr(w, http.StatusTooManyRequests, tooMany)
 		return

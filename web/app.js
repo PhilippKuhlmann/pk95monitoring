@@ -893,7 +893,7 @@ function eventParts(ev) {
   const tone = { Kritisch: "rose", Warnung: "amber", "Wieder OK": "green" };
   const st = m ? pill(m[1] === "Alarm beendet" ? "Beendet" : m[1], tone[m[1]] || "")
     : ev.severity !== "info" ? sevPill(ev.severity === "critical" ? "crit" : "warn") : STATUS[d.status] ? pill(...STATUS[d.status]) : pill("Info");
-  return { st, title: (m ? m[2] : ev.title).replace(dev, ""), link: String(d.link || "").startsWith("/") ? d.link : "" };
+  return { st, title: (m ? m[2] : ev.title).replace(dev, ""), link: /^\/(?![\/\\])/.test(String(d.link || "")) ? d.link : "" }; // own pages only, not //host
 }
 
 // dashEvent is an event as a line of the dashboard table.
@@ -1535,7 +1535,7 @@ function deviceForm(dev, type, done, pre) {
     extra += `<div class="section"><div class="section-title">Proxmox VE</div><div class="form-grid">
       ${field({ name: "proxmox.port", label: "Port", type: "number", value: px.port || 8006 })}
       ${field({ name: "proxmox.token_id", label: "Token-ID", required: true, value: px.token_id, mono: true, placeholder: "pk95mon@pve!monitoring" })}
-      ${field({ name: "proxmox.secret", label: "Secret", type: "password", required: !px.has_secret, mono: true, placeholder: px.has_secret ? "unverändert lassen" : "xxxxxxxx-xxxx-…" })}
+      ${field({ name: "proxmox.secret", label: "Secret", type: "password", required: !px.has_secret, mono: true, placeholder: px.has_secret ? "unverändert (gleicher Host und Port)" : "xxxxxxxx-xxxx-…" })}
       ${field({ name: "proxmox.fingerprint", label: "Fingerabdruck des Zertifikats", value: px.fingerprint, wide: true, mono: true, button: "Abrufen", hint: "Steht in Proxmox VE unter Knoten → System → Zertifikate. Leer = das Zertifikat muss von einer bekannten Stelle signiert sein." })}
       ${field({ name: "proxmox.watch_guests", label: "Gäste überwachen", type: "select", value: px.watch_guests || "onboot", options: [["onboot", "Gäste mit Autostart"], ["all", "Alle Gäste"], ["none", "Keine (nur Werte)"]], hint: "Diese Gäste müssen laufen, sonst gibt es einen Alarm." })}
       ${field({ name: "proxmox.ignore_guests", label: "Gäste ignorieren", value: (px.ignore_guests || []).join(", "), mono: true, placeholder: "z. B. 9000, 9001", hint: "VMIDs, die nie Alarm auslösen (Vorlagen, Testsysteme)." })}
@@ -1547,7 +1547,7 @@ function deviceForm(dev, type, done, pre) {
     </div></div>`;
   }
   if (type === "snmp") {
-    const secv = (k) => (sn["has_" + k] ? "unverändert lassen" : "");
+    const secv = (k) => (sn["has_" + k] ? "unverändert (gleicher Host und Port)" : "");
     extra += `<div class="section"><div class="section-title">SNMP</div><div class="form-grid">
       ${field({ name: "snmp.version", label: "Version", type: "select", value: sn.version || "2c", options: [["1", "v1"], ["2c", "v2c"], ["3", "v3"]] })}
       ${field({ name: "snmp.port", label: "Port", type: "number", value: sn.port || 161 })}
@@ -1569,7 +1569,7 @@ function deviceForm(dev, type, done, pre) {
       ${field({ name: "nut.port", label: "Port", type: "number", min: 1, max: 65535, value: nu.port || 3493 })}
       ${field({ name: "nut.ups", label: "UPS-Name", value: nu.ups, mono: true, placeholder: "leer = alle", hint: "Name der USV auf dem NUT-Server. Leer = jede USV, die der Server meldet." })}
       ${field({ name: "nut.username", label: "Benutzer", value: nu.username, mono: true, placeholder: "optional", hint: "Nur nötig, wenn der Server zum Lesen eine Anmeldung verlangt." })}
-      ${field({ name: "nut.password", label: "Passwort", type: "password", placeholder: nu.has_password ? "unverändert lassen" : "optional" })}
+      ${field({ name: "nut.password", label: "Passwort", type: "password", placeholder: nu.has_password ? "unverändert (gleicher Host und Port)" : "optional" })}
       <div class="field wide"><div class="flex"><button class="btn gray" type="button" data-test-nut>${icon("signal")} Verbindung testen</button></div><div class="test-out" data-test-out></div><div data-nut-ups></div></div>
     </div></div>`;
   }
@@ -1577,7 +1577,7 @@ function deviceForm(dev, type, done, pre) {
     extra += `<div class="section"><div class="section-title">Veeam Backup & Replication</div><div class="form-grid">
       ${field({ name: "veeam.port", label: "Port", type: "number", min: 1, max: 65535, value: vb.port || 9419, hint: "REST-API, Standard 9419." })}
       ${field({ name: "veeam.username", label: "Benutzer", required: true, value: vb.username, mono: true, placeholder: "VEEAM01\\monitoring" })}
-      ${field({ name: "veeam.password", label: "Kennwort", type: "password", required: !vb.has_password, placeholder: vb.has_password ? "unverändert lassen" : "" })}
+      ${field({ name: "veeam.password", label: "Kennwort", type: "password", required: !vb.has_password, placeholder: vb.has_password ? "unverändert (gleicher Host und Port)" : "" })}
       ${field({ name: "veeam.fingerprint", label: "Fingerabdruck des Zertifikats", value: vb.fingerprint, wide: true, mono: true, button: "Abrufen", hint: "Veeam nutzt ein selbst signiertes Zertifikat – „Abrufen“ übernimmt seinen Fingerabdruck. Leer = das Zertifikat muss von einer bekannten Stelle signiert sein." })}
       <div class="field wide"><div class="flex"><button class="btn gray" type="button" data-test-veeam>${icon("signal")} Verbindung testen</button></div><div class="test-out" data-test-out></div></div>
       <details class="howto wide"><summary>Welcher Benutzer?</summary>
@@ -1588,7 +1588,7 @@ function deviceForm(dev, type, done, pre) {
     extra += `<div class="section"><div class="section-title">Proxmox Backup Server</div><div class="form-grid">
       ${field({ name: "pbs.port", label: "Port", type: "number", min: 1, max: 65535, value: pb.port || 8007, hint: "API und Weboberfläche, Standard 8007." })}
       ${field({ name: "pbs.token_id", label: "Token-ID", required: true, value: pb.token_id, mono: true, placeholder: "pk95mon@pbs!monitoring" })}
-      ${field({ name: "pbs.secret", label: "Secret", type: "password", required: !pb.has_secret, mono: true, placeholder: pb.has_secret ? "unverändert lassen" : "xxxxxxxx-xxxx-…" })}
+      ${field({ name: "pbs.secret", label: "Secret", type: "password", required: !pb.has_secret, mono: true, placeholder: pb.has_secret ? "unverändert (gleicher Host und Port)" : "xxxxxxxx-xxxx-…" })}
       ${field({ name: "pbs.fingerprint", label: "Fingerabdruck des Zertifikats", value: pb.fingerprint, wide: true, mono: true, button: "Abrufen", hint: "Steht im Backup-Server unter Dashboard → Fingerabdruck anzeigen. Leer = das Zertifikat muss von einer bekannten Stelle signiert sein." })}
       <div class="field wide"><div class="flex"><button class="btn gray" type="button" data-test-pbs>${icon("signal")} Verbindung testen</button></div><div class="test-out" data-test-out></div></div>
       <details class="howto wide"><summary>So legst du den API-Token an</summary>
@@ -1601,7 +1601,7 @@ function deviceForm(dev, type, done, pre) {
     extra += `<div class="section"><div class="section-title">Management-Controller (Redfish)</div><div class="form-grid">
       ${field({ name: "redfish.port", label: "Port", type: "number", min: 1, max: 65535, value: rf.port || 443, hint: "HTTPS, Standard 443." })}
       ${field({ name: "redfish.username", label: "Benutzer", required: true, value: rf.username, mono: true, placeholder: "monitoring" })}
-      ${field({ name: "redfish.password", label: "Kennwort", type: "password", required: !rf.has_password, placeholder: rf.has_password ? "unverändert lassen" : "" })}
+      ${field({ name: "redfish.password", label: "Kennwort", type: "password", required: !rf.has_password, placeholder: rf.has_password ? "unverändert (gleicher Host und Port)" : "" })}
       ${field({ name: "redfish.fingerprint", label: "Fingerabdruck des Zertifikats", value: rf.fingerprint, wide: true, mono: true, button: "Abrufen", hint: "Controller haben meist ein selbst signiertes Zertifikat – „Abrufen“ übernimmt seinen Fingerabdruck. Leer = das Zertifikat muss von einer bekannten Stelle signiert sein." })}
       <div class="field wide"><div class="flex"><button class="btn gray" type="button" data-test-redfish>${icon("signal")} Verbindung testen</button></div><div class="test-out" data-test-out></div></div>
       <details class="howto wide"><summary>Welcher Benutzer?</summary>
@@ -1617,7 +1617,7 @@ function deviceForm(dev, type, done, pre) {
     extra += `<div class="section"><div class="section-title">OPNsense-API</div><div class="form-grid">
       ${field({ name: "opnsense.port", label: "Port", type: "number", min: 1, max: 65535, value: op.port || 443, hint: "Port der Weboberfläche, Standard 443." })}
       ${field({ name: "opnsense.key", label: "API-Schlüssel", required: true, value: op.key, mono: true, wide: true })}
-      ${field({ name: "opnsense.secret", label: "API-Geheimnis", type: "password", required: !op.has_secret, wide: true, placeholder: op.has_secret ? "unverändert lassen" : "" })}
+      ${field({ name: "opnsense.secret", label: "API-Geheimnis", type: "password", required: !op.has_secret, wide: true, placeholder: op.has_secret ? "unverändert (gleicher Host und Port)" : "" })}
       ${field({ name: "opnsense.fingerprint", label: "Fingerabdruck des Zertifikats", value: op.fingerprint, wide: true, mono: true, button: "Abrufen", hint: "OPNsense hat meist ein selbst signiertes Zertifikat – „Abrufen“ übernimmt seinen Fingerabdruck. Leer bei einem gültigen Zertifikat." })}
       <div class="field wide"><div class="flex"><button class="btn gray" type="button" data-test-opnsense>${icon("signal")} Verbindung testen</button></div><div class="test-out" data-test-out></div></div>
       <details class="howto wide"><summary>Wie bekomme ich einen API-Schlüssel?</summary>
@@ -1633,7 +1633,7 @@ function deviceForm(dev, type, done, pre) {
       ${field({ name: "unifi.port", label: "Port", type: "number", min: 1, max: 65535, value: uf.port || 443, hint: "HTTPS, Standard 443." })}
       ${field({ name: "unifi.site", label: "Standort (optional)", value: uf.site, placeholder: "alle", hint: "Name eines UniFi-Network-Standorts; leer = alle." })}
       ${field({ name: "unifi.username", label: "Lokaler Benutzer", required: true, value: uf.username, mono: true, placeholder: "monitoring" })}
-      ${field({ name: "unifi.password", label: "Kennwort", type: "password", required: !uf.has_password, placeholder: uf.has_password ? "unverändert lassen" : "" })}
+      ${field({ name: "unifi.password", label: "Kennwort", type: "password", required: !uf.has_password, placeholder: uf.has_password ? "unverändert (gleicher Host und Port)" : "" })}
       ${field({ name: "unifi.fingerprint", label: "Fingerabdruck des Zertifikats", value: uf.fingerprint, wide: true, mono: true, button: "Abrufen", hint: "Konsolen haben ein selbst signiertes Zertifikat – „Abrufen“ übernimmt seinen Fingerabdruck." })}
       <div class="field wide"><div class="flex"><button class="btn gray" type="button" data-test-unifi>${icon("signal")} Verbindung testen</button></div><div class="test-out" data-test-out></div></div>
       <details class="howto wide"><summary>Welcher Benutzer?</summary>
@@ -2674,7 +2674,7 @@ function modeMenu(btn, { title, current, hint = "", onPick, options = RULE_MODES
   el.setAttribute("aria-label", title);
   if (hint) el.setAttribute("aria-describedby", hid);
   el.innerHTML = `<div class="mm-title" aria-hidden="true">${esc(title)}</div>
-    ${options.map(([m, l, ic, sub]) => `<button type="button" role="menuitemradio" tabindex="-1" aria-checked="${m === current}" data-m="${m}">${icon(ic)}<span class="mm-l"><b>${esc(l)}</b><small>${esc(sub)}</small></span>${m === current ? icon("check", "mm-on") : ""}</button>`).join("")}
+    ${options.map(([m, l, ic, sub]) => `<button type="button" role="menuitemradio" tabindex="-1" aria-checked="${m === current}" data-m="${esc(m)}">${icon(ic)}<span class="mm-l"><b>${esc(l)}</b><small>${esc(sub)}</small></span>${m === current ? icon("check", "mm-on") : ""}</button>`).join("")}
     ${hint ? `<div class="mm-hint" id="${hid}">${hint}</div>` : ""}`;
   document.body.appendChild(el);
   const items = qsa('[role="menuitemradio"]', el);
@@ -4052,7 +4052,11 @@ async function deviceSettingsTab(box, dv, alive, reload, st = {}) {
         ${central.length ? `<div class="wide hint">Zentral eingestellt (<a href="/settings#agents" data-go>Einstellungen → Agents</a>), überwacht wo vorhanden: ${central.map((x) => `<code>${esc(x)}</code>`).join(", ")}</div>` : `<div class="wide hint">Dienste für alle ${win ? "Windows" : "Linux"}-Agents stellst du zentral unter <a href="/settings#agents" data-go>Einstellungen → Agents</a> ein.</div>`}
         ${win ? field({ name: "watch_auto_services", label: "Alle automatisch startenden Dienste überwachen", type: "checkbox", value: ag.watch_auto_services, wide: true, hint: "Jeder Dienst mit Starttyp „Automatisch“ muss laufen – Ausnahmen unten eintragen." }) : ""}
         ${field({ name: "ignore_services", label: "Diese Dienste ignorieren", type: "textarea", mono: true, rows: 3, value: (ag.ignore_services || []).join("\n"), wide: true, hintHTML: true, hint: "Namen oder Muster mit <code>*</code>. Werden nie gemeldet – weder über Muster noch über die zentrale Liste oder die automatische Überwachung. Ein hier oben eingetragener Name wird trotzdem überwacht." })}
-      </div></div>` : ""}
+      </div></div>
+      <div class="section"><div class="section-title">Neu registrieren</div>
+        <p class="hint" style="margin:-8px 0 0">Ein Agent, der schon registriert ist, weist sich mit seinem Token aus. Ist die Konfiguration auf dem Server weg (Agent deinstalliert, System neu aufgesetzt), erlaube hier eine Neuregistrierung: Eine Stunde lang darf sich der Host einmal ohne Token anmelden, der alte Token gilt danach nicht mehr.</p>
+        <div><button class="btn gray" type="button" data-rebind>${icon("refresh")} Neu registrieren erlauben</button>
+          <span class="muted small" data-rebind-state>${(ag.rebind_until || 0) * 1000 > Date.now() ? `Erlaubt bis ${esc(fmtTime(ag.rebind_until))}` : ""}</span></div></div>` : ""}
       ${evOS ? `<div class="section" id="eventlog"><div class="section-title">Systemprotokoll (${evOS === "linux" ? "systemd-Journal" : "Ereignisanzeige"})</div>
         <p class="hint" style="margin:-8px 0 0">Regeln für alle ${OS_NAMES[evOS]}-Server stellst du unter <a href="/eventlog" data-go>Systemprotokolle</a> ein. Hier schaltest du einzelne für dieses Gerät ab, ergänzt eigene und siehst die Ausnahmen dieses Geräts.</p>
         <div class="form-grid">
@@ -4065,6 +4069,14 @@ async function deviceSettingsTab(box, dv, alive, reload, st = {}) {
       <div class="flex"><button class="btn" type="submit">Speichern</button><span class="muted small">Gilt ab der nächsten Abfrage${dv.type === "agent" ? " bzw. dem nächsten Bericht des Agents" : ""}.</span></div>
     </form>`;
   const form = qs("[data-dset]", box);
+  const rb = qs("[data-rebind]", form);
+  if (rb) rb.onclick = async () => {
+    if (!(await confirmDialog({ title: `Neuregistrierung von ${dv.name} erlauben?`, text: "Eine Stunde lang kann sich der Host einmal ohne seinen Token registrieren, z. B. nach einer Neuinstallation des Agents. Wer in dieser Zeit den Registrierungsschlüssel und die Machine-ID des Hosts hat, könnte das Gerät übernehmen.", button: "Erlauben", tone: "", ic: "refresh" }))) return;
+    run(rb, async () => {
+      const r = await POST(`/api/devices/${enc(dv.id)}/rebind`);
+      qs("[data-rebind-state]", form).textContent = `Erlaubt bis ${fmtTime(r.device.agent.rebind_until)}`;
+    }, "Neuregistrierung für eine Stunde erlaubt.");
+  };
   let prof = profiles.find((p) => p.id === dv.threshold_profile) || null;
   const effective = (m) => (prof && findThr(prof.thresholds, m)) || findThr(global, m) || findThr(defs, m);
   const ed = thresholdEditor(qs("[data-th]", form), dv.thresholds, effective, "Sonst gilt", { device: dv.id, empty: "Keine eigenen Schwellwerte – es gelten das Profil und die Werte für alle Geräte." });
@@ -5358,7 +5370,7 @@ PAGES["/agents"] = async (el, token) => {
             <td data-l="SHA-256">${b.sha256 ? `<span class="mono small" title="${esc(b.sha256)}">${esc(b.sha256.slice(0, 12))}…</span> <button class="ib gray sm-ib" type="button" title="Prüfsumme kopieren" aria-label="Prüfsumme kopieren" data-copy="${esc(b.sha256)}">${icon("copy")}</button>` : '<span class="muted">—</span>'}</td>
             <td class="act">${b.available ? `<a class="btn gray sm" href="/agent/download/${enc(b.os)}/${enc(b.arch)}" download>${icon("download")} Laden</a>` : pill("fehlt", "rose")}</td></tr>`).join("")}
           </tbody></table></div>` : `<div style="padding:0 16px 16px">${empty("Keine Agent-Dateien", "Im Docker-Image liegen sie unter /opt/pk95monitoring/agents.", "", "download")}</div>`}
-          <p class="muted small" style="padding:12px 16px 16px;margin:0">Manuell: <code>pk95agent install --server URL --key SCHLÜSSEL --fingerprint SHA256</code>. Entfernen: <code>pk95agent uninstall</code>.
+          <p class="muted small" style="padding:12px 16px 16px;margin:0">Manuell: <code>PK95_ENROLL_KEY=SCHLÜSSEL pk95agent install --server URL --fingerprint SHA256</code>. Entfernen: <code>pk95agent uninstall</code>.
             Für einen Proxmox-Knoten oder ein anderes Gerät, das der Agent ergänzen soll: auf dessen Seite „Agent hinzufügen“ (oder <code>--device ID --node KNOTEN</code>).</p></div>
       </div>
       <div class="panel flush"><div class="panel-head"><div class="panel-title">Angemeldete Agents <span class="muted small">${(r.agents || []).length}</span></div></div><div data-agents>${agentList(r.agents || [], r.version)}</div></div>`;
@@ -6563,7 +6575,7 @@ async function updatePanel(box, alive) {
     box.innerHTML = `<div class="panel"><div class="panel-head"><div class="panel-title">Aktualisierung</div></div>
       <table class="kv">
         <tr><td>Installiert</td><td><b>PK95 Monitoring ${esc(i.current)}</b></td></tr>
-        <tr><td>Neueste Version</td><td>${i.latest ? `${esc(i.latest)} ${i.available ? pill("neu", "green", true) : pill("aktuell")}${i.published ? ` <span class="muted small">vom ${esc(fmtTime(i.published, true))}</span>` : ""}${i.url ? ` · <a href="${esc(i.url)}" target="_blank" rel="noopener">Versionshinweise</a>` : ""}` : '<span class="muted">noch nicht nachgesehen</span>'}</td></tr>
+        <tr><td>Neueste Version</td><td>${i.latest ? `${esc(i.latest)} ${i.available ? pill("neu", "green", true) : pill("aktuell")}${i.published ? ` <span class="muted small">vom ${esc(fmtTime(i.published, true))}</span>` : ""}${/^https:\/\//.test(i.url || "") ? ` · <a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Versionshinweise</a>` : ""}` : '<span class="muted">noch nicht nachgesehen</span>'}</td></tr>
         <tr><td>Zuletzt nachgesehen</td><td>${i.checked ? esc(fmtTime(i.checked, true)) : "—"}${i.error ? `<div class="bad small">${esc(i.error)}</div>` : ""}</td></tr>
         <tr><td>Update-Helfer</td><td>${i.helper ? `${pill("eingerichtet", "green", true)} <span class="muted small">${i.helper_mode === "update.sh" ? "mit update.sh (baut aus dem Repository)" : "mit docker compose pull"}</span>` : pill("nicht eingerichtet")}</td></tr>
       </table>
@@ -6853,7 +6865,7 @@ PAGES["/settings"] = async (el, token) => {
             ${field({ name: "smtp_port", label: "Port", type: "number", value: n.smtp_port || 587 })}
             ${field({ name: "smtp_security", label: "Verschlüsselung", type: "select", value: n.smtp_security || "starttls", options: [["starttls", "STARTTLS (587)"], ["tls", "TLS (465)"], ["none", "keine"]] })}
             ${field({ name: "smtp_user", label: "Benutzer", value: n.smtp_user })}
-            ${field({ name: "smtp_password", label: "Passwort", type: "password", placeholder: has("smtp_password") ? "unverändert" : "" })}
+            ${field({ name: "smtp_password", label: "Passwort", type: "password", placeholder: has("smtp_password") ? "unverändert (gleicher Server und Port)" : "" })}
             ${field({ name: "mail_from", label: "Absender", value: n.mail_from, placeholder: "monitoring@example.org" })}
             ${field({ name: "mail_to", label: "Empfänger", value: n.mail_to, placeholder: "ich@example.org, …", wide: true })}
             ${field({ name: "mail_links", label: "Knopf „Im Monitoring ansehen“ in Mails", type: "checkbox", value: n.mail_links, wide: true, hint: "Nur einschalten, wenn die Empfänger sich hier anmelden können." })}
@@ -6862,7 +6874,7 @@ PAGES["/settings"] = async (el, token) => {
             ${field({ name: "hook_enabled", label: "Per Push (ntfy, Gotify, Webhook)", type: "checkbox", value: n.hook_enabled, wide: true })}
             ${field({ name: "hook_kind", label: "Art", type: "select", value: n.hook_kind || "ntfy", options: [["ntfy", "ntfy"], ["gotify", "Gotify"], ["json", "Webhook (JSON)"]] })}
             ${field({ name: "hook_url", label: "URL", value: n.hook_url, mono: true, placeholder: "https://ntfy.sh/mein-thema", wide: true })}
-            ${field({ name: "hook_token", label: "Token (optional)", type: "password", placeholder: has("hook_token") ? "unverändert" : "" })}
+            ${field({ name: "hook_token", label: "Token (optional)", type: "password", placeholder: has("hook_token") ? "unverändert (gleiche Adresse)" : "" })}
           </div></div>
           <div class="section"><div class="section-title">Telegram</div><div class="form-grid">
             ${field({ name: "telegram_enabled", label: "Per Telegram", type: "checkbox", value: n.telegram_enabled, wide: true, hint: "Bot bei @BotFather anlegen (/newbot), dem Bot eine Nachricht schreiben oder ihn in die Gruppe aufnehmen – dann „Chat-ID ermitteln“." })}
@@ -6911,7 +6923,7 @@ PAGES["/settings"] = async (el, token) => {
         <form class="form" data-central novalidate><div class="form-error" hidden></div><div class="form-grid">
           ${field({ name: "enabled", label: "Zusammenfassung an die Zentrale senden", type: "checkbox", value: cen.enabled, wide: true })}
           ${field({ name: "url", label: "URL der Zentrale", value: cen.url, mono: true, wide: true, placeholder: "https://zentrale.example.org/api/push" })}
-          ${field({ name: "token", label: "Token", type: "password", mono: true, placeholder: cen.has_token ? "unverändert" : "", hint: "Wird als Bearer-Token mitgeschickt." })}
+          ${field({ name: "token", label: "Token", type: "password", mono: true, placeholder: cen.has_token ? "unverändert (gleiche Adresse)" : "", hint: "Wird als Bearer-Token mitgeschickt." })}
           ${field({ name: "interval", label: "Alle (Minuten)", type: "number", min: 1, value: cen.interval || 5 })}
         </div><div><button class="btn" type="submit">Speichern</button></div></form></div>
     </div></div>

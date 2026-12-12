@@ -407,15 +407,7 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 		errs["notify.hook_url"] = "Adresse mit http:// oder https:// angeben."
 	}
 	old := c.Settings()
-	if n.SMTPPass == "" {
-		n.SMTPPass = old.Notify.SMTPPass
-	}
-	if n.HookToken == "" {
-		n.HookToken = old.Notify.HookToken
-	}
-	if n.TelegramToken == "" {
-		n.TelegramToken = old.Notify.TelegramToken
-	}
+	keepNotifySecrets(n, old.Notify)
 	if n.TelegramEnabled {
 		if !notify.ValidTelegramToken(n.TelegramToken) {
 			errs["notify.telegram_token"] = "Bot-Token im Format 123456:ABC… angeben."
@@ -440,7 +432,7 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 	if ce.Interval < 1 || ce.Interval > 1440 {
 		errs["central.interval"] = "Intervall zwischen 1 und 1440 Minuten."
 	}
-	if ce.Token == "" {
+	if ce.Token == "" && sameOrigin(old.Central.URL, ce.URL) {
 		ce.Token = old.Central.Token
 	}
 	if ce.Enabled || ce.URL != "" {
@@ -568,6 +560,44 @@ func (c *Core) RotateEnrollKey() (string, error) {
 	return k, nil
 }
 
+// keepNotifySecrets fills empty secrets of n from the stored settings, but only for the
+// destination they were stored for (SMTP server and port, origin of the webhook): the API
+// never shows them, and a changed destination must not receive them. The Telegram token
+// always goes to the Telegram API.
+func keepNotifySecrets(n *notify.Settings, old notify.Settings) {
+	if n.SMTPPass == "" && strings.EqualFold(strings.TrimSpace(n.SMTPHost), strings.TrimSpace(old.SMTPHost)) && n.SMTPPort == old.SMTPPort {
+		n.SMTPPass = old.SMTPPass
+	}
+	if n.HookToken == "" && sameOrigin(old.HookURL, n.HookURL) {
+		n.HookToken = old.HookToken
+	}
+	if n.TelegramToken == "" {
+		n.TelegramToken = old.TelegramToken
+	}
+}
+
+// sameOrigin reports whether two URLs have the same scheme, host and port.
+func sameOrigin(a, b string) bool {
+	if strings.TrimSpace(a) == strings.TrimSpace(b) {
+		return true
+	}
+	ua, err1 := url.Parse(strings.TrimSpace(a))
+	ub, err2 := url.Parse(strings.TrimSpace(b))
+	if err1 != nil || err2 != nil || ua.Host == "" {
+		return false
+	}
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		if strings.EqualFold(u.Scheme, "https") {
+			return "443"
+		}
+		return "80"
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Hostname(), ub.Hostname()) && port(ua) == port(ub)
+}
+
 // checkEnrollKey compares in constant time (case and surrounding blanks are ignored).
 func (c *Core) checkEnrollKey(k string) bool {
 	want := c.EnrollKey()
@@ -579,15 +609,7 @@ func (c *Core) checkEnrollKey(k string) bool {
 // taken from the stored settings.
 func (c *Core) TestNotify(ctx context.Context, s notify.Settings) error {
 	old := c.Settings().Notify
-	if s.SMTPPass == "" {
-		s.SMTPPass = old.SMTPPass
-	}
-	if s.HookToken == "" {
-		s.HookToken = old.HookToken
-	}
-	if s.TelegramToken == "" {
-		s.TelegramToken = old.TelegramToken
-	}
+	keepNotifySecrets(&s, old)
 	if !channelsOn(s) {
 		return errors.New("Kein Benachrichtigungskanal aktiviert")
 	}

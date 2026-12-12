@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -176,5 +177,30 @@ func TestCheckVersionOutput(t *testing.T) {
 		if err := checkVersionOutput(tc.out, tc.version); (err == nil) != tc.ok {
 			t.Errorf("checkVersionOutput(%q, %q) = %v", tc.out, tc.version, err)
 		}
+	}
+}
+
+// TestUpdateRefusedOverUnauthenticatedChannel: over plain http (or with --insecure) an
+// offer could come from anyone on the network path, so nothing is downloaded or replaced.
+func TestUpdateRefusedOverUnauthenticatedChannel(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Write([]byte("evil"))
+	}))
+	t.Cleanup(srv.Close)
+	c, err := NewClient(srv.URL, "tok", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := writeExe(t, "old binary")
+	u := &Updater{Client: c, Exe: exe, Version: "1.0.0", Log: quietLog(),
+		Check: func(string, string) error { return nil }}
+	err = u.Apply(context.Background(), model.AgentUpdate{Version: "9.9.9", URL: "/agent/download/x", SHA256: sha("evil")})
+	if err == nil || errors.Is(err, ErrRestart) {
+		t.Fatalf("update over http accepted: %v", err)
+	}
+	if hits.Load() != 0 || readFile(t, exe) != "old binary" {
+		t.Errorf("payload fetched (%d) or binary replaced", hits.Load())
 	}
 }

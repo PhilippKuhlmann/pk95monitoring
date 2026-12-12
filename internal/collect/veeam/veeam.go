@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"pk95monitoring/internal/collect/httpx"
 	"pk95monitoring/internal/model"
 )
 
@@ -112,7 +113,7 @@ func newClient(host string, cfg model.VeeamConfig) *client {
 	}
 	p := port(cfg.Port)
 	return &client{base: "https://" + net.JoinHostPort(host, strconv.Itoa(p)), user: strings.TrimSpace(cfg.Username), pass: cfg.Password,
-		http: &http.Client{Transport: tr, Timeout: requestTimeout},
+		http: &http.Client{Transport: tr, Timeout: requestTimeout, CheckRedirect: httpx.SameOrigin},
 		sig:  strings.Join([]string{host, strconv.Itoa(p), cfg.Username, cfg.Password, normFingerprint(cfg.Fingerprint)}, "\x00")}
 }
 

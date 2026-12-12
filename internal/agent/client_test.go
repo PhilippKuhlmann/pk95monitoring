@@ -121,8 +121,8 @@ func TestTLSConfigRejectsBadFingerprint(t *testing.T) {
 	}
 }
 
-// TestDownloadTokenOnlyToServer: an absolute update URL on another host must not receive
-// the agent's bearer token.
+// TestDownloadTokenOnlyToServer: an update URL on another host, or a redirect to one, is
+// refused, so it never receives the agent's bearer token or serves an update payload.
 func TestDownloadTokenOnlyToServer(t *testing.T) {
 	var ownAuth, foreignAuth atomic.Value
 	own, fp := tlsServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -147,15 +147,53 @@ func TestDownloadTokenOnlyToServer(t *testing.T) {
 		t.Errorf("server got Authorization %q", got)
 	}
 	sb.Reset()
-	if _, err := c.Download(context.Background(), foreign.URL+"/bin", &sb, 1<<20); err != nil || sb.String() != "foreign" {
-		t.Fatalf("foreign download: %q %v", sb.String(), err)
+	if _, err := c.Download(context.Background(), foreign.URL+"/bin", &sb, 1<<20); err == nil || sb.Len() != 0 {
+		t.Fatalf("foreign download accepted: %q %v", sb.String(), err)
 	}
-	if got := foreignAuth.Load(); got != "" {
-		t.Errorf("token leaked to foreign host: %q", got)
+	if foreignAuth.Load() != nil {
+		t.Error("foreign host was contacted")
+	}
+	// A redirect from the server to another origin is not followed.
+	redir, rfp := tlsServer(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, foreign.URL+"/bin", http.StatusFound)
+	})
+	rc, _ := NewClient(redir.URL, "secret-token", rfp, false)
+	sb.Reset()
+	if _, err := rc.Download(context.Background(), "/agent/download/linux/amd64", &sb, 1<<20); err == nil {
+		t.Errorf("redirect to another origin followed: %q", sb.String())
+	}
+	if foreignAuth.Load() != nil {
+		t.Error("token or request reached the foreign host through a redirect")
 	}
 	// Size limit.
 	sb.Reset()
 	if _, err := c.Download(context.Background(), "/x", &sb, 2); err == nil {
 		t.Error("download over the limit accepted")
+	}
+}
+
+// TestAuthenticated: only https with a pinned certificate or system-CA verification counts
+// as an authenticated channel for self-updates.
+func TestAuthenticated(t *testing.T) {
+	fp := strings.Repeat("ab", 32)
+	for _, tc := range []struct {
+		server, fp string
+		insecure   bool
+		want       bool
+	}{
+		{"https://mon.example:8443", "", false, true},
+		{"https://mon.example:8443", fp, false, true},
+		{"https://mon.example:8443", fp, true, true},
+		{"https://mon.example:8443", "", true, false},
+		{"http://mon.example:8080", "", false, false},
+		{"HTTP://mon.example", fp, false, false},
+	} {
+		c, err := NewClient(tc.server, "t", tc.fp, tc.insecure)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.Authenticated(); got != tc.want {
+			t.Errorf("%s fp=%v insecure=%v: authenticated %v, want %v", tc.server, tc.fp != "", tc.insecure, got, tc.want)
+		}
 	}
 }

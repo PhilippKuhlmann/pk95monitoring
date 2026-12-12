@@ -275,17 +275,14 @@ func sendHook(ctx context.Context, s Settings, m Message) error {
 		}
 	case "gotify":
 		body, _ := json.Marshal(map[string]any{"title": "PK95 Monitoring: " + m.Title, "message": hookText(m), "priority": map[string]int{"info": 2, "warning": 5, "critical": 8}[m.Severity]})
-		u := s.HookURL
-		if s.HookToken != "" {
-			sep := "?"
-			if strings.Contains(u, "?") {
-				sep = "&"
-			}
-			u += sep + "token=" + s.HookToken
-		}
-		req, err = http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+		// The application token goes in Gotify's header, not into the URL (proxy and
+		// server logs record URLs).
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, s.HookURL, bytes.NewReader(body))
 		if err == nil {
 			req.Header.Set("Content-Type", "application/json")
+			if s.HookToken != "" {
+				req.Header.Set("X-Gotify-Key", s.HookToken)
+			}
 		}
 	default:
 		body, _ := json.Marshal(map[string]any{"source": "pk95monitoring", "severity": m.Severity, "status": m.Details.StatusOf(m.Severity),

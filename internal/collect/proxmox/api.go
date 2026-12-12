@@ -199,7 +199,7 @@ func (c *client) onboot(ctx context.Context, node, kind, vmid string) (bool, err
 	var cfg struct {
 		OnBoot num `json:"onboot"`
 	}
-	err := c.get(ctx, nodePath(node)+"/"+kind+"/"+url.PathEscape(vmid)+"/config", nil, &cfg)
+	err := c.get(ctx, nodePath(node)+"/"+url.PathEscape(kind)+"/"+url.PathEscape(vmid)+"/config", nil, &cfg)
 	return cfg.OnBoot == 1, err
 }
 

@@ -41,7 +41,7 @@ func (s *Server) allow(ip string, now time.Time) bool {
 
 func (s *Server) apiToken(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !s.allow(s.clientIP(r), time.Now()) {
+		if !s.allow("api:"+s.limitKey(r), time.Now()) {
 			w.Header().Set("Retry-After", "60")
 			writeErr(w, http.StatusTooManyRequests, "Zu viele Anfragen. Bitte eine Minute warten.")
 			return

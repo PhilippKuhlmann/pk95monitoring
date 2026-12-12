@@ -280,6 +280,35 @@ func (c *Core) notifyAlert(oa *openAlert, d model.Device, m notify.Message, gate
 	c.sendTarget(m, t)
 }
 
+// notifyOverflow sends one summary for the notifications of a device that syncAlerts left
+// out (more than notifyBudget in notifyWindow), to who would have got them.
+func (c *Core) notifyOverflow(d model.Device, name string, o alertOverflow) {
+	title := fmt.Sprintf("%s: viele Meldungen auf einmal", name)
+	body := fmt.Sprintf("%d weitere Benachrichtigungen dieses Geräts wurden zusammengefasst. "+
+		"Die einzelnen Alarme stehen unter Alarme und im Ereignisprotokoll; "+
+		"bis zu %d Minuten lang gehen für das Gerät keine weiteren Einzelmeldungen hinaus.", o.n, notifyWindow/60)
+	worst := cmp.Or(o.worst, model.StateWarn)
+	if worst == model.StateOK {
+		worst = model.StateWarn
+	}
+	c.Event("warning", name, title, body, nil, false)
+	m := c.message(sevName(worst), name, title, body, &notify.Details{Link: "/alerts"})
+	if len(c.nrules) == 0 {
+		c.send(m, sevName(worst))
+		return
+	}
+	var t target
+	for _, r := range c.enabledRules() {
+		for _, k := range o.keys {
+			if c.ruleMatches(r, d, k) && atLeast(worst, r.MinSeverity) {
+				t.add(c.ruleTarget(r, false))
+				break
+			}
+		}
+	}
+	c.sendTarget(m, t)
+}
+
 // notifyTick sends reminders and escalations of the open alerts and the summaries of quiet
 // times that just ended. Called every 30 s.
 func (c *Core) notifyTick() {

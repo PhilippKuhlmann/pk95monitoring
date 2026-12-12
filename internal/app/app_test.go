@@ -130,6 +130,11 @@ func TestRedirect(t *testing.T) {
 	}
 	r := httptest.NewRequest("GET", "/", nil)
 	r.Header.Set("X-Forwarded-Proto", "https")
+	h.ServeHTTP(httptest.NewRecorder(), r) // from a public address: not a proxy
+	if served {
+		t.Error("public client served over plain HTTP by sending X-Forwarded-Proto")
+	}
+	r.RemoteAddr = "172.17.0.1:40000"
 	h.ServeHTTP(httptest.NewRecorder(), r)
 	if !served {
 		t.Error("request from a TLS proxy redirected")

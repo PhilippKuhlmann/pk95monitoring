@@ -10,6 +10,10 @@
 #   sudo sh updater.sh install [CONTAINER]     set up the units (default container: pk95monitoring)
 #   sudo sh updater.sh uninstall [CONTAINER]   remove them
 #   updater.sh run CONTAINER DATA DIR SERVICE  called by systemd
+#
+# The container owns the data volume, so it could place symlinks there. Every file access in
+# the volume therefore runs with the uid/gid of the volume's owner (setpriv), never as root:
+# a planted link can only reach what the container could reach anyway.
 set -eu
 
 LIB=/usr/local/lib/pk95monitoring
@@ -19,11 +23,20 @@ die() { echo "updater: $*" >&2; exit 1; }
 
 inspect() { docker inspect -f "$2" "$1" 2>/dev/null || true; }
 
+owner_of() { # sets OWNER_UID/OWNER_GID to the owner of the data directory
+	OWNER_UID=$(stat -c %u "$1") OWNER_GID=$(stat -c %g "$1")
+}
+
+asowner() { # run a command as the owner of the data directory (the container's uid)
+	setpriv --reuid="$OWNER_UID" --regid="$OWNER_GID" --clear-groups -- "$@"
+}
+
 install_units() {
 	container="${1:-pk95monitoring}"
 	[ "$(id -u)" = 0 ] || die "bitte mit sudo bzw. als root ausführen"
 	command -v docker >/dev/null || die "docker nicht gefunden"
 	command -v systemctl >/dev/null || die "systemd nicht gefunden"
+	command -v setpriv >/dev/null || die "setpriv nicht gefunden (Paket util-linux)"
 	data=$(inspect "$container" '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}')
 	[ -n "$data" ] || die "Container $container nicht gefunden oder ohne /data – läuft er?"
 	dir=$(inspect "$container" '{{index .Config.Labels "com.docker.compose.project.working_dir"}}')
@@ -32,12 +45,12 @@ install_units() {
 	mode=compose
 	[ -x "$dir/update.sh" ] && mode=update.sh
 
-	mkdir -p "$LIB" "$data/update"
+	mkdir -p "$LIB"
 	cp "$0" "$LIB/updater.sh"
 	chmod 0755 "$LIB/updater.sh"
-	# the container (uid 10001) writes the request
-	chown "$(stat -c %u:%g "$data")" "$data/update"
-	chmod 0755 "$data/update"
+	# the container (uid 10001) writes the request; the directory belongs to it
+	owner_of "$data"
+	asowner sh -c 'mkdir -p "$1" && chmod 0755 "$1"' sh "$data/update"
 
 	unit="pk95mon-update-$container"
 	cat >"$UNITS/$unit.path" <<EOF
@@ -60,8 +73,8 @@ Type=oneshot
 ExecStart=$LIB/updater.sh run "$container" "$data" "$dir" "$service"
 TimeoutStartSec=30min
 EOF
-	printf '{"version":1,"mode":"%s","installed":%s}\n' "$mode" "$(date +%s)" >"$data/update/helper.json"
-	chmod 0644 "$data/update/helper.json"
+	printf '{"version":1,"mode":"%s","installed":%s}\n' "$mode" "$(date +%s)" |
+		asowner sh -c 'umask 022; cat >"$1.tmp" && mv -f "$1.tmp" "$1"' sh "$data/update/helper.json"
 	systemctl daemon-reload
 	systemctl enable --now "$unit.path" >/dev/null
 	echo "Eingerichtet für $container ($mode in $dir). Updates lassen sich jetzt im Monitoring unter Einstellungen → Aktualisierung installieren."
@@ -74,38 +87,41 @@ uninstall_units() {
 	rm -f "$UNITS/$unit.path" "$UNITS/$unit.service"
 	systemctl daemon-reload
 	data=$(inspect "$container" '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}')
-	if [ -n "$data" ]; then rm -f "$data/update/helper.json"; fi
+	if [ -n "$data" ]; then
+		owner_of "$data"
+		asowner rm -f "$data/update/helper.json" || true
+	fi
 	echo "Entfernt für $container."
 }
 
 status() { # state tag started [finished code]
-	printf '{"state":"%s","tag":"%s","started":%s,"finished":%s,"code":%s}\n' "$1" "$2" "$3" "${4:-0}" "${5:-0}" >"$DATA/update/status.json.tmp"
-	chmod 0644 "$DATA/update/status.json.tmp"
-	mv "$DATA/update/status.json.tmp" "$DATA/update/status.json"
+	printf '{"state":"%s","tag":"%s","started":%s,"finished":%s,"code":%s}\n' "$1" "$2" "$3" "${4:-0}" "${5:-0}" |
+		asowner sh -c 'umask 022; cat >"$1.tmp" && mv -f "$1.tmp" "$1"' sh "$DATA/update/status.json"
 }
 
 run_update() {
 	[ $# -eq 4 ] || die "Aufruf: updater.sh run CONTAINER DATA DIR SERVICE"
 	DATA="$2" dir="$3" service="$4"
+	owner_of "$DATA"
 	req="$DATA/update/request.json"
-	[ -f "$req" ] || exit 0
-	tag=$(sed -n 's/.*"tag"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$req" | head -n 1)
-	rm -f "$req"
+	asowner test -f "$req" || exit 0
+	tag=$(asowner sh -c 'sed -n "s/.*\"tag\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$1" | head -n 1; rm -f "$1"' sh "$req")
 	started=$(date +%s)
 	if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
 		status failed "invalid" "$started" "$started" 2
 		exit 1
 	fi
 	status running "$tag" "$started"
-	log="$DATA/update/update.log"
+	out=$(mktemp) # root's own file outside the volume; copied into update.log as the owner
 	cd "$dir"
 	code=0
 	if [ -x ./update.sh ]; then
-		./update.sh "$tag" >"$log" 2>&1 || code=$?
+		./update.sh "$tag" >"$out" 2>&1 || code=$?
 	else
-		{ docker compose pull "$service" && docker compose up -d "$service"; } >"$log" 2>&1 || code=$?
+		{ docker compose pull "$service" && docker compose up -d "$service"; } >"$out" 2>&1 || code=$?
 	fi
-	chmod 0644 "$log"
+	asowner sh -c 'umask 022; cat >"$1.tmp" && mv -f "$1.tmp" "$1"' sh "$DATA/update/update.log" <"$out" || true
+	rm -f "$out"
 	if [ "$code" = 0 ]; then
 		status done "$tag" "$started" "$(date +%s)" 0
 	else

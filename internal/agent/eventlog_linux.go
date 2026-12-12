@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -52,14 +51,19 @@ func (p *platformState) queryEvents(ctx context.Context) (map[string]eventrules.
 	return res, nil
 }
 
-// journal runs journalctl and returns its standard output and error output.
+// journalFields are the fields parseJournal reads; other fields a process adds to its entries
+// are not printed (they could be large).
+const journalFields = "--output-fields=PRIORITY,SYSLOG_IDENTIFIER,_COMM,_SYSTEMD_UNIT,UNIT,_TRANSPORT,_UID,MESSAGE"
+
+// journal runs journalctl and returns its standard output (at most maxJournalOutput bytes)
+// and error output.
 func journal(ctx context.Context, args []string) (string, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "journalctl", args...)
+	cmd := exec.CommandContext(ctx, "journalctl", append(append([]string{}, args...), journalFields)...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C", "SYSTEMD_PAGER=")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	stdout, stderr := newCappedBuffer(maxJournalOutput), newCappedBuffer(maxCommandStderr)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	err := cmd.Run()
 	return stdout.String(), stderr.String(), err
 }
