@@ -188,6 +188,7 @@ function groupBy(list, keyFn) {
   for (const x of list) { const k = keyFn(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); }
   return [...m.entries()];
 }
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const byName = (a, b) => String(a.name || "").localeCompare(String(b.name || ""), "de", { numeric: true });
 
 // ---------- labels ----------
@@ -959,6 +960,8 @@ function alertHref(a) {
   if (k === "updates" || k.startsWith("pve:updates:") || k === "eventlog" || k.startsWith("ev:")) return sectionHref(k);
   return k ? checkPath(a.device_id, k) : `/devices/${enc(a.device_id)}`;
 }
+const SECTION_NAMES = { "/updates": "Updates", "/eventlog": "Systemprotokolle", "/backups": "Sicherungen" };
+const SECTION_ICONS = { "/updates": "shield", "/eventlog": "eventlog", "/backups": "archive" };
 // sectionHref is the page a check with its own page belongs to (updates, system logs, backups).
 function sectionHref(k) {
   k = String(k || "");
@@ -1043,7 +1046,6 @@ PAGES["/"] = async (el, token) => {
     const openOff = offline.filter((p) => !p.acked), ackedOff = offline.filter((p) => p.acked);
     const nCrit = open.filter((p) => p.state === "crit").length, nWarn = open.length - nCrit;
     if (only && !{ offline: offline.length, warn: nWarn, crit: nCrit }[only]) only = "";
-    const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
     const lastPoll = devs.reduce((a, d) => Math.max(a, d.last_poll || 0), 0);
     // the open alert of a line (device and check), to acknowledge it from here
     const alertOf = new Map(alerts.map((a) => [`${a.device_id}|${a.check_key}`, a]));
@@ -2070,6 +2072,17 @@ PAGES["/devices/:id"] = async (el, token) => {
     if (dv.enabled === false) notes += callout("yellow", "Deaktiviert", "Dieses Gerät wird nicht abgefragt. Unter „Bearbeiten“ schaltest du es wieder ein.");
     if (st.error && dv.enabled !== false) notes += callout("red", "Nicht erreichbar", esc(st.error) + (st.last_ok ? ` · zuletzt erreichbar ${esc(fmtAgo(st.last_ok))} (${esc(fmtTime(st.last_ok, true))})` : ""));
     if (dv.no_alerts) notes += callout("", "Keine Alarme", "Für dieses Gerät gibt es keine Alarme und Benachrichtigungen – die Zustände werden nur angezeigt.");
+    // problems that live on other pages (system logs, updates, backups) do not show below; the
+    // dashboard links the device, so its page says where they are
+    const srcDevs = [[dv, data.status], ...(data.attached || []).filter((a) => a && a.device && a.device.enabled !== false).map((a) => [a.device, a.status])];
+    const elsewhere = srcDevs.flatMap(([d, s]) => (projectStatus(s || {}, d.rules, d.type).checks || [])
+      .filter((c) => !ownCheck(d.type, c.key) && (c.state === "warn" || c.state === "crit") && !c.acked).map((c) => ({ ...c, dev: d.id })));
+    for (const [sec, list] of groupBy(elsewhere, (c) => sectionHref(c.key))) {
+      const label = SECTION_NAMES[sec] || "Weitere Checks";
+      notes += callout(list.some((c) => c.state === "crit") ? "red" : "yellow", `${label}: ${plural(list.length, "Problem", "Probleme")}`,
+        list.map((c) => `<a href="${checkPath(c.dev, c.key)}" data-go>${esc(c.name || c.key)}</a>${reasonText(c) ? ` <span class="muted" title="${esc(reasonText(c))}">– ${esc(reasonText(c).length > 110 ? reasonText(c).slice(0, 108) + " …" : reasonText(c))}</span>` : ""}`).join("<br>"),
+        sec ? `<a class="btn gray sm" href="${sec}" data-go>${icon(SECTION_ICONS[sec] || "list")} Zu ${esc(label)}</a>` : "");
+    }
     if (dv.type === "agent" && !st.last_poll) notes += callout("", "Wartet auf den Agent", "Der Agent hat noch keinen Bericht geschickt. Läuft der Dienst <code>pk95agent</code> auf dem Server?");
     head.innerHTML = pageHead(`${esc(dv.name)} ${statePill(s)}${att.length ? attTag(dv, att.map((a) => a.device.type)) : ""}`, sub,
       `${pollBtn(dv)}
@@ -2749,7 +2762,7 @@ function searchSelect(sel, { title = "", placeholder = "Suchen …" } = {}) {
     el.innerHTML = `${title ? `<div class="mm-title" aria-hidden="true">${esc(title)}</div>` : ""}
       <input type="search" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="${lid}" aria-label="${esc(title || "Suchen")}" placeholder="${esc(placeholder)}" autocomplete="off" spellcheck="false">
       <div class="ss-list" role="listbox" id="${lid}"${title ? ` aria-label="${esc(title)}"` : ""}></div>`;
-    document.body.appendChild(el);
+    (btn.closest("dialog[open]") || document.body).appendChild(el); // in a modal dialog, or it lies behind it
     const inp = qs("input", el), list = qs(".ss-list", el);
     let hits = [], act = -1;
     const mark = (i, scroll = true) => {
@@ -3728,9 +3741,11 @@ function findThr(list, metric) {
 }
 
 // thresholdEditor: rows {metric (name[:instance]), warn, crit, below, count, disabled}; effective(metric) returns the fallback.
-// Under each row a preview chart shows the history of the metric (of all devices, of device or of
-// the devices of profile) with the limits of the row drawn in, see thrPreview.
-function thresholdEditor(box, rows, effective, fallbackText, { device = "", profile = "", empty = "Keine eigenen Schwellwerte – es gelten die Standardwerte." } = {}) {
+// It lists the thresholds; adding or changing one opens a dialog with the form and a preview chart
+// of the metric's history (of all devices, of device or of the devices of profile) with the limits
+// drawn in, see thrPreview. With save(list) (returns the stored list) every change is stored at
+// once; without, read() returns the list for the form around it.
+function thresholdEditor(box, rows, effective, fallbackText, { device = "", profile = "", empty = "Keine eigenen Schwellwerte – es gelten die Standardwerte.", save = null } = {}) {
   let list = (rows || []).map((t) => ({ ...t }));
   const prev = { range: "7d", cache: new Map(), device, profile };
   const names = Object.keys(METRIC_LABELS);
@@ -3746,54 +3761,108 @@ function thresholdEditor(box, rows, effective, fallbackText, { device = "", prof
         ${numF("warn", "Warnung", t.warn)}${numF("crit", "Kritisch", t.crit)}
         <div class="field" data-field="thresholds.${i}.count"><label class="fl" for="th-${i}-count">Anzahl</label><input type="number" min="1" id="th-${i}-count" data-k="count" value="${t.count > 1 ? esc(t.count) : ""}" placeholder="${eff && eff.count > 1 ? esc(eff.count) : "1"}"><span class="err" hidden></span></div>
         <div class="field cbf span2 th-checks" data-field="thresholds.${i}.below"><label class="check"><input type="checkbox" data-k="below" ${t.below ? "checked" : ""}><span>unterhalb</span></label><label class="check"><input type="checkbox" data-k="disabled" ${t.disabled ? "checked" : ""}><span>deaktiviert</span></label><span class="err" hidden></span></div>
-      </div><div class="ed-actions"><button class="ib red" type="button" data-th-del title="Entfernen" aria-label="Schwellwert entfernen">${icon("trash")}</button></div>
+      </div>
       <div class="th-def t-sub">${eff ? `${esc(fallbackText)}: ${esc(thrText(eff))}` : "Ohne Standardwert – nur diese Grenze gilt."}</div>
       <div class="th-prev" data-prev></div></div>`;
   };
-  const sync = () => {
-    list = qsa(".th-row", box).map((el) => {
-      const g = (k) => { const x = qs(`[data-k="${k}"]`, el); return x.type === "checkbox" ? x.checked : x.value.trim(); };
-      const num = (k) => { const v = g(k).replace(",", "."); return v === "" || !isFinite(v) ? undefined : Number(v); };
-      const inst = g("inst");
-      const t = { metric: g("name") + (inst ? ":" + inst : "") };
-      const w = num("warn"), c = num("crit"), cnt = num("count");
-      if (w !== undefined) t.warn = w;
-      if (c !== undefined) t.crit = c;
-      if (g("below")) t.below = true;
-      if (cnt > 1) t.count = Math.round(cnt);
-      if (g("disabled")) t.disabled = true;
-      return t;
+  // readRow reads the form of a threshold (the row in the dialog)
+  const readRow = (el) => {
+    const g = (k) => { const x = qs(`[data-k="${k}"]`, el); return x.type === "checkbox" ? x.checked : x.value.trim(); };
+    const num = (k) => { const v = g(k).replace(",", "."); return v === "" || !isFinite(v) ? undefined : Number(v); };
+    const inst = g("inst");
+    const t = { metric: g("name") + (inst ? ":" + inst : "") };
+    const w = num("warn"), c = num("crit"), cnt = num("count");
+    if (w !== undefined) t.warn = w;
+    if (c !== undefined) t.crit = c;
+    if (g("below")) t.below = true;
+    if (cnt > 1) t.count = Math.round(cnt);
+    if (g("disabled")) t.disabled = true;
+    return t;
+  };
+  const copy = (l) => (l || []).map((t) => ({ ...t }));
+  const dash = `<span class="muted">–</span>`;
+  const limit = (t, k) => {
+    if (t.disabled || !isNum(t[k])) return dash;
+    return `${t.below ? "≤" : "≥"} ${esc(fmtVal(t[k], metricUnitOf(splitMetric(t.metric)[0])))}`;
+  };
+  // draw shows the thresholds as a list; adding and changing one happens in a dialog
+  const draw = () => {
+    box.innerHTML = (list.length ? `<div class="table-wrap"><table class="resp th-list"><thead><tr><th>Messwert</th><th>Instanz</th><th>Warnung</th><th>Kritisch</th><th>Anzahl</th><th><span class="sr-only">Aktion</span></th></tr></thead><tbody>${list.map((t, i) => {
+      const [n, inst] = splitMetric(t.metric), label = metricLabel(n);
+      return `<tr class="${t.disabled ? "th-off" : ""}"><td data-l="Messwert"><b>${esc(label)}</b> <span class="muted mono small">${esc(n)}</span>${t.disabled ? ` ${pill("Deaktiviert")}` : ""}${t.below && !t.disabled ? `<div class="t-sub">schlecht, wenn der Wert kleiner ist</div>` : ""}</td>
+        <td data-l="Instanz">${inst ? `<span class="mono">${esc(inst)}</span>` : `<span class="muted">alle</span>`}</td>
+        <td data-l="Warnung">${limit(t, "warn")}</td><td data-l="Kritisch">${limit(t, "crit")}</td>
+        <td data-l="Anzahl">${t.count > 1 && !t.disabled ? `${esc(t.count)} Werte` : dash}</td>
+        <td class="act"><button class="ib" type="button" data-th-edit="${i}" title="Bearbeiten" aria-label="${esc(label)} bearbeiten">${icon("pencil")}</button><button class="ib red" type="button" data-th-del="${i}" title="Entfernen" aria-label="${esc(label)} entfernen">${icon("trash")}</button></td></tr>`;
+    }).join("")}</tbody></table></div>` : `<div class="muted small">${esc(empty)}</div>`) +
+      `<div class="flex mt"><button class="btn gray sm" type="button" data-th-add>${icon("plus")} Schwellwert hinzufügen</button>${save ? "" : `<span class="muted small">Wird mit „Speichern“ übernommen.</span>`}</div>`;
+    qs("[data-th-add]", box).onclick = () => dialog(null);
+    qsa("[data-th-edit]", box).forEach((b) => b.onclick = () => dialog(+b.dataset.thEdit));
+    qsa("[data-th-del]", box).forEach((b) => b.onclick = async () => {
+      const i = +b.dataset.thDel, t = list[i], next = list.filter((_, j) => j !== i);
+      if (!save) { list = next; draw(); return; }
+      const eff = effective(t.metric);
+      if (!(await confirmDialog({ title: `Schwellwert „${metricLabel(splitMetric(t.metric)[0])}“ entfernen?`, button: "Entfernen",
+        text: eff ? `Danach gilt: ${esc(thrText(eff))} (${esc(fallbackText === "Standard" ? "Standard" : "nächste Stufe")}).` : "Danach gilt für diesen Messwert keine Grenze." }))) return;
+      await run(b, async () => { list = copy(await save(next)); draw(); }, "Schwellwert entfernt.");
     });
   };
-  const draw = () => {
-    box.innerHTML = (list.length ? `<div class="ed-rows">${list.map(row).join("")}</div>` : `<div class="muted small">${esc(empty)}</div>`) +
-      `<div class="mt"><button class="btn gray sm" type="button" data-th-add>${icon("plus")} Schwellwert hinzufügen</button></div>`;
-    qsa(".th-row", box).forEach((el) => {
-      searchSelect(qs('[data-k="name"]', el), { title: "Messwert", placeholder: "Messwert suchen …" });
-      qs("[data-th-del]", el).onclick = () => { sync(); list.splice(+el.dataset.i, 1); draw(); };
-      qs('[data-k="name"]', el).onchange = () => {
-        sync();
-        const i = +el.dataset.i, eff = effective(list[i].metric);
-        if (eff) { if (eff.below) list[i].below = true; else delete list[i].below; }
-        draw();
-        const b = qs(`.th-row[data-i="${i}"] .ss-btn`, box);
-        if (b) b.focus();
-      };
-      thrPreview(el, prev);
-    });
-    qs("[data-th-add]", box).onclick = () => {
-      sync();
-      const used = new Set(list.map((t) => t.metric));
+  // dialog adds a threshold (i == null) or changes threshold i: the form with the preview chart
+  const dialog = (i) => {
+    const add = i == null, idx = add ? list.length : i;
+    let t;
+    if (add) {
+      const used = new Set(list.map((x) => x.metric));
       const n = ["disk.usage", "cpu.usage", "mem.usage", "ping.rtt"].find((x) => !used.has(x)) || "disk.usage";
       const eff = effective(n);
-      list.push({ metric: n, below: eff ? eff.below : false });
-      draw();
-      const rows = qsa(".th-row", box);
-      qs(".ss-btn", rows[rows.length - 1]).click();
+      t = { metric: n, below: eff ? !!eff.below : false };
+    } else t = { ...list[i] };
+    const button = add ? "Hinzufügen" : "Übernehmen";
+    const d = openDialog(`<form method="dialog" novalidate>
+      <div class="dlg-head"><span class="dlg-ic">${icon(add ? "plus" : "pencil")}</span><div class="grow"><div class="dlg-title">${add ? "Schwellwert hinzufügen" : "Schwellwert bearbeiten"}</div>
+        <p class="dlg-text">Leere Felder übernehmen den Wert der nächsten Stufe. „Unterhalb“: schlecht, wenn der Wert kleiner ist. „Anzahl“: so viele Werte in Folge, bevor der Zustand wechselt.</p></div></div>
+      <div class="dlg-body"><div class="form-error" hidden></div><div data-th-form></div></div>
+      <div class="dlg-foot"><span class="spacer"></span><button class="btn gray" type="button" data-cancel>Abbrechen</button><button class="btn" type="submit">${button}</button></div></form>`, "xwide th-dlg");
+    const form = qs("form", d), slot = qs("[data-th-form]", d);
+    const mount = (focus) => {
+      slot.innerHTML = row(t, idx);
+      const el = qs(".th-row", slot), sel = qs('[data-k="name"]', el);
+      searchSelect(sel, { title: "Messwert", placeholder: "Messwert suchen …" });
+      sel.onchange = () => {
+        t = readRow(el);
+        const eff = effective(t.metric);
+        if (eff) { if (eff.below) t.below = true; else delete t.below; }
+        mount(true);
+      };
+      thrPreview(el, prev);
+      if (focus) { const b = qs(".ss-btn", el); if (b) b.focus(); }
     };
+    mount(false);
+    qs("[data-cancel]", d).onclick = () => d.close();
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const nt = readRow(qs(".th-row", slot)), next = copy(list);
+      if (add) next.push(nt); else next[i] = nt;
+      showErrors(d, null);
+      if (next.some((x, j) => j !== idx && x.metric === nt.metric)) {
+        showErrors(d, Object.assign(new Error("Diesen Schwellwert gibt es schon."), { fields: { [`thresholds.${idx}.metric`]: "Für diesen Messwert und diese Instanz gibt es schon einen Schwellwert – bearbeite ihn in der Liste." } }));
+        return;
+      }
+      if (!save) { list = next; draw(); d.close(); return; }
+      const btn = qs('button[type="submit"]', d);
+      btn.disabled = true; d.dataset.busy = "1";
+      btn.innerHTML = `<span class="spinner"></span> ${button}`;
+      try {
+        list = copy(await save(next));
+        draw();
+        d.close();
+        toast(add ? "Schwellwert hinzugefügt." : "Schwellwert gespeichert.");
+      } catch (err) { showErrors(d, err); } finally { btn.disabled = false; btn.textContent = button; delete d.dataset.busy; }
+    };
+    if (add) { const b = qs(".ss-btn", d); if (b) b.click(); } // choose the metric first
   };
   draw();
-  return { read() { sync(); return list.filter((t) => t.metric); }, set(r) { list = (r || []).map((t) => ({ ...t })); draw(); } };
+  return { read() { return copy(list).filter((t) => t.metric); }, set(r) { list = copy(r); draw(); } };
 }
 
 // ---------- threshold preview (chart under a threshold row) ----------
@@ -3867,7 +3936,7 @@ function thrPreview(el, p) {
       let sum;
       if (t.disabled) sum = "Deaktiviert – für diesen Messwert gilt keine Grenze.";
       else if (!isNum(t.warn) && !isNum(t.crit)) sum = "Keine Grenze eingetragen.";
-      else if (!crit.length && !warn.length) sum = `In den letzten ${range} hätte ${list.length > 1 ? "keine dieser Messreihen" : "der Wert"} eine Grenze erreicht.`;
+      else if (!crit.length && !warn.length) sum = `In den letzten ${range} hätte ${list.length > 1 ? "keine dieser Messreihen eine" : "der Wert keine"} Grenze erreicht.`;
       else sum = `In den letzten ${range} erreicht – ${[crit.length ? `<b class="tone-crit">Kritisch:</b> ${esc(names(crit))}` : "", warn.length ? `<b class="tone-warn">Warnung:</b> ${esc(names(warn))}` : ""].filter(Boolean).join("; ")}`;
       const notes = [];
       if (t.fallback && !t.disabled) notes.push(`Noch keine eigene Grenze – eingezeichnet ist: ${fallbackLabel(el)}.`);
@@ -4812,7 +4881,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     const name = (c && c.name) || hName || alertName || key;
     // checks with their own page (updates, system logs, backups) lead back there
     const own = ownCheck(dv.type, key) ? "" : sectionHref(key);
-    const back = own ? [own, { "/updates": "Updates", "/eventlog": "Systemprotokolle", "/backups": "Sicherungen" }[own]]
+    const back = own ? [own, SECTION_NAMES[own]]
       : par ? [`/devices/${enc(par.id)}`, par.name] : [`/devices/${enc(dv.id)}`, dv.name];
     const group = (c && c.group) || hGroup || "";
     // a check of an attached device is one of its parent's: the source only says where it comes from
@@ -6565,8 +6634,7 @@ PAGES["/thresholds"] = async (el, token) => {
       </div><div><button class="btn" type="submit">Speichern</button></div></form></div>
     <div class="panel"><div class="panel-head"><div class="panel-title">Alle Geräte</div><div class="actions"><button class="btn gray sm" type="button" data-th-reset>${icon("restore")} Auf Standard zurücksetzen</button></div></div>
       <p class="panel-intro">Gelten für jedes Gerät, solange weder das Gerät noch sein Profil einen eigenen Wert hat. Ohne Eintrag gelten die eingebauten Standardwerte (unten). „Unterhalb“: schlecht, wenn der Wert kleiner ist. „Anzahl“: so viele Werte in Folge, bevor der Zustand wechselt.</p>
-      <form class="form" data-thr novalidate><div class="form-error" hidden></div><div data-th></div>
-        <div class="flex"><button class="btn" type="submit">Speichern</button></div></form>
+      <div data-th></div>
       <details class="howto mt"><summary>Eingebaute Standardwerte</summary>
         <div class="table-wrap"><table class="resp"><thead><tr><th>Messwert</th><th>Grenzen</th></tr></thead><tbody>
           ${defs.map((t) => `<tr><td data-l="Messwert">${esc(metricLabel(splitMetric(t.metric)[0]))} <span class="muted mono small">${esc(t.metric)}</span></td><td data-l="Grenzen" class="small">${esc(thrText(t))}</td></tr>`).join("")}
@@ -6577,12 +6645,8 @@ PAGES["/thresholds"] = async (el, token) => {
     await PUT("/api/settings", { general: { notify_delay_min: v.notify_delay_min, renotify_hours: v.renotify_hours } });
     toast("Gespeichert.");
   }, "general");
-  const thr = thresholdEditor(qs("[data-th]", el), set.thresholds || [], (m) => findThr(defs, m), "Standard");
-  formSubmit(qs("[data-thr]", el), async () => {
-    const r = await PUT("/api/settings", { thresholds: thr.read() });
-    set.thresholds = r.thresholds || [];
-    thr.set(set.thresholds);
-    toast("Schwellwerte gespeichert.");
+  const thr = thresholdEditor(qs("[data-th]", el), set.thresholds || [], (m) => findThr(defs, m), "Standard", {
+    save: async (list) => { const r = await PUT("/api/settings", { thresholds: list }); set.thresholds = r.thresholds || []; return set.thresholds; },
   });
   qs("[data-th-reset]", el).onclick = async (e) => {
     const btn = e.currentTarget;
@@ -6639,17 +6703,20 @@ PAGES["/thresholds"] = async (el, token) => {
       },
     });
   };
+  const profSummary = (p) => {
+    const m = members(p).length, n = p.thresholds.length;
+    return `${m} ${m === 1 ? "Gerät" : "Geräte"} · ${n ? `${n} ${n === 1 ? "Schwellwert" : "Schwellwerte"}` : "noch keine Schwellwerte"}`;
+  };
   const profCard = (p, i) => {
-    const m = members(p), n = p.thresholds.length;
+    const m = members(p);
     const shown = m.slice(0, 12);
     return `<details class="prof" data-pid="${esc(p.id)}" ${open.has(p.id) ? "open" : ""}>
       <summary><span class="prof-name">${icon("chevron-right", "prof-chev")}<b>${esc(p.name)}</b></span>
-        <span class="muted small">${m.length} ${m.length === 1 ? "Gerät" : "Geräte"} · ${n ? `${n} ${n === 1 ? "Schwellwert" : "Schwellwerte"}` : "noch keine Schwellwerte"}</span></summary>
+        <span class="muted small">${esc(profSummary(p))}</span></summary>
       <div class="prof-body">
         <div class="prof-bar"><div class="prof-devs">${m.length ? shown.map((d) => `<a class="chip" href="/devices/${enc(d.id)}#settings" data-go>${esc(d.name)}</a>`).join("") + (m.length > shown.length ? `<span class="muted small">und ${m.length - shown.length} weitere</span>` : "") : `<span class="muted small">Noch keine Geräte zugeordnet.</span>`}</div>
           <div class="actions"><button class="btn gray sm" type="button" data-p-assign>${icon("list")} Geräte zuordnen</button><button class="ib" type="button" data-p-rename title="Umbenennen" aria-label="Profil ${esc(p.name)} umbenennen">${icon("pencil")}</button><button class="ib red" type="button" data-p-del title="Löschen" aria-label="Profil ${esc(p.name)} löschen">${icon("trash")}</button></div></div>
-        <form class="form" data-p-form novalidate><div class="form-error" hidden></div><div data-th></div>
-          <div class="flex"><button class="btn" type="submit">Speichern</button></div></form>
+        <div data-th></div>
       </div></details>`;
   };
   const drawProfiles = () => {
@@ -6663,16 +6730,17 @@ PAGES["/thresholds"] = async (el, token) => {
       const p = profiles.find((x) => x.id === det.dataset.pid);
       const init = () => {
         if (editors.has(p.id)) return;
-        const ed = thresholdEditor(qs("[data-th]", det), p.thresholds, (m) => findThr(set.thresholds, m) || findThr(defs, m), "Sonst gilt", { profile: p.id, empty: "Noch keine Schwellwerte – es gelten die Werte für alle Geräte." });
-        editors.set(p.id, ed);
-        formSubmit(qs("[data-p-form]", det), async () => {
-          const cur = profiles.find((x) => x.id === p.id);
-          await saveProfiles(profiles.map((x) => (x.id === p.id ? { ...x, thresholds: ed.read() } : x)), profiles.indexOf(cur));
-          const now = profiles.find((x) => x.id === p.id);
-          ed.set(now.thresholds);
-          qs("summary .muted", det).textContent = `${members(now).length} ${members(now).length === 1 ? "Gerät" : "Geräte"} · ${now.thresholds.length ? `${now.thresholds.length} ${now.thresholds.length === 1 ? "Schwellwert" : "Schwellwerte"}` : "noch keine Schwellwerte"}`;
-          toast(`Profil „${now.name}“ gespeichert.`);
+        const ed = thresholdEditor(qs("[data-th]", det), p.thresholds, (m) => findThr(set.thresholds, m) || findThr(defs, m), "Sonst gilt", {
+          profile: p.id, empty: "Noch keine Schwellwerte – es gelten die Werte für alle Geräte.",
+          save: async (list) => {
+            const cur = profiles.find((x) => x.id === p.id);
+            await saveProfiles(profiles.map((x) => (x.id === p.id ? { ...x, thresholds: list } : x)), profiles.indexOf(cur));
+            const now = profiles.find((x) => x.id === p.id);
+            qs("summary .muted", det).textContent = profSummary(now);
+            return now.thresholds;
+          },
         });
+        editors.set(p.id, ed);
       };
       if (det.open) init();
       det.addEventListener("toggle", () => { if (det.open) { open.add(p.id); init(); } else open.delete(p.id); });

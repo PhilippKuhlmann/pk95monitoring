@@ -1415,6 +1415,10 @@ tr.row-link, .toner.row-link { cursor: pointer; }
 .ss-none { padding: 10px 8px; font-size: 13px; color: var(--muted); }
 
 /* threshold preview (thrPreview in app.js): history of the metric with the limits drawn in */
+.th-list td { vertical-align: middle; }
+.th-list td.act { width: 1%; }
+.th-list tr.th-off td:not(.act) { color: var(--muted); }
+.th-dlg .ed-row { padding: 0; border: 0; background: none; }
 .th-prev { grid-column: 1 / -1; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
 .th-prev:empty { display: none; }
 .th-prev-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 8px; }
