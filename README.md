@@ -10,7 +10,7 @@
 [![Build](https://github.com/PhilippKuhlmann/pk95monitoring/actions/workflows/release.yml/badge.svg)](https://github.com/PhilippKuhlmann/pk95monitoring/actions/workflows/release.yml)
 ![Plattform](https://img.shields.io/badge/Docker-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white)
 
-[Installation](#installation) · [Erste Schritte](#erste-schritte) · [Screenshots](#screenshots) · [Dokumentation](#dokumentation)
+[Installation](#installation) · [Erste Schritte](#erste-schritte) · [Screenshots](#screenshots) · [Dokumentation](#dokumentation) · [pk95.de](https://pk95.de/produkte/monitoring/)
 
 </div>
 
