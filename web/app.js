@@ -3479,6 +3479,29 @@ function svcRow(c, own, sel, mode, alert) {
     <td class="sv-since">${sinceCell(c)}</td>
     <td class="act ck-act">${mode ? modeBtn(c) : ""}</td></tr>`;
 }
+// UPS_ROWS: the values of a UPS check (one with "ups.battery") shown as rows of their own below
+// it in the service list – each with its value and sparkline, leading to the check page.
+const UPS_ROWS = [["ups.battery", "Akku"], ["ups.runtime", "Restlaufzeit"], ["ups.load", "Last"], ["ups.power", "Leistung"],
+  ["ups.input", "Eingangsspannung"], ["ups.output", "Ausgangsspannung"], ["ups.battery_voltage", "Akkuspannung"], ["temp", "Temperatur"]];
+function upsRows(c, own) {
+  if (!isNum(mval(c, "ups.battery"))) return "";
+  const devId = ckDev(own, c), href = checkPath(devId, c.key), tone = cardTone(c), bad = svcBad(c) ? 1 : "";
+  const base = lc([c.name, c.key, c.group].join(" "));
+  const rows = [];
+  for (const [n, label] of UPS_ROWS) {
+    for (const m of (c.metrics || []).filter((x) => x.n === n && isNum(x.v))) {
+      const name = m.i ? `${label} ${m.i}` : label, unit = mUnit(m);
+      const val = n === "ups.runtime" && m.v >= 60 ? fmtUptime(m.v * 60) : fmtVal(m.v, unit);
+      rows.push(`<tr class="row-link sv-row sv-sub st-${tone}" data-href="${href}" data-bad="${bad}" data-q="${esc(base + " " + lc(name))}">
+        <td class="sv-sel"></td><td class="sv-st"></td>
+        <td class="sv-name"><a class="row-main" href="${href}" data-go>${esc(name)}</a></td>
+        <td class="sv-sum"><b class="sv-val">${esc(val)}</b></td>
+        <td class="spark-cell">${sparkBox(devId, c.key, { names: [n], inst: m.i || "" }, tone, "tspark")}</td>
+        <td class="sv-since"></td><td class="act"></td></tr>`);
+    }
+  }
+  return rows.join("");
+}
 // svcHiddenRow: a check switched off by a rule (no values, so no link).
 function svcHiddenRow(h, sel) {
   const uid = ckUid(h), on = !h.pending && sel.has(uid);
@@ -3526,7 +3549,7 @@ function svcList(dv, st, alerts = []) {
   const van = st.vanished || [], off = hid.filter((h) => !h.pending).length;
   const nBad = checks.filter(svcBad).length;
   const open = new Map(alerts.filter((a) => !a.ended).map((a) => [alertUid(a, dv.id), a]));
-  const row = (c) => svcRow(c, dv.id, sel, true, open.get(ckUid(c)));
+  const row = (c) => svcRow(c, dv.id, sel, true, open.get(ckUid(c))) + upsRows(c, dv.id);
   const tools = `<div class="sv-tools"><input type="search" data-svq data-fk="svq" value="${esc(f.q)}" placeholder="Dienste filtern …" aria-label="Dienste filtern" autocomplete="off">
     <div class="seg" role="group" aria-label="Nach Zustand filtern"><button type="button" data-svb="" data-fk="svb:0" aria-pressed="${!f.bad}">Alle</button><button type="button" data-svb="1" data-fk="svb:1" aria-pressed="${!!f.bad}">Auffällig${nBad ? ` (${nBad})` : ""}</button></div></div>`;
   const secs = [

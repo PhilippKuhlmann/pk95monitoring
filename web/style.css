@@ -1079,6 +1079,10 @@ tr.row-link, .toner.row-link { cursor: pointer; }
 .sv-row.st-ok > td:first-child { box-shadow: inset 3px 0 0 var(--green-dot); }
 .sv-row.st-warn > td:first-child { box-shadow: inset 3px 0 0 var(--amber-dot); }
 .sv-row.st-crit > td:first-child { box-shadow: inset 3px 0 0 var(--rose-dot); }
+/* the values of a UPS below its check: indented with a guide line, the value in the text colour */
+.sv-table tr.sv-sub td.sv-name { padding-left: 32px; font-weight: 400; background: linear-gradient(var(--line), var(--line)) 18px 0 / 1px 100% no-repeat; }
+.sv-table tr.sv-sub td.sv-name a { color: var(--ink-2); }
+.sv-sub .sv-val { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
 .sv-row:hover > td { background: var(--hover); }
 .sv-row.sel > td { background: color-mix(in srgb, var(--c500) 9%, transparent); }
 .sv-hid .sv-name { color: var(--muted); font-weight: 400; }
@@ -1107,6 +1111,10 @@ tr.row-link, .toner.row-link { cursor: pointer; }
   .sv-table tr.sv-row > td.sv-since, .sv-table tr.sv-row > td.spark-cell { display: none; }
   .sv-table tr.sv-row > td.sv-sel, .sv-table tr.sv-gh > td.sv-sel { width: 38px; flex: none; padding-left: 6px; }
   .sv-table td.act { grid-column: 4; grid-row: 1; }
+  .sv-table tr.sv-sub { grid-template-columns: 38px minmax(0, 1fr) auto; padding-top: 6px; }
+  .sv-table tr.sv-sub > td.sv-st, .sv-table tr.sv-sub > td.act { display: none; }
+  .sv-table tr.sv-sub td.sv-name { grid-column: 2; padding-left: 14px; background-position: 4px 0; }
+  .sv-table tr.sv-sub td.sv-sum { grid-column: 3; padding-top: 0; }
   .sv-table tr.sv-gh { display: flex; align-items: center; border-top: 1px solid var(--line-soft); background: var(--panel-2); }
   .sv-table tr.sv-gh > td { display: block; border: 0; padding: 4px 0; background: none; }
   .sv-table tr.sv-none { display: block; padding: 8px 16px; }
