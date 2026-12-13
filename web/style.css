@@ -483,6 +483,8 @@ button.radio-card:hover { border-color: var(--c300); background: var(--c50); }
   :root:not([data-theme="light"]) .sbadge.ok { --sbn: #4ade80; } :root:not([data-theme="light"]) .sbadge.warn { --sbn: #facc15; } :root:not([data-theme="light"]) .sbadge.crit { --sbn: #fb7185; }
 }
 .sb-ic, .sb-n { color: var(--sbn); }
+/* the good news (online, OK) stays neutral with a green number: colour is for problems */
+.sbadge.ok { background: var(--panel); border-color: var(--line); }
 .sbadge.zero { background: var(--panel); border-color: var(--line); color: var(--muted); }
 .sbadge:disabled { cursor: default; }
 .sbadge.zero .sb-ic, .sbadge.zero .sb-n { color: var(--muted); }
@@ -531,10 +533,26 @@ button.radio-card:hover { border-color: var(--c300); background: var(--c50); }
 .dash-tab .ds-dev b { font-weight: 600; }
 .dash-tab .t-main { text-decoration: none; }
 .dash-tab .ds-msg { font-size: 13px; color: var(--muted); }
+/* open problems: a coloured top edge on the panel, a bar per line, the message in the text colour */
+.dash-prob.crit { border-top: 3px solid var(--rose-dot); }
+.dash-prob.warn { border-top: 3px solid var(--amber-dot); }
+.dash-prob .panel-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; }
+.ps-row { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.ps { padding: 2px 8px; border-radius: 3px; font-size: 13px; font-weight: 600; line-height: 1.5; }
+.ps.crit { background: var(--rose-bg); color: var(--rose-ink); }
+.ps.warn { background: var(--amber-bg); color: var(--amber-ink); }
+.dash-tab tr.sev-crit > td:first-child { box-shadow: inset 3px 0 0 var(--rose-dot); }
+.dash-tab tr.sev-warn > td:first-child { box-shadow: inset 3px 0 0 var(--amber-dot); }
+.dash-prob .dash-tab tr[class*="sev-"] .ds-msg { color: var(--ink-2); }
 .dash-tab .ds-when { font-size: 13px; color: var(--muted); white-space: nowrap; }
 /* all open problems, scrolling inside the table: the column names and the heading of the part stay */
-.dash-scroll { max-height: max(380px, 62vh); overflow-y: auto; overscroll-behavior: auto; border-top: 1px solid var(--line-soft); }
+.dash-scroll { max-height: max(420px, 70vh); overflow-y: auto; overscroll-behavior: auto; border-top: 1px solid var(--line-soft); }
 .dash-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* on the overview the open problems are not a box of their own: all of them in full length, the page
+   scrolls (column names and part headings stay at the top) */
+.dash-prob .dash-scroll { max-height: none; overflow: visible; }
+.dash-prob .dash-scroll > .dash-tab > thead th { top: 64px; } /* below the fixed top bar */
+.dash-prob .ds-group th { top: 98px; }
 .dash-scroll .dash-tab { border-collapse: separate; border-spacing: 0; } /* collapsed borders let lines shine through above a sticky header */
 .dash-scroll > .dash-tab > thead { border: 0; }
 .dash-scroll > .dash-tab > thead th { position: sticky; top: 0; z-index: 2; height: 34px; background: var(--panel); box-shadow: inset 0 -1px 0 var(--line); }
@@ -581,6 +599,10 @@ button.radio-card:hover { border-color: var(--c300); background: var(--c50); }
   .dash-tab > thead { display: none; }
   .dash-tab > tbody > tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 3px 10px; padding: 10px 16px; border-top: 1px solid var(--line-soft); }
   .dash-tab tr.ds-group { display: block; padding: 0; border: 0; position: sticky; top: 0; z-index: 1; }
+  .dash-prob .dash-tab tr.ds-group { top: 64px; } /* the page scrolls: below the fixed top bar */
+  .dash-tab tr.sev-crit > td:first-child, .dash-tab tr.sev-warn > td:first-child { box-shadow: none; }
+  .dash-tab > tbody > tr.sev-crit { box-shadow: inset 3px 0 0 var(--rose-dot); }
+  .dash-tab > tbody > tr.sev-warn { box-shadow: inset 3px 0 0 var(--amber-dot); }
   .ds-group th { display: block; position: static; }
   .dash-tab > tbody > tr > td { display: block; width: auto; padding: 0; border: 0; }
   .dash-tab .ds-st { order: 1; } .dash-tab .ds-when { order: 2; text-align: right; } .dash-tab td.act { order: 3; margin: 0; } .dash-tab td.act:empty { display: block; }

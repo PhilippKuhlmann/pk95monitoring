@@ -985,9 +985,11 @@ function bindAck(root, after) {
 
 // ---------- overview ----------
 
-// The dashboard answers one question first. Two groups of badges count the devices (online green,
-// offline red) and the services (OK green, warning yellow, critical red); an offline device is only
-// counted as a device, its services are left out. Yellow and red filter the table below.
+// The dashboard answers one question first: what is broken. Two groups of badges count the devices
+// (online, offline red) and the services (OK, warning yellow, critical red); the good ones stay
+// neutral with a green number, so colour points at problems. An offline device is only counted as a
+// device, its services are left out. Yellow and red filter the open problems; above them stays the
+// outlook (backups, storage, expiry, updates), the last events follow below.
 const DASH_EVENTS = 15; // events shown before "Alle Ereignisse"; open problems are always all there
 // the row of small fields below the badges: did the backups run, what runs out next, pending updates.
 // A field leads to its page and is gray as long as there is nothing to do; without data it is missing.
@@ -1087,7 +1089,8 @@ PAGES["/"] = async (el, token) => {
       const what = off ? "Offline" : p.state === "crit" ? "Kritisch" : "Warnung";
       const name = off ? "Gerät nicht erreichbar" : p.name;
       const note = done ? `<div class="t-sub">${what} · quittiert${a && a.acked_by ? ` von ${esc(a.acked_by)} ${esc(ackWhen(a))}` : ""}</div>${ackNoteHTML(a)}` : "";
-      return `<tr class="row-link ${done ? "ds-done" : ""}" data-href="${href}">${td("", done ? pill("Quittiert", "green") : off ? pill("Offline", "rose") : sevPill(p.state), "ds-st")}
+      const sev = done ? "" : off ? " sev-crit" : p.state === "crit" ? " sev-crit" : " sev-warn";
+      return `<tr class="row-link${done ? " ds-done" : ""}${sev}" data-href="${href}">${td("", done ? pill("Quittiert", "green") : off ? pill("Offline", "rose") : sevPill(p.state), "ds-st")}
         ${td("", `<a href="/devices/${enc(p.device_id)}" data-go class="dash-dev">${devLabel(p)}</a>`, "ds-dev")}${td("", `<a class="t-main row-main" href="${href}" data-go>${esc(name)}</a>`, "ds-name")}
         ${td("", `<div class="ds-clamp" title="${esc(p.message || "")}">${esc(p.message || "")}</div>${note}`, "ds-msg")}
         ${td("", `<span title="Seit ${esc(fmtTime(p.since, true))}${p.last_ok ? `, letzter Kontakt ${esc(fmtTime(p.last_ok, true))}` : ""}">${esc(fmtSince(p.since))}</span>`, "ds-when")}<td class="act">${done ? "" : ackBtn(p)}</td></tr>`;
@@ -1097,14 +1100,20 @@ PAGES["/"] = async (el, token) => {
     const table = (cols, rows) => `<table class="dash-tab">${HEAD(cols)}<tbody>${rows.join("")}</tbody></table>`;
     // offline devices first, then critical, then warnings, each under its own heading
     const groups = [["Offline", "error", lines.filter((p) => p.key === "reach")], ["Kritisch", "error", lines.filter((p) => p.key !== "reach" && p.state === "crit")], ["Warnung", "warning", lines.filter((p) => p.key !== "reach" && p.state !== "crit")]].filter(([, , l]) => l.length);
+    // the summary next to the title: what is open, in the colours of the badges
+    const nOpenOff = lines.filter((p) => p.key === "reach").length, nOpenCrit = lines.filter((p) => p.key !== "reach" && p.state === "crit").length, nOpenWarn = lines.length - nOpenOff - nOpenCrit;
+    const probSum = [nOpenOff ? `<span class="ps crit">${nOpenOff} offline</span>` : "", nOpenCrit ? `<span class="ps crit">${nOpenCrit} kritisch</span>` : "",
+      nOpenWarn ? `<span class="ps warn">${nOpenWarn} ${nOpenWarn === 1 ? "Warnung" : "Warnungen"}</span>` : ""].filter(Boolean).join("");
+    const probTone = nOpenOff || nOpenCrit ? "crit" : nOpenWarn ? "warn" : "ok";
     const probTable = () => `<div class="dash-scroll" tabindex="0" role="region" aria-label="Offene Probleme"><table class="dash-tab">${HEAD(PCOLS)}${groups.map(([word, dot, l]) =>
       `<tbody>${only ? "" : `<tr class="ds-group"><th colspan="6" scope="rowgroup"><span class="sdot ${dot}" aria-hidden="true"></span>${word} <span class="muted">${l.length}</span></th></tr>`}${l.map((p) => line(p, false)).join("")}</tbody>`).join("")}</table></div>`;
     const PCOLS = ["Status", "Gerät", "Dienst", "Meldung", "Seit"];
-    const probPanel = `<div class="panel flush"><div class="panel-head"><div class="panel-title">${{ offline: "Geräte offline", warn: "Warnungen", crit: "Kritisch" }[only] || "Offene Probleme"} <span class="muted small">${lines.length || (only ? acked.length : 0)}</span></div>
+    const probPanel = `<section class="panel flush dash-prob ${probTone}" aria-label="Offene Probleme"><div class="panel-head"><div class="panel-title">${{ offline: "Geräte offline", warn: "Warnungen", crit: "Kritisch" }[only] || "Offene Probleme"}
+        ${only || !probSum ? `<span class="muted small">${lines.length || (only ? acked.length : 0)}</span>` : `<span class="ps-row">${probSum}</span>`}</div>
         ${only ? `<button class="btn gray sm" type="button" data-only="">${icon("x")} Filter aufheben</button>` : `<a class="btn gray sm" href="/alerts" data-go>Alle Alarme</a>`}</div>
         ${lines.length ? probTable()
     : only ? "" : `<div class="dash-ok">${icon("check")}<b>Alles in Ordnung</b><span>${acked.length ? "Es gibt keine offenen Probleme." : "Alle Geräte sind erreichbar, kein Dienst hat ein Problem."}</span></div>`}
-        ${acked.length ? `<details class="dash-ackd" ${ackedOpen || (only && !lines.length) ? "open" : ""}><summary>${icon("chevron-down", "sm")} Quittiert <span class="muted">${acked.length}</span></summary>${table(PCOLS, acked.map((p) => line(p, true)))}</details>` : ""}</div>`;
+        ${acked.length ? `<details class="dash-ackd" ${ackedOpen || (only && !lines.length) ? "open" : ""}><summary>${icon("chevron-down", "sm")} Quittiert <span class="muted">${acked.length}</span></summary>${table(PCOLS, acked.map((p) => line(p, true)))}</details>` : ""}</section>`;
     const evList = recent.filter((ev) => evFilter === "all" || ["warning", "critical"].includes(ev.severity));
     const evPanel = `<div class="panel flush"><div class="panel-head"><div class="panel-title">Letzte 12 Stunden <span class="muted small">${evList.length}</span></div>
         <div class="seg" role="group" aria-label="Ereignisse filtern">${[["all", "Alle"], ["warn", "Nur Probleme"]].map(([k, l]) => `<button type="button" data-evf="${k}" aria-pressed="${evFilter === k}">${l}</button>`).join("")}</div></div>
