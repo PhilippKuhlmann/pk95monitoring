@@ -116,7 +116,7 @@ func (c *Core) RegisterAgent(ctx context.Context, req model.AgentRegister, remot
 			msg = fmt.Sprintf("Das Gerät %q gibt es auf dem Server nicht (Option --device).", req.DeviceID)
 		case p.Type == model.TypeAgent:
 			msg = fmt.Sprintf("Das Gerät %s ist selbst ein Agent; Agents lassen sich nur an andere Geräte anhängen.", p.Name)
-		case !attachable(p.Type):
+		case !parentable(p.Type):
 			msg = fmt.Sprintf("An das Gerät %s kann nichts angehängt werden (Option --device).", p.Name)
 		case c.isAttached(p):
 			msg = fmt.Sprintf("Das Gerät %s ist selbst angehängt – an ein angehängtes Gerät kann nichts weiter angehängt werden.", p.Name)

@@ -446,7 +446,8 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
 
 `model.Device.ParentID`/`Node` (`internal/core/attach.go`): an agent device – or another device monitoring the same
 thing another way (the SNMP view of a UniFi console, a controller by Redfish and SNMP) – can be attached to a
-non-agent device. Not attachable (as parent or child): Microsoft 365 and backup servers. One level only: a parent
+non-agent device. Microsoft 365 takes no part (`parentable`, `attachable`); a backup server (Veeam, PBS) takes
+attached devices (the agent of its host) but is not attached itself. One level only: a parent
 must not be attached, a child must not have children, nothing attaches to itself. The child's data complements the
 parent's; for a Proxmox cluster an agent belongs to a node (`Node` = PVE node name; other children get a node only
 when given). `POST /api/devices/{id}/attach {agent_id, node}` takes any device id in `agent_id`; events "Agent/Gerät

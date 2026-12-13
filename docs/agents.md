@@ -202,4 +202,6 @@ Server-Controller per Redfish und SNMP –, lässt sich das eine an das andere a
 „Anderes Gerät anhängen“. Danach steht in den Listen nur noch das Hauptgerät (Zustand aus beiden), das angehängte
 behält seine Seite, Checks und Alarme („UDM Pro / UDM SNMP“) und lässt sich dort wieder „Lösen“. Haben ein SNMP- oder
 Netzwerk-Gerät und ein anderes Gerät dieselbe Adresse, schlägt die Seite des SNMP-Geräts die Zuordnung vor. Es gibt
-eine Ebene: An ein angehängtes Gerät hängt man nichts weiter; Backup-Server und Microsoft 365 bleiben eigenständig.
+eine Ebene: An ein angehängtes Gerät hängt man nichts weiter. An einen Backup-Server (Proxmox Backup Server, Veeam)
+hängt man den Agent seines Hosts wie bei Proxmox VE, er selbst wird aber nirgends angehängt; Microsoft 365 bleibt
+eigenständig.

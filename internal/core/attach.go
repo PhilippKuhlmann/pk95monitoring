@@ -211,8 +211,14 @@ func agentHostname(d model.Device) string {
 	return d.Name
 }
 
-// attachable reports whether a device type can be attached to another device or have devices
-// attached: backup servers and Microsoft 365 tenants stand alone.
+// parentable reports whether devices can be attached to a device of type typ: everything but a
+// Microsoft 365 tenant (a backup server takes the agent of its host, like Proxmox VE).
+func parentable(typ string) bool {
+	return typ != model.TypeM365
+}
+
+// attachable reports whether a device of type typ can be attached to another device: backup
+// servers and Microsoft 365 tenants stand alone.
 func attachable(typ string) bool {
 	return typ != model.TypeM365 && !model.BackupServer(typ)
 }
@@ -243,7 +249,7 @@ func (c *Core) Attach(parentID, agentID, node string) (model.Device, map[string]
 	switch {
 	case p.Type == model.TypeAgent:
 		errs["agent_id"] = "An einen Agent kann nichts angehängt werden."
-	case !attachable(p.Type):
+	case !parentable(p.Type):
 		errs["agent_id"] = "An dieses Gerät kann nichts angehängt werden."
 	case parentAttached:
 		errs["agent_id"] = "Das Gerät ist selbst angehängt – an ein angehängtes Gerät kann nichts weiter angehängt werden."
@@ -433,7 +439,7 @@ func (c *Core) suggestSameHost(a model.Device) []Suggestion {
 		return out
 	}
 	for _, p := range c.devices {
-		if p.ID == a.ID || p.Type == model.TypeAgent || p.Type == model.TypeSNMP || p.Type == model.TypeNet || !attachable(p.Type) || c.attached(p) {
+		if p.ID == a.ID || p.Type == model.TypeAgent || p.Type == model.TypeSNMP || p.Type == model.TypeNet || !parentable(p.Type) || c.attached(p) {
 			continue
 		}
 		if strings.ToLower(strings.TrimSpace(p.Host)) == host {

@@ -64,3 +64,35 @@ func TestAttachDevice(t *testing.T) {
 		t.Error("detach")
 	}
 }
+
+// A backup server takes the agent of its host (like Proxmox VE), but is not attached itself;
+// Microsoft 365 takes nothing.
+func TestAttachBackupServer(t *testing.T) {
+	e := newEnv(t, Options{})
+	imp := func(d model.Device) string {
+		t.Helper()
+		d.Enabled, d.Created = true, e.clk.Now().Unix()
+		if err := e.c.ImportDevice(d); err != nil {
+			t.Fatal(err)
+		}
+		return d.ID
+	}
+	pbs := imp(model.Device{ID: "pbs", Name: "PBS01", Type: model.TypePBS, Host: "10.0.0.5", PBS: &model.PBSConfig{TokenID: "u@pbs!t", Secret: "s"}})
+	agent := imp(model.Device{ID: "pbs-agent", Name: "pbs01", Type: model.TypeAgent, Agent: &model.AgentConfig{Hostname: "pbs01"}})
+	udm := imp(model.Device{ID: "udm", Name: "UDM Pro", Type: model.TypeUniFi, Host: "10.0.0.1", UniFi: &model.UniFiConfig{Username: "m", Password: "p"}})
+	m365 := imp(model.Device{ID: "m365", Name: "M365", Type: model.TypeM365, M365: &model.M365Config{TenantID: "t", ClientID: "c", Secret: "s"}})
+	agent2 := imp(model.Device{ID: "agent2", Name: "srv02", Type: model.TypeAgent, Agent: &model.AgentConfig{Hostname: "srv02"}})
+
+	if _, errs, err := e.c.Attach(pbs, agent, ""); err != nil || len(errs) > 0 {
+		t.Fatalf("agent to the backup server: %v %v", errs, err)
+	}
+	if r, _ := rowOf(e.c.Rows(), pbs); r.Attached != 1 {
+		t.Errorf("backup server row %+v", r)
+	}
+	if _, errs, _ := e.c.Attach(udm, pbs, ""); errs["agent_id"] == "" {
+		t.Error("backup server attached to another device")
+	}
+	if _, errs, _ := e.c.Attach(m365, agent2, ""); errs["agent_id"] == "" {
+		t.Error("agent attached to Microsoft 365")
+	}
+}

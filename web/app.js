@@ -2436,7 +2436,7 @@ function attachDialog(dv, st, done) {
         devs = [];
         try {
           const r = await GET("/api/devices");
-          devs = (r.devices || []).filter((x) => x.id !== dv.id && x.type !== "agent" && x.type !== "m365" && !int(x.attached)).sort(byName);
+          devs = (r.devices || []).filter((x) => x.id !== dv.id && x.type !== "agent" && x.type !== "m365" && x.type !== "veeam" && x.type !== "pbs" && !int(x.attached)).sort(byName); // backup servers are not attached
         } catch (e) { /* the list stays empty */ }
         const sel = qs('[name="device_id"]', dl);
         sel.innerHTML = devs.length ? [`<option value="">Bitte wählen …</option>`, ...devs.map((x) => `<option value="${esc(x.id)}">${esc(x.name)} · ${esc(TYPE_LABELS[x.type] || x.type)}${x.host ? ` (${esc(x.host)})` : ""}</option>`)].join("")
