@@ -49,6 +49,11 @@ func TestLock(t *testing.T) {
 	if _, err := Resolver().LookupHost(ctx, "www.example.com"); err == nil {
 		t.Error("name resolved")
 	}
+	for _, server := range []string{"127.0.0.11:53", "127.0.0.53:53"} { // they forward to the outside
+		if _, err := Resolver().Dial(ctx, "udp", server); !errors.Is(err, ErrLocked) {
+			t.Errorf("DNS server %s: %v", server, err)
+		}
+	}
 	if n := len(Refused()); n < 8 {
 		t.Errorf("%d refused", n)
 	}

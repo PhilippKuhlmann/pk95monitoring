@@ -86,12 +86,16 @@ func resolve(target string) (string, error) {
 	case loopback(target):
 		return target, nil
 	}
+	return "", refuse(target)
+}
+
+func refuse(target string) error {
 	state.Lock()
 	defer state.Unlock()
 	if len(state.refused) < maxRefused {
 		state.refused = append(state.refused, target)
 	}
-	return "", ErrLocked
+	return ErrLocked
 }
 
 // loopback accepts IP addresses only: a name would have to be resolved first.
@@ -147,10 +151,13 @@ var transport = func() *http.Transport {
 // Transport is the guarded counterpart of http.DefaultTransport (shared, do not change it).
 func Transport() *http.Transport { return transport }
 
-// Resolver is net.DefaultResolver; while the lock is on, one that asks no server.
+// Resolver is net.DefaultResolver; while the lock is on, one that asks no server. Loopback is
+// refused too: systemd-resolved (127.0.0.53) and Docker (127.0.0.11) forward the query.
 func Resolver() *net.Resolver {
 	if !Locked() {
 		return net.DefaultResolver
 	}
-	return &net.Resolver{PreferGo: true, Dial: DialContext(&net.Dialer{})}
+	return &net.Resolver{PreferGo: true, Dial: func(_ context.Context, _, server string) (net.Conn, error) {
+		return nil, refuse(server)
+	}}
 }
