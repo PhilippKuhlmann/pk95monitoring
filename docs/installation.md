@@ -8,6 +8,7 @@ Docker, mehrere Kunden auf einem Host, Reverse Proxy, Anmeldung, Umgebungsvariab
 - [Ein Container je Kunde](#ein-container-je-kunde)
 - [Hinter einem Reverse Proxy (empfohlen mit eigenem Zertifikat)](#hinter-einem-reverse-proxy-empfohlen-mit-eigenem-zertifikat)
 - [Umgebungsvariablen](#umgebungsvariablen)
+- [Öffentliche Demo](#öffentliche-demo)
 - [Anmeldung mit Passkey](#anmeldung-mit-passkey)
 - [Sicherung und Update](#sicherung-und-update)
 - [Sicherheit](#sicherheit)
@@ -120,7 +121,9 @@ monitor.example.de {
 Der Proxy reicht alles weiter, auch `/agent/` (Installation, Downloads und Meldungen der Agents).
 `PK95MON_PUBLIC_URL` ist die Adresse, die in den Agent-Befehlen steht. `X-Forwarded-For`/`-Proto`/`-Host` wertet
 der Server nur von lokalen bzw. privaten Adressen aus (wie sie ein Proxy auf demselben Host oder im selben Netz
-hat). Ein vollständiges Beispiel steht auskommentiert in der `docker-compose.yml` (`kunde-c`).
+hat). Steht der Proxy woanders oder liegen mehrere hintereinander, trägst du sie in `PK95_TRUSTED_PROXIES` ein (z. B.
+`192.0.2.10,198.51.100.0/24`). Dann zählen diese Kopfzeilen nur noch von dort, und als Besucher gilt der erste Eintrag
+von rechts in `X-Forwarded-For`, der kein eingetragener Proxy ist. Ein vollständiges Beispiel steht auskommentiert in der `docker-compose.yml` (`kunde-c`).
 
 ## Umgebungsvariablen
 
@@ -132,15 +135,43 @@ hat). Ein vollständiges Beispiel steht auskommentiert in der `docker-compose.ym
 | `PK95MON_AGENT_DIR` | `/opt/pk95monitoring/agents` | Agent-Dateien `pk95agent-linux-amd64`, `pk95agent-linux-arm64`, `pk95agent-windows-amd64.exe` |
 | `PK95MON_PUBLIC_URL` | leer | Adresse, unter der die Agents den Server erreichen; hat Vorrang vor der Einstellung (beide leer = aus der Browser-Anfrage). Ihr Hostname kommt auch ins selbst erzeugte Zertifikat |
 | `PK95MON_INSTANCE` | leer | Instanzname bzw. Kunde; sonst in den Einstellungen, die Variable hat Vorrang |
-| `PK95MON_DEMO` | leer | `1` = simulierte Geräte (Vorführung, Entwicklung) |
+| `PK95MON_DEMO` | leer | `1` = simulierte Geräte zum Entwickeln und Vorführen; alles lässt sich ändern, die Daten bleiben im Datenverzeichnis |
+| `PK95_DEMO` | leer | `1` = [öffentliche Demo](#öffentliche-demo) zum Ansehen, ohne Speichern |
+| `PK95_TRUSTED_PROXIES` | leer | Reverse Proxys, deren `X-Forwarded-*` zählt: IP-Adressen und Netze (CIDR), mit Komma getrennt. Leer = jede lokale oder private Adresse. Ein ungültiger Wert verhindert den Start |
 | `PK95MON_NO_TLS` | leer | `1` = nur HTTP (hinter einem Reverse Proxy); `PK95MON_HTTP_REDIRECT` entfällt dann |
 | `TZ` | UTC | Zeitzone, z. B. `Europe/Berlin` |
 
-Für `PK95MON_DEMO` und `PK95MON_NO_TLS` gelten `1`, `true`, `yes` und `on` als eingeschaltet.
+Für `PK95MON_DEMO`, `PK95_DEMO` und `PK95MON_NO_TLS` gelten `1`, `true`, `yes` und `on` als eingeschaltet.
 
 Eigenes Zertifikat: `cert.pem` und `key.pem` im Volume (`/data`) ersetzen und den Container neu starten. Ist es
 selbst signiert, pinnen die Agent-Befehle es per Fingerabdruck (Seite **Agents**); ein Zertifikat einer
 öffentlichen CA prüfen curl, PowerShell und der Agent ganz normal.
+
+## Öffentliche Demo
+
+Mit `PK95_DEMO=1` läuft die Anwendung als Demo für Besucher einer Webseite:
+
+```yaml
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      TZ: Europe/Berlin
+      PK95_DEMO: "1"
+      PK95_TRUSTED_PROXIES: "192.0.2.10" # Adresse, von der der Proxy den Container erreicht
+      PK95MON_NO_TLS: "1"
+      PK95MON_LISTEN: ":8080"
+```
+
+- **Zugang:** Benutzer `demo`, Passwort `pk95-demo-2026`; beides steht auf der Anmeldeseite. Die Statusseiten sind ohne
+  Anmeldung unter `/status/demo` (30 Tage) und `/status/demo-24h` erreichbar.
+- **Nur ansehen:** Alles, was speichert, ändert, löscht, etwas startet oder etwas verschickt, beantwortet der Server
+  mit 403 „In der Demo nicht möglich.“ Gesperrt sind auch API-Tokens, die Schnittstelle `/api/v1`, Passkeys und alles
+  unter `/agent/`.
+- **Keine Verbindung nach außen:** Geprüft werden nur Simulatoren im selben Prozess. Ping, Benachrichtigungen,
+  Update-Prüfung und Zentrale erreichen nichts außerhalb.
+- **Daten:** Jeder Start legt die Daten neu an, in einem temporären Verzeichnis statt in `PK95MON_DATA_DIR`
+  (gut 100 MiB unter `/tmp`). Ein Volume ist nicht nötig; ein regelmäßiger Neustart frischt die Zeiten auf.
+- **Anmeldesperre:** Sie zählt nur je Adresse des Besuchers, nicht je Benutzername. Damit sich Besucher hinter dem Proxy
+  nicht gegenseitig aussperren, muss dieser `X-Forwarded-For` setzen.
 
 ## Anmeldung mit Passkey
 

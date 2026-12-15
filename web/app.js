@@ -350,6 +350,7 @@ async function api(method, path, body) {
   if (res.status === 401 && !path.startsWith("/api/login") && !path.startsWith("/api/setup") && !path.startsWith("/api/account")) {
     state.user = null; render(); throw new Error(data.error || "Bitte anmelden.");
   }
+  if (res.status === 403 && state.demo) { toast(data.error || DEMO_LOCKED, "error"); throw Object.assign(new Error(data.error || DEMO_LOCKED), { demo: true, status: 403 }); }
   if (!res.ok) throw Object.assign(new Error(data.error || `Fehler ${res.status}`), { fields: data.fields || null, status: res.status });
   return data;
 }
@@ -357,6 +358,15 @@ const GET = (p) => api("GET", p);
 const POST = (p, b) => api("POST", p, b ?? {});
 const PUT = (p, b) => api("PUT", p, b ?? {});
 const DEL = (p) => api("DELETE", p);
+
+// The public demo (PK95_DEMO=1): the server refuses every change; api() shows its answer.
+const DEMO_LOCKED = "In der Demo nicht möglich.";
+const demoBanner = () => state.demo ? `<div class="demo-banner" role="note" data-demo-banner>${icon("info")}<span><strong>Demo</strong>: Alle Daten sind Beispieldaten, nichts davon ist echt. Du kannst alles ansehen, Speichern und Ändern ist gesperrt.</span></div>` : "";
+document.addEventListener("click", (e) => { // downloads are plain links, the browser would show the raw answer
+  if (!state.demo || !e.target.closest('a[href^="/agent/"]')) return;
+  e.preventDefault();
+  toast(DEMO_LOCKED, "error");
+}, true);
 
 // ---------- toasts ----------
 function toast(text, kind = "ok") {
@@ -367,9 +377,11 @@ function toast(text, kind = "ok") {
   el.innerHTML = `<span class="tic">${icon(kind === "error" ? "warn" : "check")}</span><span class="tt">${esc(text)}</span><button type="button" aria-label="Schließen">${icon("x")}</button>`;
   el.querySelector("button").onclick = () => el.remove();
   box.appendChild(el);
-  if (kind !== "error") setTimeout(() => el.remove(), 4000);
+  // A modal dialog is in the top layer: show the toasts there as well, above it.
+  if (box.showPopover) { box.popover = "manual"; if (box.matches(":popover-open")) box.hidePopover(); box.showPopover(); }
+  if (kind !== "error" || text === DEMO_LOCKED) setTimeout(() => el.remove(), 4000);
 }
-const toastErr = (e) => toast(e.message || String(e), "error");
+const toastErr = (e) => { if (!e.demo) toast(e.message || String(e), "error"); }; // api() already showed the demo's refusal
 
 // ---------- dialogs ----------
 function openDialog(html, cls = "") {
@@ -444,7 +456,7 @@ function showErrors(root, err) {
   qsa("[aria-invalid]", root).forEach((e) => e.removeAttribute("aria-invalid"));
   const box = qs(".form-error", root);
   if (box) { box.hidden = true; box.textContent = ""; }
-  if (!err) return;
+  if (!err || err.demo) return;
   let shown = false;
   if (err.fields) {
     for (const [k, msg] of Object.entries(err.fields)) {
@@ -600,7 +612,7 @@ function shell() {
       </ul>
       <a href="/settings#update" data-go class="side-foot" style="text-decoration:none">PK95 Monitoring v${esc(state.version)}</a>
     </aside>
-    <main><div class="wrap" id="page"></div></main>`;
+    <main>${demoBanner()}<div class="wrap" id="page"></div></main>`;
   qs("[data-menu]").onclick = () => document.body.classList.toggle("menu-open");
   qs("[data-scrim]").onclick = () => document.body.classList.remove("menu-open");
   qs("[data-collapse]").onclick = () => {
@@ -673,7 +685,7 @@ async function render() {
   if (!state.user) {
     try {
       const s = await GET("/api/session");
-      state.setup = s.setup; state.passkeys = !!s.passkeys; state.version = s.version || ""; state.user = s.user || null;
+      state.setup = s.setup; state.passkeys = !!s.passkeys; state.version = s.version || ""; state.user = s.user || null; state.demo = s.demo || null;
       setInstance(s.instance);
     } catch (e) {
       app.innerHTML = `<div class="sheet-page"><div class="sheet"><div class="sheet-body">${esc(e.message)}</div></div></div>`;
@@ -822,13 +834,14 @@ const NET_SVG = `<svg class="net-bg" viewBox="0 0 800 600" preserveAspectRatio="
 function sheet(title, body, foot) {
   return `<div class="sheet-page"><div class="sheet-grid"></div>${NET_SVG}
     <button class="bar-btn sheet-theme" type="button" data-theme-icon aria-label="Erscheinungsbild wechseln">${themeIcon()}</button>
-    <div class="sheet"><div class="sheet-strip"><span>${esc(title)}</span><span>v${esc(state.version)}</span></div>
+    <div class="sheet">${demoBanner()}<div class="sheet-strip"><span>${esc(title)}</span><span>v${esc(state.version)}</span></div>
     <div class="sheet-body"><h1 class="sheet-brand"><img src="/logo.svg" alt=""><span>PK95 Monitoring</span></h1>${state.instance ? `<p class="muted" style="margin:-20px 0 24px">${esc(state.instance)}</p>` : ""}${body}</div>
     ${foot ? `<div class="sheet-foot">${foot}</div>` : ""}</div></div>`;
 }
 function loginPage() {
   app.innerHTML = sheet("Anmeldung", `<form novalidate>
       <div class="form-error" hidden></div>
+      ${state.demo ? `<p class="demo-login" data-demo-login>Demo-Modus: Benutzer <b>${esc(state.demo.username)}</b>, Passwort <b>${esc(state.demo.password)}</b></p>` : ""}
       ${field({ name: "username", label: "Benutzername", autocomplete: "username" })}
       ${field({ name: "password", label: "Passwort", type: "password", autocomplete: "current-password" })}
       <button class="btn block" type="submit">Anmelden</button>${passkeyLogin()}</form>`, "Überwachung für Proxmox VE, Linux- und Windows-Server, SNMP-Geräte und Netzwerkdienste.");
@@ -6290,7 +6303,7 @@ function statusTemplateDialog(pageId, templates, done) {
     text: "Vorlagen suchen sich die passenden Geräte selbst – oder legen die Überwachung an, die es dafür noch nicht gibt.",
     fields: [
       { name: "tpl", type: "radio", value: (ready[0] || {}).id, options: ready.map((t) => [t.id, t.name, `${t.text} ${t.hint}`]) },
-      { name: "url", label: "Adresse der Webseite", value: "", mono: true, placeholder: "https://www.muster-gmbh.de", wide: true },
+      { name: "url", label: "Adresse der Webseite", value: "", mono: true, placeholder: "https://www.example.com", wide: true },
       ...(notReady.length ? [{ type: "html", name: "later", wide: true, html: `<span class="fl">Noch nicht möglich</span><ul class="hint sc-later">${notReady.map((t) => `<li><b>${esc(t.name)}:</b> ${esc(t.hint)}</li>`).join("")}</ul>` }] : []),
     ],
     onMount: (dl) => {
@@ -6849,7 +6862,7 @@ const STABS = [["general", "Allgemein", "cog"], ["notify", "Benachrichtigungen",
 
 PAGES["/settings"] = async (el, token) => {
   if (location.hash === "#thresholds") { history.replaceState({}, "", "/thresholds"); render(); return; } // moved to its own page
-  const [sys, set, tok, pks] = await Promise.all([GET("/api/system"), GET("/api/settings"), GET("/api/tokens").catch(() => ({ tokens: [] })), GET("/api/passkeys").catch(() => ({ passkeys: [] }))]);
+  const [sys, set, tok, pks] = await Promise.all([GET("/api/system"), GET("/api/settings"), state.demo ? {} : GET("/api/tokens").catch(() => ({})), state.demo ? {} : GET("/api/passkeys").catch(() => ({}))]);
   if (token !== pageToken) return;
   const g = set.general || {}, n = set.notify || {}, cen = set.central || {}, agc = set.agent || {}, rpt = set.report || {};
   const has = (k) => !!(n["has_" + k] || set["has_" + k]);

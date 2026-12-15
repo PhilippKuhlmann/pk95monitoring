@@ -26,6 +26,7 @@ import (
 
 	"pk95monitoring/internal/collect/httpx"
 	"pk95monitoring/internal/model"
+	"pk95monitoring/internal/netguard"
 )
 
 // DefaultPort is the HTTPS port of the controller.
@@ -92,7 +93,7 @@ func normFingerprint(f string) string {
 
 func newClient(host string, cfg model.RedfishConfig) *client {
 	tr := &http.Transport{Proxy: nil, TLSHandshakeTimeout: 10 * time.Second, IdleConnTimeout: 90 * time.Second, MaxIdleConnsPerHost: 2,
-		DialContext: (&net.Dialer{Timeout: 8 * time.Second}).DialContext, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+		DialContext: netguard.DialContext(&net.Dialer{Timeout: 8 * time.Second}), TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 	if want := normFingerprint(cfg.Fingerprint); want != "" {
 		tr.TLSClientConfig.InsecureSkipVerify = true //nolint:gosec // verified below by pinning
 		tr.TLSClientConfig.VerifyPeerCertificate = func(raw [][]byte, _ [][]*x509.Certificate) error {

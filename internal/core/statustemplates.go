@@ -269,14 +269,14 @@ func (c *Core) ApplyStatusTemplate(pageID, id, input string) (StatusPage, string
 func websiteURL(in string) (string, string, string) {
 	s := strings.TrimSpace(in)
 	if s == "" {
-		return "", "", "Adresse der Webseite angeben, z. B. https://www.muster-gmbh.de."
+		return "", "", "Adresse der Webseite angeben, z. B. https://www.example.com."
 	}
 	if !strings.Contains(s, "://") {
 		s = "https://" + s
 	}
 	u, err := url.Parse(s)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || !strings.Contains(u.Hostname(), ".") || u.User != nil {
-		return "", "", "Adresse mit http:// oder https:// angeben, z. B. https://www.muster-gmbh.de."
+		return "", "", "Adresse mit http:// oder https:// angeben, z. B. https://www.example.com."
 	}
 	if u.Path == "" {
 		u.Path = "/"

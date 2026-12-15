@@ -69,7 +69,7 @@ type simAgent struct {
 	rules               []model.CheckRule // demo check rules (quiet / off)
 	parent, node        string            // attached to this demo device (and its node)
 	hyperV              []simVM           // windows: VMs of a Hyper-V host
-	dc                  bool              // windows: domain controller (PDC emulator of kunde.local)
+	dc                  bool              // windows: domain controller (PDC emulator of muster.internal)
 	sql                 bool              // windows: SQL Server (ERP) and an old SQL Server Express
 	docker              bool              // linux: Docker host with Nextcloud, Paperless and Uptime Kuma
 	ref                 int64             // demo start: growing disks are at pct then
@@ -90,7 +90,7 @@ func demoAgents(now time.Time) []*simAgent {
 	day := int64(86400)
 	t := now.Unix()
 	list := []*simAgent{
-		{id: "demo-dc01", name: "dc01", group: groupServer, ip: "10.0.0.11", os: "windows",
+		{id: "demo-dc01", name: "dc01", group: groupServer, ip: "192.168.10.11", os: "windows",
 			platform: "Microsoft Windows Server 2022 Standard", ver: "10.0.20348 Build 20348", kernel: "10.0.20348 Build 20348",
 			cpuModel: "Intel(R) Xeon(R) Silver 4314 CPU @ 2.40GHz", cores: 4, threads: 4, memGB: 16,
 			cpuBase: 12, cpuAmp: 8, memBase: 58, memAmp: 6,
@@ -101,7 +101,7 @@ func demoAgents(now time.Time) []*simAgent {
 				"VeeamEndpointBackupSvc": {"Veeam Agent for Microsoft Windows", true}},
 			pending: 2, boot: t - 23*day - 4*3600, seed: 1.3, installedDays: 9, dc: true,
 			titles: []string{"Security Intelligence-Update für Microsoft Defender Antivirus – KB2267602", "Microsoft .NET Framework 4.8.1 für Windows Server 2022 (KB5046540)"}},
-		{id: "demo-fs01", name: "fs01", group: groupServer, ip: "10.0.0.12", os: "windows",
+		{id: "demo-fs01", name: "fs01", group: groupServer, ip: "192.168.10.12", os: "windows",
 			platform: "Microsoft Windows Server 2019 Standard", ver: "10.0.17763 Build 17763", kernel: "10.0.17763 Build 17763",
 			cpuModel: "Intel(R) Xeon(R) Silver 4314 CPU @ 2.40GHz", cores: 4, threads: 4, memGB: 8,
 			cpuBase: 9, cpuAmp: 6, memBase: 64, memAmp: 5,
@@ -114,7 +114,7 @@ func demoAgents(now time.Time) []*simAgent {
 				"VeeamTransportSvc": {"Veeam Data Mover Service", true}, "VeeamDeploySvc": {"Veeam Installer Service", false}},
 			pending: 1, security: 1, boot: t - 41*day - 9*3600, seed: 2.7, installedDays: 47, failed: 1,
 			titles: []string{"2026-11 Kumulatives Update für Windows Server 2019 für x64-basierte Systeme (KB5046615)"}},
-		{id: "demo-web01", name: "web01", group: groupWeb, ip: "10.0.0.21", os: "linux",
+		{id: "demo-web01", name: "web01", group: groupWeb, ip: "192.168.10.21", os: "linux",
 			platform: "debian", ver: "13.1", kernel: "6.12.48+deb13-amd64",
 			cpuModel: "AMD EPYC 7313P 16-Core Processor", cores: 2, threads: 2, memGB: 4,
 			cpuBase: 22, cpuAmp: 15, memBase: 48, memAmp: 10, swapPct: 3,
@@ -124,7 +124,7 @@ func demoAgents(now time.Time) []*simAgent {
 			known: map[string]simService{"nginx": {"nginx", true}, "ssh": {"ssh", true}, "cron": {"cron", true}},
 			boot:  t - 12*day - 2*3600, seed: 3.1, docker: true,
 			rules: []model.CheckRule{{Match: "disk:/boot*", Mode: model.ModeOff}}},
-		{id: "demo-db01", name: "db01", group: groupServer, ip: "10.0.0.22", os: "linux",
+		{id: "demo-db01", name: "db01", group: groupServer, ip: "192.168.10.22", os: "linux",
 			platform: "debian", ver: "12.12", kernel: "6.1.0-40-amd64",
 			cpuModel: "AMD EPYC 7313P 16-Core Processor", cores: 4, threads: 8, memGB: 16,
 			cpuBase: 18, cpuAmp: 12, memBase: 71, memAmp: 4, swapPct: 9,
@@ -137,7 +137,7 @@ func demoAgents(now time.Time) []*simAgent {
 		// Agent on a node of the demo Proxmox cluster: it complements the API data with the
 		// host's file systems, services and apt updates. The updates are quiet because the
 		// cluster check "Updates pve1" alerts already.
-		{id: "demo-pve1", name: "pve1", group: groupServer, ip: "10.0.10.11", os: "linux",
+		{id: "demo-pve1", name: "pve1", group: groupServer, ip: "192.168.10.51", os: "linux",
 			platform: "debian", ver: "13.1", kernel: "6.14.11-4-pve",
 			cpuModel: "AMD EPYC 4344P 8-Core Processor", cores: 8, threads: 16, memGB: 128,
 			cpuBase: 19, cpuAmp: 9, memBase: 62, memAmp: 3, swapPct: 1,
@@ -151,7 +151,7 @@ func demoAgents(now time.Time) []*simAgent {
 			parent: "demo-pve", node: "pve1"},
 		// SQL Server of the ERP: a database without log backups, a failing import job and an
 		// out-of-support SQL Server Express whose database is close to the 10 GB limit.
-		{id: "demo-sql01", name: "sql01", group: groupServer, ip: "10.0.0.16", os: "windows",
+		{id: "demo-sql01", name: "sql01", group: groupServer, ip: "192.168.10.16", os: "windows",
 			platform: "Microsoft Windows Server 2019 Standard", ver: "10.0.17763 Build 17763", kernel: "10.0.17763 Build 17763",
 			cpuModel: "Intel(R) Xeon(R) Gold 5418Y", cores: 8, threads: 8, memGB: 48,
 			cpuBase: 26, cpuAmp: 14, memBase: 86, memAmp: 2,
@@ -163,7 +163,7 @@ func demoAgents(now time.Time) []*simAgent {
 			boot: t - 19*day - 3*3600, seed: 7.3, installedDays: 21, sql: true},
 		// Hyper-V host: a replicated domain controller, a VM with a forgotten checkpoint, a
 		// replication with warnings, a VM that should run but is off and a switched-off test VM.
-		{id: "demo-hv01", name: "hv01", group: groupServer, ip: "10.0.0.15", os: "windows",
+		{id: "demo-hv01", name: "hv01", group: groupServer, ip: "192.168.10.15", os: "windows",
 			platform: "Microsoft Windows Server 2022 Datacenter", ver: "10.0.20348 Build 20348", kernel: "10.0.20348 Build 20348",
 			cpuModel: "Intel(R) Xeon(R) Gold 5418Y", cores: 24, threads: 48, memGB: 256,
 			cpuBase: 21, cpuAmp: 9, memBase: 71, memAmp: 2,
@@ -221,7 +221,7 @@ func (a *simAgent) sqlReport(t int64) mssql.Report {
 			Databases: []mssql.Database{db("ERP", "FULL", 48640+days*35, 6144, 18+6*math.Sin(float64(t)/3000), full, quarter),
 				db("ERP_Test", "SIMPLE", 39900, 2048, 4, full, 0), dms, sys("master"), sys("model"), sys("msdb")},
 			Jobs: []mssql.Job{{Name: "Wartung – Indizes", Enabled: true, Status: 1, Run: full - 7*86400 + 3600},
-				{Name: "DMS-Import", Enabled: true, Status: 0, Run: t - t%3600 - 20*60, Message: "Der Auftrag ist fehlgeschlagen. Der Auftrag wurde von Benutzer KUNDE\\svc-dms aufgerufen. Der letzte ausgeführte Schritt war Schritt 1 (Import)."},
+				{Name: "DMS-Import", Enabled: true, Status: 0, Run: t - t%3600 - 20*60, Message: "Der Auftrag ist fehlgeschlagen. Der Auftrag wurde von Benutzer MUSTER\\svc-dms aufgerufen. Der letzte ausgeführte Schritt war Schritt 1 (Import)."},
 				{Name: "syspolicy_purge_history", Enabled: true, Status: 1, Run: full - 20*60},
 				{Name: "Alte Auswertung", Enabled: false, Status: 0}}},
 		{Name: "SQLEXPRESS", Service: running, Version: "13.0.7037.1", Edition: "Express Edition (64-bit)", Level: "SP3", Engine: 4,
@@ -230,7 +230,7 @@ func (a *simAgent) sqlReport(t int64) mssql.Report {
 }
 
 // adReport is the domain controller state of a demo host at t (what addc.Script would print):
-// dc01 is the PDC emulator of kunde.local; DC02 replicates fine, the branch office DC DC03
+// dc01 is the PDC emulator of muster.internal; DC02 replicates fine, the branch office DC DC03
 // has not been reachable for three hours (RPC server unavailable).
 // dockerReport is the Docker state of a demo host at t (what docker.Client.Query and
 // docker.Tracker would deliver): a Compose stack with one restarted container and a finished
@@ -269,12 +269,12 @@ func (a *simAgent) dockerReport(t int64) docker.Report {
 }
 
 func (a *simAgent) adReport(t int64) addc.Report {
-	host := strings.ToUpper(a.name) + ".kunde.local"
+	host := strings.ToUpper(a.name) + ".muster.internal"
 	ntds := func(dc, site string) string {
-		return "CN=NTDS Settings,CN=" + dc + ",CN=Servers,CN=" + site + ",CN=Sites,CN=Configuration,DC=kunde,DC=local"
+		return "CN=NTDS Settings,CN=" + dc + ",CN=Servers,CN=" + site + ",CN=Sites,CN=Configuration,DC=muster,DC=internal"
 	}
-	parts := []string{"DC=kunde,DC=local", "CN=Configuration,DC=kunde,DC=local", "CN=Schema,CN=Configuration,DC=kunde,DC=local",
-		"DC=DomainDnsZones,DC=kunde,DC=local", "DC=ForestDnsZones,DC=kunde,DC=local"}
+	parts := []string{"DC=muster,DC=internal", "CN=Configuration,DC=muster,DC=internal", "CN=Schema,CN=Configuration,DC=muster,DC=internal",
+		"DC=DomainDnsZones,DC=muster,DC=internal", "DC=ForestDnsZones,DC=muster,DC=internal"}
 	var links []addc.Link
 	cycle := t - t%900 // intra-site replication at least every 15 minutes
 	for i, p := range parts {
@@ -288,7 +288,7 @@ func (a *simAgent) adReport(t int64) addc.Report {
 	running := func(display string) addc.Service {
 		return addc.Service{Status: "Running", Start: "Automatic", Display: display}
 	}
-	return addc.Report{Available: true, Host: strings.ToUpper(a.name), Domain: "kunde.local", Forest: "kunde.local", Site: "Zentrale",
+	return addc.Report{Available: true, Host: strings.ToUpper(a.name), Domain: "muster.internal", Forest: "muster.internal", Site: "Zentrale",
 		GC: true, Hostname: host, DomainMode: "Windows2016Domain", ForestMode: "Windows2016Forest",
 		PDC: host, RID: host, Infra: host, Schema: host, Naming: host, Replication: links,
 		Services: map[string]addc.Service{"NTDS": running("Active Directory-Domänendienste"), "Netlogon": running("Anmeldedienst"),

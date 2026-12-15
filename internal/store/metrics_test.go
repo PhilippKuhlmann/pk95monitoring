@@ -754,3 +754,48 @@ func TestMigrateNetCheckSeries(t *testing.T) {
 		t.Fatalf("series = %+v", list)
 	}
 }
+
+// TestWriteHistory: the fast path stores the same as WriteMetrics, also for a series it knows.
+func TestWriteHistory(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "h.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	at := func(ts int64) []model.Check {
+		return []model.Check{{Key: "cpu", Metrics: []model.Metric{{Name: "cpu.usage", Unit: "%", Value: float64(ts)}, {Name: "bad", Value: math.NaN()}}}}
+	}
+	if err := st.WriteMetrics("a", 900, at(900)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteHistory("a", []int64{300, 600}, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteHistory("b", []int64{300, 600}, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteMetrics("b", 900, at(900)); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.db.Query("SELECT s.device_id, s.name, s.last_ts, s.last_value, count(*), sum(p.value) FROM series s JOIN samples p ON p.series_id = s.id GROUP BY s.id ORDER BY s.device_id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var dev, name string
+		var ts, count int64
+		var last, sum float64
+		if err := rows.Scan(&dev, &name, &ts, &last, &count, &sum); err != nil {
+			t.Fatal(err)
+		}
+		n++
+		if name != "cpu.usage" || ts != 900 || last != 900 || count != 3 || sum != 1800 {
+			t.Errorf("%s %s: last %d %v, %d samples, sum %v", dev, name, ts, last, count, sum)
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d series", n)
+	}
+}

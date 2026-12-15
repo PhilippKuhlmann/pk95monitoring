@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"pk95monitoring/internal/model"
+	"pk95monitoring/internal/netguard"
 )
 
 const (
@@ -30,6 +31,9 @@ var rootCAs *x509.CertPool
 
 // dialer opens TCP connections for the http, tcp and tls checks.
 var dialer = &net.Dialer{KeepAlive: -1}
+
+// dial connects through dialer and the guard.
+var dial = netguard.DialContext(dialer)
 
 // runHTTP requests the URL and checks status code, keyword and certificate.
 func runHTTP(ctx context.Context, res *model.Check, c model.NetCheck, timeout time.Duration) {
@@ -51,7 +55,7 @@ func runHTTP(ctx context.Context, res *model.Check, c model.NetCheck, timeout ti
 	req.Header.Set("Accept", "*/*")
 
 	tr := &http.Transport{
-		DialContext:         dialer.DialContext,
+		DialContext:         dial,
 		TLSClientConfig:     &tls.Config{RootCAs: rootCAs, InsecureSkipVerify: c.IgnoreTLS},
 		TLSHandshakeTimeout: timeout,
 		DisableKeepAlives:   true,

@@ -89,9 +89,9 @@ type aptPkg struct {
 func (s *Server) seed(now time.Time) {
 	day := 24 * time.Hour
 	s.nodes = []*node{
-		{name: "pve1", ip: "10.0.10.11", cpuModel: "AMD EPYC 4344P 8-Core Processor", cpus: 16, sockets: 1, mem: 128 * gib, root: 94 * gib, cpuBase: 0.18, memBase: 0.62, rootPct: 0.21, online: true, bootAt: now.Add(-41 * day), phase: 0.3},
-		{name: "pve2", ip: "10.0.10.12", cpuModel: "AMD EPYC 4344P 8-Core Processor", cpus: 16, sockets: 1, mem: 128 * gib, root: 94 * gib, cpuBase: 0.22, memBase: 0.55, rootPct: 0.24, online: true, bootAt: now.Add(-41 * day), phase: 1.7},
-		{name: "pve3", ip: "10.0.10.13", cpuModel: "Intel(R) Xeon(R) E-2388G CPU @ 3.20GHz", cpus: 16, sockets: 1, mem: 64 * gib, root: 94 * gib, cpuBase: 0.14, memBase: 0.71, rootPct: 0.33, online: true, bootAt: now.Add(-12 * day), phase: 2.9},
+		{name: "pve1", ip: "192.168.10.51", cpuModel: "AMD EPYC 4344P 8-Core Processor", cpus: 16, sockets: 1, mem: 128 * gib, root: 94 * gib, cpuBase: 0.18, memBase: 0.62, rootPct: 0.21, online: true, bootAt: now.Add(-41 * day), phase: 0.3},
+		{name: "pve2", ip: "192.168.10.52", cpuModel: "AMD EPYC 4344P 8-Core Processor", cpus: 16, sockets: 1, mem: 128 * gib, root: 94 * gib, cpuBase: 0.22, memBase: 0.55, rootPct: 0.24, online: true, bootAt: now.Add(-41 * day), phase: 1.7},
+		{name: "pve3", ip: "192.168.10.53", cpuModel: "Intel(R) Xeon(R) E-2388G CPU @ 3.20GHz", cpus: 16, sockets: 1, mem: 64 * gib, root: 94 * gib, cpuBase: 0.14, memBase: 0.71, rootPct: 0.33, online: true, bootAt: now.Add(-12 * day), phase: 2.9},
 	}
 	g := func(id int, name, nodeName, typ string, cores int, mem, dsk, cpu, memPct, net, io float64, up time.Duration) *guest {
 		return &guest{vmid: id, name: name, node: nodeName, typ: typ, onboot: true, status: "running", cores: cores,

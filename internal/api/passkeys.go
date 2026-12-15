@@ -152,7 +152,7 @@ func (s *Server) passkeyOrigin(r *http.Request) (origin, host, problem string) {
 		return "", "", "Passkeys funktionieren nur über HTTPS."
 	}
 	sentTo := r.Host
-	if fromProxy(r) {
+	if s.fromProxy(r) {
 		if h := firstValue(r.Header.Get("X-Forwarded-Host")); validHost(h) {
 			sentTo = h
 		}

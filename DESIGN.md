@@ -45,7 +45,8 @@ the overview for them. Shared types: `internal/model/model.go` (read it first �
 | `internal/core` | scheduler, threshold evaluation, hysteresis, alerts, notifications, agent ingestion, rollup/retention, central push, summary |
 | `internal/api` | HTTP: session auth, JSON API for the UI, agent endpoints, external API v1 |
 | `internal/app` | wiring, TLS (self-signed or cert.pem/key.pem), setup code |
-| `internal/fake` | demo mode (`PK95MON_DEMO=1`): wires simulated PVE/SNMP/agents into core |
+| `internal/netguard` | the one way the server opens connections; locked in the public demo (only loopback and the simulators' routes) |
+| `internal/fake` | demo modes (`PK95MON_DEMO=1`, `PK95_DEMO=1`): wires simulated PVE/SNMP/agents into core |
 | `internal/fake/fakepve` | simulated Proxmox VE API (httptest TLS server) – used by tests and demo |
 | `internal/fake/fakesnmp` | simulated SNMP devices (implements the snmp package's session interface), incl. a UniFi USW-Pro-24-PoE |
 | `internal/fake/fakenut` | simulated NUT server (upsd on 127.0.0.1) – used by tests and demo |
@@ -75,6 +76,8 @@ the overview for them. Shared types: `internal/model/model.go` (read it first �
 | `PK95MON_PUBLIC_URL` | `` | URL agents use to reach the server; env wins over the setting `general.public_url`; both empty = from the request (scheme and `Host`; `X-Forwarded-Proto`/`X-Forwarded-Host` only from a loopback/private peer). Its host also goes into the self-signed certificate |
 | `PK95MON_INSTANCE` | `` | instance name (customer); editable in the settings, env wins if set |
 | `PK95MON_DEMO` | `` | `1` = simulated devices |
+| `PK95_DEMO` | `` | `1` = public demo (see "Public demo"); implies the simulated devices, ignores `PK95MON_DATA_DIR` |
+| `PK95_TRUSTED_PROXIES` | `` | addresses/CIDRs, comma-separated: reverse proxies whose `X-Forwarded-*` count; empty = any loopback/private peer; invalid = the server does not start |
 | `PK95MON_NO_TLS` | `` | `1` = plain HTTP (behind a reverse proxy); `PK95MON_HTTP_REDIRECT` is then ignored |
 
 Boolean variables accept `1`, `true`, `yes`, `on` (`main.go` `flag()`). Defaults are the same in
@@ -90,7 +93,9 @@ Reverse proxy (recommended when e.g. Caddy terminates TLS): `PK95MON_NO_TLS=1`,
 host>`. The proxy forwards everything incl. `/agent/`. `X-Forwarded-*` headers are trusted only
 from a loopback/private peer (`api.fromProxy`): without TLS the rate limits take the client from
 the last `X-Forwarded-For` entry, and the session cookie is `Secure` when
-`X-Forwarded-Proto: https`.
+`X-Forwarded-Proto: https`. With `PK95_TRUSTED_PROXIES` (`internal/api/proxies.go`) only those peers
+count, on both listeners, and the client is the first entry from the right that is no trusted proxy;
+without such an entry (or with an invalid one on the way) it is the peer.
 
 ## Passkeys (WebAuthn)
 
@@ -849,11 +854,11 @@ entered again. CSP: `default-src 'self'; img-src 'self' data:; style-src 'self' 
 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`.
 
 Public:
-- `GET /api/session` → `{setup, version, instance, passkeys, user?}` (`passkeys`: there is at least one; `user` only with a valid session)
+- `GET /api/session` → `{setup, version, instance, passkeys, user?, demo?: {username, password}}` (`demo` only in the public demo; `passkeys`: there is at least one; `user` only with a valid session)
 - `POST /api/login {username, password}` → `{user}` (rate limited: 10 failures / 15 min per client and per
   account + client, a try counts before the password is checked; failures of an account from all addresses only
   slow its sign-ins down by 2 s, so nobody can lock the owner out; clients are IPv4 addresses or IPv6 /64 networks,
-  `X-Forwarded-For` only from a private or loopback peer and not on the TLS listener); `POST /api/logout` → `{ok}`;
+  `X-Forwarded-For` only from a private or loopback peer and not on the TLS listener, or as `PK95_TRUSTED_PROXIES` says); `POST /api/logout` → `{ok}`;
   `POST /api/setup {code, username, password}` → `{user}`. All three need `X-PK95: 1` (login CSRF).
 - `POST /api/login/passkey/begin` → `{id, options}` (`options` = `PublicKeyCredentialRequestOptions`, binary values base64url;
   409 with the reason when passkeys cannot work on this address or none exists for it); `POST /api/login/passkey {id,
@@ -1167,13 +1172,13 @@ A container cannot replace itself, so installing goes through the host helper `d
 `fakepve` (3 nodes, 13 guests incl. a template and a stopped VM that should run, a replication job (105) that stopped running 5 hours ago, storages, ZFS,
 one failing backup), SNMP devices backed by `fakesnmp` (switch with 24 ports + 2 uplinks, 5 without link and 1 disabled, UPS, printer,
 Synology NAS; the switch has "Alarm bei Link-Ausfall" for its named ports Gi1/0/1–Gi1/0/6, the free ports at
-the end are down and stay ok), a UniFi USW-Pro-24-PoE `demo-unifi` (10.0.0.3, group Netzwerk, profile auto →
+the end are down and stay ok), a UniFi USW-Pro-24-PoE `demo-unifi` (192.168.10.3, group Netzwerk, profile auto →
 unifi; PoE on 12 ports, LLDP neighbors, fans, temperatures; "Alarm bei Link-Ausfall" on 0/13–0/15, 0/24–0/26),
 a UniFi UPS 2U `demo-nut` on a `fakenut` server (group Infrastruktur; host/port updated on every start), a Veeam
 server `demo-veeam` on `fakeveeam` (jobs with success, warning, failure and a disabled one; a NAS and an S3
 repository; config updated on every start), an OPNsense `demo-opnsense` on `fakeopnsense` (group Netzwerk: two WAN gateways, IPsec, WireGuard, CARP master, 3 pending
-updates), a Sophos XGS 2100 `demo-sophos` (10.0.0.1, SNMP profile auto → sophos: HA cluster, three IPsec tunnels, Web
-Protection ending in 20 days), a Securepoint UTM `demo-securepoint` (10.0.0.250, profile auto → securepoint: cluster
+updates), a Sophos XGS 2100 `demo-sophos` (192.168.10.1, SNMP profile auto → sophos: HA cluster, three IPsec tunnels, Web
+Protection ending in 20 days), a Securepoint UTM `demo-securepoint` (192.168.10.250, profile auto → securepoint: cluster
 master, two IPsec tunnels, three subnet pairs, WireGuard peers, license 120 days), a UniFi Dream Machine Pro `demo-udm` on `fakeunifi` (group Netzwerk: 5 devices, AP "AP Lager" offline, 5 cameras –
 "Lager" disconnected, "Parkplatz" not recording –, 89 % recording storage), a Microsoft 365 tenant `demo-m365` on `fakegraph` (group Cloud; Entra Connect, an unverified domain, Entra ID P1 in its grace period, a Copilot trial ending in 9 days, an app secret expiring in 12 days, one expired 3 days ago, an Exchange Online incident), a Dell iDRAC `demo-idrac` on `fakeredfish` (PowerEdge R650: power supply 2 without input, redundancy lost,
 an SSD predicting failure), a Proxmox Backup Server `demo-pbs` on `fakepbs` (datastores backup
@@ -1183,7 +1188,7 @@ the network scan is simulated (`fake/netscan.go`: the demo servers and SNMP devi
 HPE iLO, printers with and without SNMP, a Windows PC and SQL server, a Synology without SNMP, an APC UPS, a UniFi
 controller, a Raspberry Pi and a host answering only ping); 7 simulated agents (2 Debian, 4 Windows – sql01 runs SQL Server via `mssql.Checks`: SQL Server 2019 Standard with the
 ERP (log backups every 15 minutes), a DMS without log backups, a failing job "DMS-Import" and an out-of-support SQL
-Server 2016 Express whose database "Zeiterfassung" is at 84 % of the 10 GB limit; dc01 is the PDC emulator of kunde.local via `addc.Checks`: replication from DC02
+Server 2016 Express whose database "Zeiterfassung" is at 84 % of the 10 GB limit; dc01 is the PDC emulator of muster.internal via `addc.Checks`: replication from DC02
 fine, from the branch office DC03 failing for 3 hours with error 1722 –, plus `demo-pve1` attached to the cluster as node pve1; the Windows host hv01
 runs Hyper-V via `hyperv.Checks`: a replicated DC, erp01 with a 12-day-old checkpoint, sql02 with a replication
 warning, print01 off although it starts with the host, an off test VM; one with high disk
@@ -1192,8 +1197,8 @@ a Paperless webserver restarted twice in the last hour and a finished one-off ce
 `core.IngestReport` every 30 s (the Windows ones with update history: fs01 last installed 47 days ago with a
 failed update; and with event logs evaluated by the real rules (`fake/events.go`): dc01 failed logons below the
 limit and a locked account, fs01 a crashed "Windows Search" service plus DCOM 10016 and Schannel noise), and a net device "Webseite" with HTTP, TCP, ping and two domain checks against local httptest
-servers (the demo page also serves an RDAP registry via `netcheck.SetRDAPBootstrap`: muster-gmbh.com expires in
-26 days, muster-gmbh.de has no date). On the first start two maintenance windows are created ("Patchday Server",
+servers (the demo page also serves an RDAP registry via `netcheck.SetRDAPBootstrap`: muster.example expires in
+26 days, muster-shop.example has no date). On the first start two maintenance windows are created ("Patchday Server",
 "Neustart Netzwerk"), and the status page "IT-Status Muster GmbH" with six services (both maintenance windows announced; past
 problems for the history: fs01 down 22 min 5 days ago, the web page down 45 min 3 days ago, the switch down 4 min 2
 days ago, a paper jam yesterday). New demo devices are created BackfillDays (7) back, so history and reports
@@ -1201,6 +1206,25 @@ cover the back-filled week. Existing demo databases get new demo devices (keep/i
 move realistically (sine + noise). Every demo device without history (all on the first start, new ones on later
 starts) is back-filled for 7 days so charts show data. `fake.DiscoveryAfter` (3 min) after the start the cluster
 gets a new VM 108 "build01" and loses CT 203 "proxy", so the discovery sections have something to show.
+
+### Public demo
+
+`PK95_DEMO=1` (`app.Config.PublicDemo`, `core.Options.Public`) is the demo for the PK95 website: the same simulation,
+but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK95 Core's `ui-kit/README.md`).
+- Data: a new database in the temp directory on every start (removed at the end, or by the next start), the account
+  `demo` instead of a setup code. `fake/public.go` replays the past before the server listens: 30 days of history
+  (`store.WriteHistory`, samples get sparser with age), ended problems, problems of different age (`problemAge`: the
+  clock of the engine is set back for the first look at a device), an acknowledged alert, a finished network scan, the
+  new VM and the vanished container. Start: about 12 s on a laptop, 110 MiB.
+- Lock: `Server.ServeHTTP` asks `demoAllows` before any route; what is not in `demoOpen` (`internal/api/demo.go`) gets
+  `403 {"error": "In der Demo nicht möglich."}`. Also locked are reading routes: API tokens, passkeys, `/agent/*`,
+  `/api/v1/*`. `GET /api/agents` shows a placeholder for the enrollment key. The simulated agents call
+  `core.IngestReport` directly. The UI shows the refusal as a toast in `api()`.
+- Nothing leaves the server: `netguard.Lock()`. Devices have addresses of the sample network that `netguard.Route` leads
+  to the simulators, pings are answered by `fake.demoPing`, everything else fails with `netguard.ErrLocked` (also DNS
+  and SNMP) and is listed in `netguard.Refused()`. `TestNothingPastTheGuard` finds connections that bypass it.
+- The sign-in limit counts only per client, the slow-down per account is off.
+- The status pages have the fixed links `/status/demo` and `/status/demo-24h`.
 
 ## Web UI notes
 

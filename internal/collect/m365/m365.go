@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"pk95monitoring/internal/model"
+	"pk95monitoring/internal/netguard"
 )
 
 // Default endpoints of the global Microsoft cloud.
@@ -73,7 +74,7 @@ type devState struct {
 
 // New returns a Collector for the global Microsoft cloud.
 func New() *Collector {
-	return &Collector{LoginURL: DefaultLoginURL, GraphURL: DefaultGraphURL, HTTP: &http.Client{Timeout: requestTimeout},
+	return &Collector{LoginURL: DefaultLoginURL, GraphURL: DefaultGraphURL, HTTP: &http.Client{Timeout: requestTimeout, Transport: netguard.Transport()},
 		now: time.Now, devs: map[string]*devState{}}
 }
 

@@ -259,7 +259,7 @@ func TestRegisterAttach(t *testing.T) {
 	token := "" // the current token, sent like the agent does on re-registration
 	reg := func(dev, node, host string) (model.AgentRegistered, error) {
 		r, err := e.c.RegisterAgent(ctx, model.AgentRegister{Key: key, Token: token, AgentID: "m-" + host, Hostname: host, OS: "linux",
-			DeviceID: dev, Node: node, IPs: []string{"10.0.10.12"}}, "10.0.10.12")
+			DeviceID: dev, Node: node, IPs: []string{"192.168.10.52"}}, "192.168.10.52")
 		if err == nil {
 			token = r.Token
 		}
@@ -300,7 +300,7 @@ func TestRegisterAttach(t *testing.T) {
 		t.Errorf("second agent at a taken node: %v", err)
 	}
 	// Suggestion by node IP for an agent with another host name.
-	e.agentDevice(t, "ag3", func(d *model.Device) { d.Agent.Hostname = "x"; d.Agent.IPs = []string{"10.0.10.13"} })
+	e.agentDevice(t, "ag3", func(d *model.Device) { d.Agent.Hostname = "x"; d.Agent.IPs = []string{"192.168.10.53"} })
 	if s := e.c.Suggest("ag3"); len(s) != 1 || s[0].Node != "pve3" {
 		t.Errorf("suggest by IP %+v", s)
 	}

@@ -49,7 +49,7 @@ func mustCollect(t *testing.T, c *Collector, d model.Device) []model.Check {
 func TestCollect(t *testing.T) {
 	c, g, d := newTest(t)
 	m := byKey(mustCollect(t, c, d))
-	if tn := m["m365:tenant"]; tn.State != model.StateWarn || !strings.HasPrefix(tn.Message, "muster-shop.de nicht verifiziert · Muster GmbH · muster-gmbh.de · 3 Domains") ||
+	if tn := m["m365:tenant"]; tn.State != model.StateWarn || !strings.HasPrefix(tn.Message, "muster-shop.example nicht verifiziert · Muster GmbH · muster.example · 3 Domains") ||
 		tn.Facts["Mandanten-ID"] != fakegraph.TenantID {
 		t.Errorf("tenant %+v", tn)
 	}
@@ -134,7 +134,7 @@ func TestPermissions(t *testing.T) {
 		}
 	}
 	res, err := c.Test(context.Background(), *d.M365)
-	if err != nil || res.Tenant != "Muster GmbH" || res.Domain != "muster-gmbh.de" || !res.Sync || res.Licenses != 4 ||
+	if err != nil || res.Tenant != "Muster GmbH" || res.Domain != "muster.example" || !res.Sync || res.Licenses != 4 ||
 		strings.Join(res.Missing, ",") != "Application.Read.All,ServiceHealth.Read.All" {
 		t.Errorf("test %+v %v", res, err)
 	}
@@ -162,7 +162,7 @@ func TestSignIn(t *testing.T) {
 		}
 	}
 	// a domain works as tenant; the apps are read over two pages
-	res, err := c.Test(context.Background(), model.M365Config{TenantID: "mustergmbh.onmicrosoft.com", ClientID: fakegraph.ClientID, Secret: fakegraph.Secret})
+	res, err := c.Test(context.Background(), model.M365Config{TenantID: "muster.onmicrosoft.example", ClientID: fakegraph.ClientID, Secret: fakegraph.Secret})
 	if err != nil || res.Apps != 4 || len(res.Missing) != 0 {
 		t.Errorf("test by domain %+v %v", res, err)
 	}

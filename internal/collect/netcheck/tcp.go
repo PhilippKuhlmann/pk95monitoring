@@ -9,12 +9,13 @@ import (
 	"time"
 
 	"pk95monitoring/internal/model"
+	"pk95monitoring/internal/netguard"
 )
 
 // runTCP checks that a TCP port accepts connections.
 func runTCP(ctx context.Context, res *model.Check, addr string, timeout time.Duration) {
 	start := time.Now()
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	conn, err := dial(ctx, "tcp", addr)
 	elapsed := time.Since(start)
 	if err != nil {
 		res.State, res.Message = model.StateCrit, errText(err, timeout)
@@ -30,13 +31,12 @@ func runTCP(ctx context.Context, res *model.Check, addr string, timeout time.Dur
 // reported.
 func runTLS(ctx context.Context, res *model.Check, addr string, timeout time.Duration) {
 	host, _, _ := net.SplitHostPort(addr)
-	d := &tls.Dialer{NetDialer: dialer, Config: &tls.Config{ServerName: host, InsecureSkipVerify: true}}
-	conn, err := d.DialContext(ctx, "tcp", addr)
+	conn, err := netguard.DialTLS(ctx, dialer, addr, &tls.Config{ServerName: host, InsecureSkipVerify: true})
 	if err != nil {
 		res.State, res.Message = model.StateCrit, errText(err, timeout)
 		return
 	}
-	state := conn.(*tls.Conn).ConnectionState()
+	state := conn.ConnectionState()
 	conn.Close()
 	if len(state.PeerCertificates) == 0 {
 		res.State, res.Message = model.StateCrit, "Server hat kein Zertifikat gesendet"

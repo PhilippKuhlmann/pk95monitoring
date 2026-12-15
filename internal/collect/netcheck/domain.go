@@ -18,6 +18,7 @@ import (
 	"golang.org/x/net/publicsuffix"
 
 	"pk95monitoring/internal/model"
+	"pk95monitoring/internal/netguard"
 )
 
 // Domain checks ask the registry over RDAP (the successor of whois) when a domain expires.
@@ -28,7 +29,7 @@ import (
 var (
 	// rdapBootstrapURL lists the RDAP servers per top-level domain. Replaced in tests.
 	rdapBootstrapURL = "https://data.iana.org/rdap/dns.json"
-	rdapClient       = &http.Client{Timeout: 20 * time.Second}
+	rdapClient       = &http.Client{Timeout: 20 * time.Second, Transport: netguard.Transport()}
 	// rdapFallback are RDAP servers of registries missing from the IANA file. DENIC and
 	// SWITCH answer, but publish no expiry date.
 	rdapFallback = map[string]string{"de": "https://rdap.denic.de/", "ch": "https://rdap.nic.ch/", "li": "https://rdap.nic.ch/"}

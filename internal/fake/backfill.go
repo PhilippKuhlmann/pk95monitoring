@@ -20,13 +20,13 @@ var backfillStep int64 = 300
 // demoPolled are the polled demo devices (back-filled from one poll).
 var demoPolled = []string{"demo-pve", "demo-pbs", "demo-switch", "demo-unifi", "demo-ups", "demo-nut", "demo-printer", "demo-nas", "demo-web", "demo-sophos", "demo-securepoint", "demo-opnsense"}
 
-// backfill writes BackfillDays of 5-minute samples for every demo device that has no
+// backfill writes historyDays of 5-minute samples for every demo device that has no
 // history yet (all of them on the first start; on later starts the demo devices added by a
 // newer version), then rolls them up. Agents use their simulation; the other devices are
 // polled once and their values are varied around the current ones. growth (check key →
 // percentage points per day) gives fill levels a steady trend, so the forecast has one.
 func backfill(c *core.Core, agents []*simAgent, now time.Time, growth map[string]float64) error {
-	if BackfillDays <= 0 {
+	if historyDays(c) <= 0 {
 		return nil
 	}
 	fresh := func(id string) bool {
@@ -34,7 +34,7 @@ func backfill(c *core.Core, agents []*simAgent, now time.Time, growth map[string
 		return err == nil && len(list) == 0
 	}
 	end := now.Unix() - now.Unix()%backfillStep
-	start := end - int64(BackfillDays)*86400
+	times := backfillTimes(end, historyDays(c), c.Opt.Public)
 	wrote := false
 
 	for _, a := range agents {
@@ -43,10 +43,10 @@ func backfill(c *core.Core, agents []*simAgent, now time.Time, growth map[string
 			continue
 		}
 		wrote = true
-		for ts := start; ts < end; ts += backfillStep {
-			if err := c.St.WriteMetrics(a.id, ts, visible(d, a.checks(c, ts, d.Agent.Services))); err != nil {
-				return err
-			}
+		if err := c.St.WriteHistory(a.id, times, func(ts int64) []model.Check {
+			return visible(d, a.checks(c, ts, d.Agent.Services))
+		}); err != nil {
+			return err
 		}
 	}
 
@@ -92,12 +92,10 @@ func backfill(c *core.Core, agents []*simAgent, now time.Time, growth map[string
 	}
 	wg.Wait()
 	for id, tpl := range templates {
-		for ts := start; ts < end; ts += backfillStep {
-			if err := c.St.WriteMetrics(id, ts, vary(tpl, ts, end, growth)); err != nil {
-				return err
-			}
-			wrote = true
+		if err := c.St.WriteHistory(id, times, func(ts int64) []model.Check { return vary(tpl, ts, end, growth) }); err != nil {
+			return err
 		}
+		wrote = true
 	}
 	if !wrote {
 		return nil
@@ -109,6 +107,23 @@ func backfill(c *core.Core, agents []*simAgent, now time.Time, growth map[string
 		}
 	}
 	return c.St.Rollup(now.Unix())
+}
+
+// backfillTimes are the sample times of days days before end. The public demo shows 30 days
+// and starts every hour, so its samples get sparser with their age.
+func backfillTimes(end int64, days int, sparse bool) []int64 {
+	var out []int64
+	for ts := end - int64(days)*86400; ts < end; {
+		out = append(out, ts)
+		step := backfillStep
+		if age := end - ts; sparse && age > 8*86400 {
+			step = max(step, 3600)
+		} else if sparse && age > 2*86400 {
+			step = max(step, 900)
+		}
+		ts += step
+	}
+	return out
 }
 
 // visible drops the checks a rule of the device switches off (they store no metrics).

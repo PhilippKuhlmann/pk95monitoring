@@ -15,6 +15,7 @@ import (
 	"github.com/gosnmp/gosnmp"
 
 	"pk95monitoring/internal/model"
+	"pk95monitoring/internal/netguard"
 )
 
 // DefaultTimeout is the timeout of one SNMP request (one retry follows a timeout).
@@ -66,6 +67,9 @@ func normVersion(v string) string {
 func Dial(ctx context.Context, host string, cfg model.SNMPConfig, timeout time.Duration) (Session, error) {
 	g, err := newGoSNMP(ctx, host, cfg, timeout)
 	if err != nil {
+		return nil, err
+	}
+	if err := netguard.Check(g.Target); err != nil {
 		return nil, err
 	}
 	if err := g.Connect(); err != nil {

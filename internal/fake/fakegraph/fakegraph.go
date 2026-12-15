@@ -106,14 +106,14 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, list(map[string]any{
 			"id": TenantID, "displayName": "Muster GmbH", "countryLetterCode": "DE",
 			"onPremisesSyncEnabled": true, "onPremisesLastSyncDateTime": at(-syncAge), "onPremisesLastPasswordSyncDateTime": at(-2 * time.Minute),
-			"verifiedDomains": []map[string]any{{"name": "muster-gmbh.de", "isDefault": true}, {"name": "muster-gmbh.com"}, {"name": "mustergmbh.onmicrosoft.com", "isInitial": true}},
+			"verifiedDomains": []map[string]any{{"name": "muster.example", "isDefault": true}, {"name": "muster-gmbh.example"}, {"name": "muster.onmicrosoft.example", "isInitial": true}},
 		}))
 	case "/v1.0/domains":
 		writeJSON(w, 200, list(
-			map[string]any{"id": "muster-gmbh.de", "isVerified": true, "isDefault": true},
-			map[string]any{"id": "muster-gmbh.com", "isVerified": true},
-			map[string]any{"id": "mustergmbh.onmicrosoft.com", "isVerified": true, "isInitial": true},
-			map[string]any{"id": "muster-shop.de", "isVerified": false},
+			map[string]any{"id": "muster.example", "isVerified": true, "isDefault": true},
+			map[string]any{"id": "muster-gmbh.example", "isVerified": true},
+			map[string]any{"id": "muster.onmicrosoft.example", "isVerified": true, "isInitial": true},
+			map[string]any{"id": "muster-shop.example", "isVerified": false},
 		))
 	case "/v1.0/subscribedSkus":
 		sku := func(id, part, status string, enabled, warning, consumed int) map[string]any {
@@ -196,7 +196,7 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	}
 	tenant := strings.Split(strings.Trim(r.URL.Path, "/"), "/")[0]
 	switch {
-	case tenant != TenantID && tenant != "mustergmbh.onmicrosoft.com":
+	case tenant != TenantID && tenant != "muster.onmicrosoft.example":
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_tenant", "error_codes": []int{90002},
 			"error_description": "AADSTS90002: Tenant '" + tenant + "' not found."})
 	case r.PostForm.Get("client_id") != ClientID:

@@ -23,6 +23,7 @@ import (
 
 	"pk95monitoring/internal/collect/httpx"
 	"pk95monitoring/internal/model"
+	"pk95monitoring/internal/netguard"
 )
 
 // DefaultPort is the port of the Proxmox VE API.
@@ -90,15 +91,15 @@ func port(p int) int {
 // certificate as AA:BB:… (trust on first use: the UI shows it for confirmation).
 func Probe(ctx context.Context, host string, p int) (string, error) {
 	p = port(p)
-	d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 8 * time.Second}, Config: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec // only reads the certificate
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(p)))
+	conn, err := netguard.DialTLS(ctx, &net.Dialer{Timeout: 8 * time.Second}, net.JoinHostPort(host, strconv.Itoa(p)),
+		&tls.Config{InsecureSkipVerify: true}) //nolint:gosec // only reads the certificate
 	if err != nil {
 		return "", fmt.Errorf("Keine Verbindung zu %s:%d: %w", host, p, err)
 	}
 	defer conn.Close()
-	certs := conn.(*tls.Conn).ConnectionState().PeerCertificates
+	certs := conn.ConnectionState().PeerCertificates
 	if len(certs) == 0 {
 		return "", errors.New("der Server hat kein Zertifikat geschickt")
 	}
@@ -111,7 +112,7 @@ func newTransport(fingerprint string) *http.Transport {
 		TLSHandshakeTimeout: 10 * time.Second,
 		IdleConnTimeout:     90 * time.Second,
 		MaxIdleConnsPerHost: 4,
-		DialContext:         (&net.Dialer{Timeout: 8 * time.Second}).DialContext,
+		DialContext:         netguard.DialContext(&net.Dialer{Timeout: 8 * time.Second}),
 		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
 	}
 	if want := NormalizeFingerprint(fingerprint); want != "" {

@@ -235,7 +235,7 @@ func TestServerURL(t *testing.T) {
 		{"bad proto", "", req("10.0.0.1", true, map[string]string{"X-Forwarded-Proto": "javascript"}), "https://10.0.0.1"},
 		{"bad host", "", req("a b", false, nil), ""},
 	} {
-		if got := serverURL(tc.public, tc.r); got != tc.want {
+		if got := serverURL(tc.public, tc.r, FromProxy(nil, tc.r)); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 	}

@@ -39,6 +39,10 @@ type Options struct {
 	// Pinned: the certificate is self-signed (not trusted by the system CAs), so the agent
 	// commands pin it by fingerprint and public key.
 	Pinned bool
+	// TrustedProxies (PK95_TRUSTED_PROXIES) are the reverse proxies whose X-Forwarded-*
+	// headers count; empty = any loopback or private address.
+	TrustedProxies []netip.Prefix
+	PublicDemo     bool // PK95_DEMO: everything that is not in demoOpen is locked
 }
 
 // authStore is the part of the store the auth middlewares need (stubbed in tests).
@@ -91,6 +95,10 @@ func New(c *core.Core, web fs.FS, opt Options) *Server {
 // ServeHTTP implements http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	setSecurityHeaders(w, r)
+	if s.Opt.PublicDemo && !s.demoAllows(r) {
+		writeErr(w, http.StatusForbidden, demoLocked)
+		return
+	}
 	s.mux.ServeHTTP(w, r)
 }
 
@@ -327,11 +335,20 @@ func remoteIP(r *http.Request) string {
 // from the client itself. A plain-HTTP request (PK95MON_NO_TLS, or the redirect listener
 // serving a reverse proxy that terminates TLS) from a loopback or private address comes
 // through a proxy: the last address in X-Forwarded-For is the client (so the rate limits
-// do not lock out everybody behind the proxy).
+// do not lock out everybody behind the proxy). With PK95_TRUSTED_PROXIES only those proxies
+// count, on both listeners (see forwardedClient).
 func (s *Server) clientIP(r *http.Request) string {
 	ip := remoteIP(r)
+	if len(s.Opt.TrustedProxies) > 0 {
+		if s.fromProxy(r) {
+			if c := forwardedClient(s.Opt.TrustedProxies, r); c != "" {
+				return c
+			}
+		}
+		return ip
+	}
 	xff := r.Header.Get("X-Forwarded-For")
-	if (s.Opt.Secure && r.TLS != nil) || xff == "" || !fromProxy(r) {
+	if (s.Opt.Secure && r.TLS != nil) || xff == "" || !s.fromProxy(r) {
 		return ip
 	}
 	parts := strings.Split(xff, ",")
@@ -358,18 +375,6 @@ func ipKey(ip string) string {
 	}
 	return p.String()
 }
-
-// fromProxy reports whether the request comes from a loopback or private address, i.e.
-// possibly from a reverse proxy in front of the server. Only then are the X-Forwarded-*
-// headers taken into account; a client on the internet cannot set them for us.
-func fromProxy(r *http.Request) bool {
-	p := net.ParseIP(remoteIP(r))
-	return p != nil && (p.IsLoopback() || p.IsPrivate())
-}
-
-// FromProxy reports whether r comes from an address a reverse proxy may have (loopback or
-// a private network): only then are X-Forwarded-* headers believed.
-func FromProxy(r *http.Request) bool { return fromProxy(r) }
 
 // ---- auth ----
 
@@ -428,6 +433,9 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	n, _ := s.C.St.UserCount()
 	passkeys, _ := s.C.St.HasPasskeys("") // the login page offers them only when there are any
 	resp := map[string]any{"setup": n == 0, "version": s.C.Opt.Version, "instance": s.C.InstanceName(), "passkeys": passkeys}
+	if s.Opt.PublicDemo {
+		resp["demo"] = map[string]string{"username": DemoUser, "password": DemoPassword}
+	}
 	if c, err := r.Cookie(cookieName); err == nil {
 		if u, err := s.auths.SessionUser(c.Value); err == nil {
 			resp["user"] = u.Username
@@ -541,7 +549,7 @@ const tooMany = "Zu viele Fehlversuche. Bitte 15 Minuten warten."
 // secureCookie: HTTPS directly, or plain HTTP from a reverse proxy that terminated HTTPS
 // (X-Forwarded-Proto: https, only trusted from a loopback or private address).
 func (s *Server) secureCookie(r *http.Request) bool {
-	return s.Opt.Secure || (fromProxy(r) && strings.EqualFold(firstValue(r.Header.Get("X-Forwarded-Proto")), "https"))
+	return s.Opt.Secure || (s.fromProxy(r) && strings.EqualFold(firstValue(r.Header.Get("X-Forwarded-Proto")), "https"))
 }
 
 // startSession signs the user in; passkeyID is the passkey used, 0 for a password.
@@ -569,7 +577,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusTooManyRequests, tooMany)
 		return
 	}
-	if s.limited(softKey(acct)) {
+	if !s.Opt.PublicDemo && s.limited(softKey(acct)) { // the demo's visitors share one account
 		time.Sleep(s.slowDown)
 	}
 	u, err := s.C.St.UserByName(strings.TrimSpace(req.Username))

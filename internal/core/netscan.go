@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"pk95monitoring/internal/model"
+	"pk95monitoring/internal/netguard"
 	"pk95monitoring/internal/netscan"
 )
 
@@ -266,6 +267,9 @@ func (c *Core) stopScan() {
 // resolveDeviceNames resolves the host names of the devices, so devices added by name are
 // recognized in the scan.
 func (c *Core) resolveDeviceNames(ctx context.Context) map[string]string {
+	if netguard.Locked() {
+		return nil // public demo: no DNS server is asked
+	}
 	c.mu.Lock()
 	var names []string
 	for _, d := range c.devices {
@@ -279,7 +283,7 @@ func (c *Core) resolveDeviceNames(ctx context.Context) map[string]string {
 	out := map[string]string{}
 	for _, n := range names {
 		rc, cancel := context.WithTimeout(ctx, 2*time.Second)
-		ips, err := net.DefaultResolver.LookupNetIP(rc, "ip4", n)
+		ips, err := netguard.Resolver().LookupNetIP(rc, "ip4", n)
 		cancel()
 		if err == nil && len(ips) > 0 {
 			out[n] = ips[0].Unmap().String()

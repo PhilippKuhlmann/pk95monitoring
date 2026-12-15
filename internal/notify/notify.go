@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"pk95monitoring/internal/netguard"
 )
 
 // Settings configure the channels.
@@ -198,9 +200,9 @@ func SendMail(s Settings, m Message, to []string) error {
 	var err error
 	tlsCfg := &tls.Config{ServerName: s.SMTPHost, MinVersion: tls.VersionTLS12}
 	if s.SMTPSec == "tls" {
-		conn, err = tls.DialWithDialer(dialer, "tcp", addr, tlsCfg)
+		conn, err = netguard.DialTLS(context.Background(), dialer, addr, tlsCfg)
 	} else {
-		conn, err = dialer.Dial("tcp", addr)
+		conn, err = netguard.DialContext(dialer)(context.Background(), "tcp", addr)
 	}
 	if err != nil {
 		return err
@@ -298,7 +300,7 @@ func sendHook(ctx context.Context, s Settings, m Message) error {
 	if err != nil {
 		return err
 	}
-	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 20 * time.Second, Transport: netguard.Transport()}).Do(req)
 	if err != nil {
 		// The URL may contain a token (Gotify): never pass it on in the error.
 		var ue *url.Error

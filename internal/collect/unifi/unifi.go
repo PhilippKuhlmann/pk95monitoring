@@ -30,6 +30,7 @@ import (
 
 	"pk95monitoring/internal/collect/httpx"
 	"pk95monitoring/internal/model"
+	"pk95monitoring/internal/netguard"
 )
 
 // DefaultPort is the HTTPS port of the console.
@@ -91,7 +92,7 @@ func normFingerprint(f string) string {
 
 func newSession(host string, cfg model.UniFiConfig) *session {
 	tr := &http.Transport{Proxy: nil, TLSHandshakeTimeout: 10 * time.Second, IdleConnTimeout: 90 * time.Second, MaxIdleConnsPerHost: 2,
-		DialContext: (&net.Dialer{Timeout: 8 * time.Second}).DialContext, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+		DialContext: netguard.DialContext(&net.Dialer{Timeout: 8 * time.Second}), TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 	if want := normFingerprint(cfg.Fingerprint); want != "" {
 		tr.TLSClientConfig.InsecureSkipVerify = true //nolint:gosec // verified below by pinning
 		tr.TLSClientConfig.VerifyPeerCertificate = func(raw [][]byte, _ [][]*x509.Certificate) error {

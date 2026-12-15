@@ -30,6 +30,7 @@ import (
 
 	"pk95monitoring/internal/collect/snmp"
 	"pk95monitoring/internal/model"
+	"pk95monitoring/internal/netguard"
 )
 
 // Limits of one scan.
@@ -263,8 +264,8 @@ func withDefaults(o Options) Options {
 		o.Ping = func(ctx context.Context, ip netip.Addr) bool { return pingHost(ctx, ip, timeout) }
 	}
 	if o.Dial == nil {
-		d := &net.Dialer{Timeout: timeout}
-		o.Dial = func(ctx context.Context, addr string) (net.Conn, error) { return d.DialContext(ctx, "tcp", addr) }
+		dial := netguard.DialContext(&net.Dialer{Timeout: timeout})
+		o.Dial = func(ctx context.Context, addr string) (net.Conn, error) { return dial(ctx, "tcp", addr) }
 	}
 	if o.SNMP == nil {
 		o.SNMP = func(ctx context.Context, ip netip.Addr, community string) (*SNMPInfo, bool) {
@@ -273,7 +274,7 @@ func withDefaults(o Options) Options {
 	}
 	if o.HTTP == nil {
 		tr := &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // reads only titles and certificates
-			DialContext: (&net.Dialer{Timeout: timeout}).DialContext, TLSHandshakeTimeout: 3 * time.Second, DisableKeepAlives: true}
+			DialContext: netguard.DialContext(&net.Dialer{Timeout: timeout}), TLSHandshakeTimeout: 3 * time.Second, DisableKeepAlives: true}
 		o.HTTP = &http.Client{Transport: tr, Timeout: 5 * time.Second,
 			// Follow redirects only on the scanned host (e.g. http → https): a device must not
 			// make the server fetch pages from elsewhere.
@@ -288,7 +289,7 @@ func withDefaults(o Options) Options {
 		o.Lookup = func(ctx context.Context, ip netip.Addr) string {
 			c, cancel := context.WithTimeout(ctx, time.Second)
 			defer cancel()
-			names, err := net.DefaultResolver.LookupAddr(c, ip.String())
+			names, err := netguard.Resolver().LookupAddr(c, ip.String())
 			if err != nil || len(names) == 0 {
 				return ""
 			}
@@ -420,6 +421,9 @@ func fingerprint(ctx context.Context, o Options, h *Host) {
 
 // pingHost sends up to two echo requests (unprivileged ICMP first, raw sockets as fallback).
 func pingHost(ctx context.Context, ip netip.Addr, timeout time.Duration) bool {
+	if netguard.Check(ip.String()) != nil {
+		return false
+	}
 	run := func(privileged bool) (bool, error) {
 		p, err := probing.NewPinger(ip.String())
 		if err != nil {

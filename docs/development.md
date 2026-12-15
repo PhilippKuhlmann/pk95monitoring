@@ -19,6 +19,10 @@ Sicherung), SNMP-Geräte (Switch, UniFi-PoE-Switch, USV, Drucker, NAS), eine Uni
 vor (auch für Demo-Geräte, die eine neuere Version zu einer bestehenden Demo-Datenbank hinzufügt). Architektur, Check-Schlüssel, Metriken und die REST-Schnittstelle:
 [DESIGN.md](../DESIGN.md).
 
+`PK95_DEMO=1` ist dieselbe Simulation als [öffentliche Demo](installation.md#öffentliche-demo) (nur ansehen, Daten bei
+jedem Start neu). Neue Routen sind dort gesperrt, bis sie in `demoOpen` (`internal/api/demo.go`) stehen; Verbindungen
+des Servers laufen immer über `internal/netguard`.
+
 Die Screenshots unter `docs/images` zeigen den Demo-Modus (1440 × 900, je einmal hell und dunkel).
 
 CI (`.github/workflows/release.yml`) prüft jeden Push und Pull Request: `make check`, Tests, Agent-Cross-Build und

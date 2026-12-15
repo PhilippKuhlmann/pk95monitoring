@@ -47,7 +47,7 @@ func validHost(h string) bool {
 // serverURL is the address agents use to reach this server: the public URL when configured,
 // otherwise derived from the request (behind a reverse proxy, i.e. from a loopback or private
 // address, from X-Forwarded-Proto and X-Forwarded-Host).
-func serverURL(public string, r *http.Request) string {
+func serverURL(public string, r *http.Request, proxied bool) string {
 	if public = strings.TrimRight(strings.TrimSpace(public), "/"); public != "" {
 		return public
 	}
@@ -55,7 +55,6 @@ func serverURL(public string, r *http.Request) string {
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	proxied := fromProxy(r)
 	if p := strings.ToLower(firstValue(r.Header.Get("X-Forwarded-Proto"))); proxied && (p == "http" || p == "https") {
 		scheme = p
 	}
@@ -75,7 +74,7 @@ func serverURL(public string, r *http.Request) string {
 // params fill the install scripts and one-liners. Fingerprint and public key pin are only
 // passed for a self-signed certificate; with a CA certificate curl and PowerShell verify it.
 func (s *Server) params(r *http.Request) agentdist.Params {
-	p := agentdist.Params{ServerURL: serverURL(s.C.PublicURL(), r), Version: s.C.Agents.Version()}
+	p := agentdist.Params{ServerURL: serverURL(s.C.PublicURL(), r, s.fromProxy(r)), Version: s.C.Agents.Version()}
 	if s.Opt.Pinned {
 		p.Fingerprint, p.PubKeyPin = s.Opt.Fingerprint, s.Opt.PubKeyPin
 	}
@@ -101,6 +100,9 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 		p.DeviceID, p.Node = d.ID, strings.TrimSpace(r.URL.Query().Get("node"))
 	}
 	key := s.C.EnrollKey()
+	if s.Opt.PublicDemo {
+		key = demoEnrollKey
+	}
 	linux, windows := agentdist.Commands(p, key, bins)
 	list := []core.DeviceRow{}
 	for _, d := range s.C.AllRows() {
