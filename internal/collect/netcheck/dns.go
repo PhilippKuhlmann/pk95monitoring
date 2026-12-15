@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"pk95monitoring/internal/model"
+	"pk95monitoring/internal/netguard"
 )
 
 // maxAnswersShown limits the answers listed in the message.
@@ -19,12 +20,12 @@ const maxAnswersShown = 5
 // resolver that sends every query to server (host:port).
 var newResolver = func(server string) *net.Resolver {
 	if server == "" {
-		return net.DefaultResolver
+		return netguard.Resolver()
 	}
 	return &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return dialer.DialContext(ctx, network, server)
+			return dial(ctx, network, server)
 		},
 	}
 }

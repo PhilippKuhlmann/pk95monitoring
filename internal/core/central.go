@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"pk95monitoring/internal/netguard"
 )
 
 // centralClient sends the summary; its timeout bounds every push.
-var centralClient = &http.Client{Timeout: 20 * time.Second}
+var centralClient = &http.Client{Timeout: 20 * time.Second, Transport: netguard.Transport()}
 
 // pushCentral posts the summary to the central instance when enabled. The first failure
 // becomes a warning event, the first success after failures an info event.

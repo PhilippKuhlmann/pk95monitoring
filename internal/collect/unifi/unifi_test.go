@@ -36,7 +36,7 @@ func TestCollect(t *testing.T) {
 		k.Facts["Firmware-Update"] != "4.2.9" {
 		t.Errorf("console %+v", k)
 	}
-	if w := m["unifi:wan:default"]; w.State != model.StateOK || w.Message != "Verbunden · 11 ms · WAN-IP 87.123.45.67" || w.Facts["Anbieter"] != "Deutsche Telekom AG" {
+	if w := m["unifi:wan:default"]; w.State != model.StateOK || w.Message != "Verbunden · 11 ms · WAN-IP 203.0.113.67" || w.Facts["Anbieter"] != "Deutsche Telekom AG" {
 		t.Errorf("wan %+v", w)
 	}
 	if ap := m["unifi:dev:74acb9112203"]; ap.State != model.StateOK || ap.Message != "Verbunden · 14 Clients · Access Point U6PRO" {

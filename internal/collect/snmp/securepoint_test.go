@@ -39,7 +39,7 @@ func TestSecurepointUTM(t *testing.T) {
 	if s := mustCheck(t, m, "snmp:ipsec-subnets"); s.State != model.StateOK || s.Message != "3 von 3 Subnetzpaaren verbunden" {
 		t.Errorf("subnets: %+v", s)
 	}
-	if w := mustCheck(t, m, "snmp:wg:Lager-Kasse"); w.State != model.StateOK || w.Message != "verbunden · Handshake vor 35 s" || w.Facts["Gegenstelle"] != "91.40.12.7:51820" {
+	if w := mustCheck(t, m, "snmp:wg:Lager-Kasse"); w.State != model.StateOK || w.Message != "verbunden · Handshake vor 35 s" || w.Facts["Gegenstelle"] != "203.0.113.7:51820" {
 		t.Errorf("wireguard: %+v", w)
 	}
 	if w := mustCheck(t, m, "snmp:wg:Notebook-Chef"); w.State != model.StateOK || w.Message != "noch nie verbunden" {
@@ -72,7 +72,7 @@ func TestSecurepointUTM(t *testing.T) {
 			t.Errorf("%s: %s (%s), want %s", k, ck.State, ck.Message, st)
 		}
 	}
-	if s := m["snmp:ipsec-subnets"]; s.Message != "getrennt: 10.20.0.0/24 ↔ 10.31.0.0/24 · 2 von 3 Subnetzpaaren verbunden" {
+	if s := m["snmp:ipsec-subnets"]; s.Message != "getrennt: 192.168.10.0/24 ↔ 198.51.100.0/24 · 2 von 3 Subnetzpaaren verbunden" {
 		t.Errorf("subnets message %q", s.Message)
 	}
 	// no Ikarus license (as on a real UTM 14.1): ikarus error(4) and a pattern row that never

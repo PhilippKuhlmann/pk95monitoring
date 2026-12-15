@@ -43,7 +43,7 @@ func NewSecurepoint() *Device {
 		tunnels:     []spTunnel{{"Zentrale-Lager", 1}, {"Zentrale-Steuerbuero", 1}},
 		subnetsDown: map[int]bool{},
 		peers: []spPeer{
-			{"Lager-Kasse", "91.40.12.7:51820", "dGhpcyBpcyBhIGRlbW8gd2lyZWd1YXJkIGtleSAxMjM=", 35},
+			{"Lager-Kasse", "203.0.113.7:51820", "dGhpcyBpcyBhIGRlbW8gd2lyZWd1YXJkIGtleSAxMjM=", 35},
 			{"Notebook-Chef", "", "YW5vdGhlciBkZW1vIHdpcmVndWFyZCBrZXkgNDU2Nzg=", -1},
 		},
 		licenseDays: 120, syncState: "synchronized", clusterRole: "master",
@@ -176,7 +176,7 @@ func (d *Device) buildSecurepoint(t float64, m mib) {
 		m.str(utm+"2.1.1.2"+idx, tu.name)
 		m.int(utm+"2.1.1.3"+idx, tu.status)
 	}
-	for i, sn := range []string{"10.20.0.0/24 ↔ 10.30.0.0/24", "10.20.0.0/24 ↔ 10.31.0.0/24", "10.20.0.0/24 ↔ 10.40.0.0/24"} {
+	for i, sn := range []string{"192.168.10.0/24 ↔ 192.0.2.0/24", "192.168.10.0/24 ↔ 198.51.100.0/24", "192.168.10.0/24 ↔ 203.0.113.0/24"} {
 		idx := "." + strconv.Itoa(i+1)
 		st := "up"
 		if d.sp.subnetsDown[i] {

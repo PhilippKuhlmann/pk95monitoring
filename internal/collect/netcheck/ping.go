@@ -11,6 +11,7 @@ import (
 	probing "github.com/prometheus-community/pro-bing"
 
 	"pk95monitoring/internal/model"
+	"pk95monitoring/internal/netguard"
 )
 
 const (
@@ -23,6 +24,14 @@ var errPingDenied = errors.New("ping not permitted")
 
 // pingFunc sends the echo requests; replaced in tests.
 var pingFunc = ping
+
+// SetPing replaces the echo requests (the public demo answers its pings itself); nil restores them.
+func SetPing(f func(ctx context.Context, ip *net.IPAddr) (*probing.Statistics, error)) {
+	if f == nil {
+		f = ping
+	}
+	pingFunc = f
+}
 
 // runPing sends pingCount echo requests. It first tries unprivileged ICMP sockets (Linux:
 // net.ipv4.ping_group_range, the default in Docker) and falls back to raw sockets
@@ -76,7 +85,7 @@ func resolveIP(ctx context.Context, host string) (*net.IPAddr, error) {
 	if ip := net.ParseIP(host); ip != nil {
 		return &net.IPAddr{IP: ip}, nil
 	}
-	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	addrs, err := netguard.Resolver().LookupIPAddr(ctx, host)
 	if err != nil {
 		return nil, err
 	}
@@ -93,6 +102,9 @@ func resolveIP(ctx context.Context, host string) (*net.IPAddr, error) {
 
 // ping runs pro-bing, first unprivileged, then privileged on a permission error.
 func ping(ctx context.Context, ip *net.IPAddr) (*probing.Statistics, error) {
+	if err := netguard.Check(ip.String()); err != nil {
+		return nil, err
+	}
 	st, err := pingOnce(ctx, ip, false)
 	if err != nil && errors.Is(err, os.ErrPermission) {
 		st, err = pingOnce(ctx, ip, true)

@@ -109,15 +109,22 @@ Zertifikat entfällt die Warnung.
 
 </details>
 
-### Erst einmal ausprobieren
+### Demo
 
-Der Demo-Modus startet mit simulierten Geräten:
+Erst einmal ansehen, ohne etwas einzurichten: Die Demo zeigt die „Muster GmbH“ mit 22 simulierten Geräten, offenen
+Problemen und 30 Tagen Verlauf.
 
 ```bash
-docker run --rm --name pk95mon-demo -p 8443:8443 -e PK95MON_DEMO=1 ghcr.io/philippkuhlmann/pk95monitoring:latest
+docker run --rm --name pk95mon-demo -p 8443:8443 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95monitoring:latest
 ```
 
-Der Einrichtungscode steht in der Ausgabe (`setup code: …`). Strg+C beendet die Demo und löscht ihre Daten.
+Nach etwa einer halben Minute `https://localhost:8443` öffnen und als **demo** mit dem Passwort **pk95-demo-2026**
+anmelden. Die öffentliche Statusseite liegt unter `/status/demo`.
+
+Alle Daten sind erfunden. Du kannst alles ansehen, aber nichts speichern oder ändern, und die Demo baut keine
+Verbindung nach außen auf. Sie legt ihre Daten bei jedem Start neu in einem temporären Verzeichnis an; `/data` bleibt
+unberührt. Strg+C beendet sie. Für eine Demo hinter einem Proxy siehe
+[Öffentliche Demo](docs/installation.md#öffentliche-demo).
 
 ## Erste Schritte
 

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"pk95monitoring/internal/netguard"
 )
 
 // TelegramAPI is the Bot API base URL (tests point it to a local server).
@@ -51,7 +53,7 @@ func tgDo(ctx context.Context, token, method string, body io.Reader, contentType
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	resp, err := (&http.Client{Timeout: 60 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 60 * time.Second, Transport: netguard.Transport()}).Do(req)
 	if err != nil {
 		// The URL contains the token: never pass it on in the error.
 		return fmt.Errorf("Telegram nicht erreichbar: %s", strings.ReplaceAll(err.Error(), token, "…"))

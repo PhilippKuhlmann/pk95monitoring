@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -169,6 +170,9 @@ func (s *Server) statusHTML(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		internalErr(w, "status page", err)
 		return
+	}
+	if s.Opt.PublicDemo {
+		page = bytes.Replace(page, []byte("<body>"), []byte("<body>"+demoBanner), 1)
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")

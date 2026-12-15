@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,8 @@ import (
 	"time"
 
 	"pk95monitoring/internal/api"
+	"pk95monitoring/internal/fake"
+	"pk95monitoring/internal/netguard"
 	"pk95monitoring/internal/store"
 )
 
@@ -114,7 +117,7 @@ func TestHelpers(t *testing.T) {
 
 func TestRedirect(t *testing.T) {
 	served := false
-	h := redirectHandler(":8443", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { served = true }))
+	h := redirectHandler(":8443", nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { served = true }))
 	for _, tc := range []struct{ host, want string }{
 		{"10.0.0.5", "https://10.0.0.5:8443/devices?x=1"},
 		{"mon.example:80", "https://mon.example:8443/devices?x=1"},
@@ -139,7 +142,7 @@ func TestRedirect(t *testing.T) {
 	if !served {
 		t.Error("request from a TLS proxy redirected")
 	}
-	h443 := redirectHandler(":443", http.NotFoundHandler())
+	h443 := redirectHandler(":443", nil, http.NotFoundHandler())
 	rec := httptest.NewRecorder()
 	h443.ServeHTTP(rec, httptest.NewRequest("GET", "http://mon/", nil))
 	if rec.Header().Get("Location") != "https://mon/" {
@@ -237,5 +240,72 @@ func TestRun(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("Run did not stop")
+	}
+}
+
+// TestRunPublicDemo starts the server as the public demo: it serves the demo account, leaves the
+// data directory alone, connects to nothing outside and removes its data at the end.
+func TestRunPublicDemo(t *testing.T) {
+	days := fake.PublicBackfillDays
+	fake.PublicBackfillDays = 1
+	defer func() { fake.PublicBackfillDays = days }()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	dir, tmp := t.TempDir(), t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errc := make(chan error, 1)
+	go func() {
+		errc <- Run(ctx, Config{Version: "1.0.0", Listen: addr, DataDir: dir, AgentDir: dir, NoTLS: true, PublicDemo: true})
+	}()
+	var body string
+	for range 1200 { // the race detector makes the back-fill slow
+		if resp, err := http.Get("http://" + addr + "/api/session"); err == nil {
+			b, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			body = string(b)
+			break
+		}
+		select {
+		case err := <-errc:
+			t.Fatalf("Run ended: %v", err)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	if !strings.Contains(body, `"setup":false`) || !strings.Contains(body, api.DemoPassword) {
+		t.Errorf("session: %s", body)
+	}
+	time.Sleep(time.Second) // first round of the background jobs
+	if r := netguard.Refused(); len(r) > 0 {
+		t.Errorf("the demo tried to reach %v", r)
+	}
+	if list, _ := os.ReadDir(tmp); len(list) != 1 {
+		t.Errorf("%d entries in the temporary directory", len(list))
+	}
+	cancel()
+	select {
+	case err := <-errc:
+		if err != nil {
+			t.Errorf("Run: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("Run did not stop")
+	}
+	for _, d := range []string{dir, tmp} {
+		if list, _ := os.ReadDir(d); len(list) > 0 {
+			t.Errorf("left behind: %v", list)
+		}
+	}
+}
+
+func TestInvalidTrustedProxies(t *testing.T) {
+	err := Run(context.Background(), Config{DataDir: t.TempDir(), TrustedProxies: "proxy"})
+	if err == nil || !strings.Contains(err.Error(), "PK95_TRUSTED_PROXIES") {
+		t.Errorf("%v", err)
 	}
 }

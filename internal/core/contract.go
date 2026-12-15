@@ -43,7 +43,8 @@ type Options struct {
 	AgentDir  string // directory with the agent binaries
 	PublicURL string // PK95MON_PUBLIC_URL (overrides the setting when not empty)
 	Instance  string // PK95MON_INSTANCE (overrides the setting when not empty)
-	Demo      bool
+	Demo      bool   // simulated devices
+	Public    bool   // public demo (PK95_DEMO): read-only, nothing leaves the server
 }
 
 // GeneralSettings are the "Allgemein" settings.

@@ -62,7 +62,7 @@ func TestCollect(t *testing.T) {
 
 	sys := must(t, m, "opn:system")
 	if sys.State != model.StateOK || !strings.HasPrefix(sys.Message, "OPNsense 25.7.6-amd64 · läuft seit 23 Tagen") ||
-		sys.Facts["Name"] != "fw-filiale.kunde.local" || sys.Facts["Kernel"] == "" {
+		sys.Facts["Name"] != "fw-filiale.muster.internal" || sys.Facts["Kernel"] == "" {
 		t.Errorf("system: %+v", sys)
 	}
 	if up, ok := metric(sys, "uptime"); !ok || up < 23*86400 {

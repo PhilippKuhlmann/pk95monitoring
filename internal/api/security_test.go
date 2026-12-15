@@ -104,10 +104,10 @@ func TestForwardedHeadersTrust(t *testing.T) {
 	if !s.secureCookie(req("203.0.113.9:5000", nil)) {
 		t.Error("Secure missing with TLS")
 	}
-	if got := serverURL("", req("203.0.113.9:5000", https)); got != "http://10.0.0.5:8080" {
+	if got := serverURL("", req("203.0.113.9:5000", https), FromProxy(nil, req("203.0.113.9:5000", https))); got != "http://10.0.0.5:8080" {
 		t.Errorf("forwarded headers trusted from a public address: %s", got)
 	}
-	if got := serverURL("", req("192.168.1.2:5000", https)); got != "https://mon.kunde.de" {
+	if got := serverURL("", req("192.168.1.2:5000", https), FromProxy(nil, req("192.168.1.2:5000", https))); got != "https://mon.kunde.de" {
 		t.Errorf("proxy: %s", got)
 	}
 }

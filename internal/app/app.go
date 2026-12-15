@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"pk95monitoring/internal/api"
 	"pk95monitoring/internal/core"
 	"pk95monitoring/internal/fake"
+	"pk95monitoring/internal/netguard"
 	"pk95monitoring/internal/store"
 	"pk95monitoring/web"
 )
@@ -35,10 +37,30 @@ type Config struct {
 	Instance     string // instance name (wins over the setting)
 	Demo         bool   // simulated devices
 	NoTLS        bool   // plain HTTP behind a reverse proxy
+	// PublicDemo (PK95_DEMO) is the read-only demo for the website: simulated devices, a new
+	// database in a temporary directory on every start, no connection to the outside.
+	PublicDemo     bool
+	TrustedProxies string // PK95_TRUSTED_PROXIES: addresses and networks, separated by commas
 }
 
 // Run starts everything and blocks until ctx is done.
 func Run(ctx context.Context, cfg Config) error {
+	proxies, err := api.ParseProxies(cfg.TrustedProxies)
+	if err != nil {
+		return fmt.Errorf("PK95_TRUSTED_PROXIES: %w", err)
+	}
+	if cfg.PublicDemo {
+		dir, err := demoDir(cfg.Listen)
+		if err != nil {
+			return fmt.Errorf("demo: %w", err)
+		}
+		defer os.RemoveAll(dir)
+		defer netguard.Lock()()
+		cfg.Demo, cfg.DataDir = true, dir
+		if cfg.Instance == "" {
+			cfg.Instance = "Muster GmbH"
+		}
+	}
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return err
 	}
@@ -48,7 +70,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	defer st.Close()
 	c, err := core.New(st, core.Options{Version: cfg.Version, DataDir: cfg.DataDir, AgentDir: cfg.AgentDir,
-		PublicURL: cfg.PublicURL, Instance: cfg.Instance, Demo: cfg.Demo})
+		PublicURL: cfg.PublicURL, Instance: cfg.Instance, Demo: cfg.Demo, Public: cfg.PublicDemo})
 	if err != nil {
 		return err
 	}
@@ -62,11 +84,16 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 		defer stop()
 	}
+	if cfg.PublicDemo {
+		if err := api.AddDemoUser(st); err != nil {
+			return fmt.Errorf("demo: %w", err)
+		}
+	}
 	if err := ensureSetupCode(st, cfg.DataDir); err != nil {
 		return err
 	}
 
-	opt := api.Options{Secure: !cfg.NoTLS}
+	opt := api.Options{Secure: !cfg.NoTLS, TrustedProxies: proxies, PublicDemo: cfg.PublicDemo}
 	var tlsCfg *tls.Config
 	if !cfg.NoTLS {
 		cert, err := loadOrCreateCert(cfg.DataDir, publicHost(cfg.PublicURL))
@@ -112,7 +139,7 @@ func Run(ctx context.Context, cfg Config) error {
 		if cfg.NoTLS {
 			log.Printf("PK95MON_HTTP_REDIRECT ignored: TLS is off")
 		} else {
-			redir := &http.Server{Addr: cfg.HTTPRedirect, Handler: redirectHandler(cfg.Listen, srv.Handler),
+			redir := &http.Server{Addr: cfg.HTTPRedirect, Handler: redirectHandler(cfg.Listen, proxies, srv.Handler),
 				ReadHeaderTimeout: srv.ReadHeaderTimeout, ReadTimeout: srv.ReadTimeout, WriteTimeout: srv.WriteTimeout,
 				IdleTimeout: srv.IdleTimeout, MaxHeaderBytes: srv.MaxHeaderBytes}
 			go func() {
@@ -154,12 +181,12 @@ func Run(ctx context.Context, cfg Config) error {
 // redirectHandler sends plain HTTP requests to the HTTPS listener. A reverse proxy on a
 // private address that already speaks HTTPS to the browser may talk plain HTTP to us: it is
 // served instead of redirected (which would loop).
-func redirectHandler(listen string, handler http.Handler) http.Handler {
+func redirectHandler(listen string, proxies []netip.Prefix, handler http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Only a proxy (loopback or private address) is served; anyone else sending the
+		// Only a proxy (see api.FromProxy) is served; anyone else sending the
 		// headers is redirected like a browser.
 		proto := strings.ToLower(r.Header.Get("X-Forwarded-Proto"))
-		if api.FromProxy(r) && (proto == "https" || (proto == "" && r.Header.Get("X-Forwarded-For") != "")) {
+		if api.FromProxy(proxies, r) && (proto == "https" || (proto == "" && r.Header.Get("X-Forwarded-For") != "")) {
 			handler.ServeHTTP(w, r)
 			return
 		}
@@ -177,6 +204,20 @@ func redirectHandler(listen string, handler http.Handler) http.Handler {
 		}
 		http.Redirect(w, r, target+r.URL.RequestURI(), http.StatusMovedPermanently)
 	})
+}
+
+// demoDir creates the data directory of the public demo. Its name is fixed per listener, so a
+// demo that was killed leaves nothing behind that the next start does not remove.
+func demoDir(listen string) (string, error) {
+	_, port, err := net.SplitHostPort(listen)
+	if err != nil || port == "" || port == "0" {
+		return os.MkdirTemp("", "pk95mon-demo-")
+	}
+	dir := filepath.Join(os.TempDir(), "pk95mon-demo-"+port)
+	if err := os.RemoveAll(dir); err != nil {
+		return "", err
+	}
+	return dir, os.Mkdir(dir, 0o700) // fails when somebody else created it meanwhile
 }
 
 // ensureSetupCode writes a one-time code while no account exists and logs it.

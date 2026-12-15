@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"pk95monitoring/internal/netguard"
 )
 
 // DefaultPort is the TCP port of upsd.
@@ -109,8 +111,7 @@ func dial(ctx context.Context, host string, port int, timeout time.Duration) (*c
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
 	dctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	var d net.Dialer
-	conn, err := d.DialContext(dctx, "tcp", addr)
+	conn, err := netguard.DialContext(&net.Dialer{})(dctx, "tcp", addr)
 	c := &client{addr: addr, ctx: ctx, timeout: timeout}
 	if err != nil {
 		return nil, c.netErr(err)

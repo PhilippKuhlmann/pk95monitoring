@@ -118,7 +118,7 @@ func (d *Device) buildSophos(t float64, m mib) {
 	m.int(s+"4.4.0", 3)
 	m.int(s+"4.5.0", d.fw.haPeer)
 	m.str(s+"4.6.0", "Active-Passive")
-	m.put(s+"4.10.0", 0x40, "10.255.255.2") // IpAddress
+	m.put(s+"4.10.0", 0x40, "192.168.10.252") // IpAddress
 	// subscriptions: status and expiry date ("Perpetual" without one)
 	for n := 1; n <= 9; n++ {
 		l, ok := d.fw.licenses[n]

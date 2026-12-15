@@ -27,6 +27,9 @@ func main() {
 		Instance:     strings.TrimSpace(os.Getenv("PK95MON_INSTANCE")),
 		Demo:         flag("PK95MON_DEMO"),
 		NoTLS:        flag("PK95MON_NO_TLS"),
+		// Shared by all PK95 apps, hence without MON.
+		PublicDemo:     flag("PK95_DEMO"),
+		TrustedProxies: os.Getenv("PK95_TRUSTED_PROXIES"),
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

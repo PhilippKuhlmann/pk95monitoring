@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"pk95monitoring/internal/netguard"
 )
 
 // Server updates (Einstellungen → Aktualisierung): the server looks for new releases on GitHub
@@ -260,7 +262,7 @@ func (c *Core) fetchRelease(ctx context.Context, st *updateState) error {
 	// No data about this installation goes out, only the program version.
 	req.Header.Set("User-Agent", "pk95monitoring/"+c.Opt.Version)
 	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 30 * time.Second, Transport: netguard.Transport()}).Do(req)
 	if err != nil {
 		return fmt.Errorf("GitHub nicht erreichbar: %w", err)
 	}

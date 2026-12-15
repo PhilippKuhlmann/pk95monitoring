@@ -144,3 +144,21 @@ func TestDemoUniFiAndNUT(t *testing.T) {
 		stop()
 	}
 }
+
+func TestBackfillTimes(t *testing.T) {
+	const end = 1_800_000_000
+	all := backfillTimes(end, 7, false)
+	if len(all) != 7*288 || all[0] != end-7*86400 {
+		t.Errorf("development demo: %d samples from %d", len(all), all[0])
+	}
+	sparse := backfillTimes(end, 30, true)
+	if len(sparse) > 1800 || sparse[0] != end-30*86400 || end-sparse[len(sparse)-1] > 300 {
+		t.Errorf("public demo: %d samples", len(sparse))
+	}
+	for i := 1; i < len(sparse); i++ {
+		// The charts of 30 days use hourly, those of 7 days half-hourly steps.
+		if age, step := end-sparse[i], sparse[i]-sparse[i-1]; step > 3600 || (age < 7*86400 && step > 900) || (age < 86400 && step != 300) {
+			t.Fatalf("%d s between samples %d h ago", step, age/3600)
+		}
+	}
+}

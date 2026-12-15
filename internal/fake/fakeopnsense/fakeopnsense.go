@@ -137,7 +137,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	t := time.Since(s.start).Seconds()
 	switch r.URL.Path {
 	case "/api/diagnostics/system/system_information":
-		writeJSON(w, map[string]any{"name": "fw-filiale.kunde.local",
+		writeJSON(w, map[string]any{"name": "fw-filiale.muster.internal",
 			"versions": []string{"OPNsense 25.7.6-amd64", "FreeBSD 14.3-RELEASE-p4", "OpenSSL 3.0.17"},
 			"updates":  "Click to view pending updates."})
 	case "/api/diagnostics/system/system_time":
@@ -185,10 +185,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 				"loss": "0.0 %", "delay": strconv.FormatFloat(delay, 'f', 1, 64) + " ms", "stddev": "0.4 ms", "monitor": monitor}
 		}
 		writeJSON(w, map[string]any{"status": "ok", "items": []map[string]any{
-			gw("WAN_TELEKOM", "62.153.10.1", "1.1.1.1", 9.8+1.5*math.Sin(t/300)),
-			gw("WAN_LTE", "10.64.64.64", "8.8.8.8", 38+6*math.Sin(t/420))}})
+			gw("WAN_TELEKOM", "203.0.113.1", "1.1.1.1", 9.8+1.5*math.Sin(t/300)),
+			gw("WAN_LTE", "198.51.100.1", "8.8.8.8", 38+6*math.Sin(t/420))}})
 	case "/api/ipsec/sessions/search_phase1":
-		row := map[string]any{"ikeid": "1", "name": "con1", "phase1desc": "Filiale Süd", "connected": s.tunnelUp, "remote-host": "84.170.20.30"}
+		row := map[string]any{"ikeid": "1", "name": "con1", "phase1desc": "Filiale Süd", "connected": s.tunnelUp, "remote-host": "203.0.113.30"}
 		if s.tunnelUp {
 			row["install-time"] = 1800 + int(t)%1800
 			row["bytes-in"], row["bytes-out"] = 8.2e9+t*4e4, 3.1e9+t*1.5e4
@@ -197,14 +197,14 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	case "/api/wireguard/service/show":
 		writeJSON(w, map[string]any{"total": 3, "rowCount": 3, "current": 1, "rows": []any{
 			map[string]any{"type": "interface", "if": "wg0", "name": "Standorte", "ifname": "Standorte", "peer-status": "offline"},
-			map[string]any{"type": "peer", "if": "wg0", "ifname": "Standorte", "name": "Lager Ost", "public-key": "aB3x", "endpoint": "91.2.3.4:51820",
+			map[string]any{"type": "peer", "if": "wg0", "ifname": "Standorte", "name": "Lager Ost", "public-key": "aB3x", "endpoint": "203.0.113.4:51820",
 				"latest-handshake": time.Now().Add(-40 * time.Second).Unix(), "latest-handshake-age": 40, "peer-status": "online"},
 			map[string]any{"type": "peer", "if": "wg0", "ifname": "Standorte", "name": "Notebook GF", "public-key": "cD4y", "endpoint": "(none)",
 				"latest-handshake-age": nil, "peer-status": "offline"}}})
 	case "/api/diagnostics/interface/get_vip_status":
 		rows := []any{}
 		if s.carp != "" {
-			for _, v := range [][3]string{{"LAN", "1", "10.20.0.1/24"}, {"WAN", "2", "62.153.10.5/29"}} {
+			for _, v := range [][3]string{{"LAN", "1", "192.0.2.1/24"}, {"WAN", "2", "203.0.113.5/29"}} {
 				rows = append(rows, map[string]any{"interface": v[0], "vhid": v[1], "advbase": "1", "advskew": "0", "subnet": v[2],
 					"status": s.carp, "status_txt": s.carp, "mode": "carp", "vhid_txt": v[1]})
 			}

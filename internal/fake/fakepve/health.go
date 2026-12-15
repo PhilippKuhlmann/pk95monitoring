@@ -81,7 +81,7 @@ func (s *Server) seedHealth(now time.Time) {
 			{file: "pve-ssl.pem", issuer: "/CN=Proxmox Virtual Environment/OU=demo/O=PVE Cluster Manager CA", san: []string{n.name, n.ip}, notAfter: now.Add(time.Duration(500+40*i) * day)},
 		}
 	}
-	s.certs["pve1"] = append(s.certs["pve1"], cert{file: "pveproxy-ssl.pem", issuer: "/C=US/O=Let's Encrypt/CN=R11", san: []string{"pve1.demo.example"}, notAfter: now.Add(64 * day)})
+	s.certs["pve1"] = append(s.certs["pve1"], cert{file: "pveproxy-ssl.pem", issuer: "/C=US/O=Let's Encrypt/CN=R11", san: []string{"pve1.muster.example"}, notAfter: now.Add(64 * day)})
 }
 
 // ioWaitAt is the IO delay of a node (fraction): small, with a daily bump (backups).

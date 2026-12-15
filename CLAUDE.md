@@ -11,6 +11,9 @@ Architecture, keys, metrics and the REST contract: `DESIGN.md`. Shared types: `i
 - Format: `gofmt -w .`; check JS: `node --check web/app.js web/status.js`; all of CI's static checks: `make check`
 - Demo UI: `.claude/launch.json` → `demo`, or
   `PK95MON_DEMO=1 PK95MON_NO_TLS=1 PK95MON_LISTEN=127.0.0.1:18096 PK95MON_DATA_DIR=data/demo go run .`
+- Public demo for the website: `.claude/launch.json` → `public-demo` (`PK95_DEMO=1`): read-only, nothing leaves the
+  server. New routes are locked there until listed in `demoOpen` (`internal/api/demo.go`); every connection the server
+  opens goes through `internal/netguard`; sample data only from example ranges or the Muster GmbH (192.168.10.0/24).
 - Agent cross-build: `GOOS=windows GOARCH=amd64 go build ./cmd/pk95agent` (must stay CGO-free)
 - Code is always English: identifiers, comments, file names, URL routes (`/devices`, `/alerts`,
   `/events`, `/agents`, `/settings`), JSON keys, log messages, commits. Only texts shown to end

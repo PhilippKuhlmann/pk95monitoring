@@ -1,4 +1,5 @@
-// Package fake is the demo mode (PK95MON_DEMO=1): it wires a simulated Proxmox VE cluster
+// Package fake is the demo mode (PK95MON_DEMO=1, and the public demo PK95_DEMO=1, see
+// public.go): it wires a simulated Proxmox VE cluster
 // (fakepve), simulated SNMP devices (fakesnmp, incl. a UniFi PoE switch), a UniFi UPS on a
 // simulated NUT server (fakenut), a local web server for network checks and five simulated
 // agents (one attached to the Proxmox cluster) into the engine, and back-fills a week of
@@ -10,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -46,17 +46,25 @@ const (
 
 // Simulated SNMP hosts.
 const (
-	hostSwitch  = "10.0.0.2"
-	hostUniFi   = "10.0.0.3"
-	hostUPS     = "10.0.0.5"
-	hostPrinter = "10.0.0.20"
-	hostNAS     = "10.0.0.30"
-	hostSophos  = "10.0.0.1"
-	hostUTM     = "10.0.0.250"
+	hostSwitch  = "192.168.10.2"
+	hostUniFi   = "192.168.10.3"
+	hostUPS     = "192.168.10.5"
+	hostPrinter = "192.168.10.20"
+	hostNAS     = "192.168.10.30"
+	hostSophos  = "192.168.10.1"
+	hostUTM     = "192.168.10.250"
 )
 
-// BackfillDays is the history written on the first start (tests shorten it).
-var BackfillDays = 7
+// BackfillDays is the history written on the first start, PublicBackfillDays the one of the
+// public demo (tests shorten them).
+var BackfillDays, PublicBackfillDays = 7, 30
+
+func historyDays(c *core.Core) int {
+	if c.Opt.Public {
+		return PublicBackfillDays
+	}
+	return BackfillDays
+}
 
 // DiscoveryAfter is when the simulated cluster gets a new VM and loses a container.
 var DiscoveryAfter = 3 * time.Minute
@@ -121,9 +129,13 @@ func Setup(c *core.Core) (stop func(), err error) {
 		opn.Close()
 	}
 
-	netcheck.SetRDAPBootstrap(plain.URL + "/rdap/dns.json")
+	netcheck.SetRDAPBootstrap("http://" + place(c, "rdap.example", 80, plain.Listener.Addr()).addr() + "/rdap/dns.json")
 	now := time.Now()
 	agents := demoAgents(now)
+	if c.Opt.Public {
+		prepareAgents(agents, now)
+		netcheck.SetPing(demoPing)
+	}
 	if err := createDevices(c, pve, ups, vbr, pbsSrv, bmc, udm, opn, web, plain, agents, now); err != nil {
 		closeAll()
 		return nil, err
@@ -135,8 +147,12 @@ func Setup(c *core.Core) (stop func(), err error) {
 	if err := backfill(c, agents, now, growth); err != nil {
 		log.Printf("demo: back-fill: %v", err)
 	}
-	createWindows(c)
-	createStatusPage(c, now)
+	if c.Opt.Public {
+		replayPast(c, agents, pve, now)
+	} else {
+		createWindows(c)
+		createStatusPage(c, now)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
@@ -163,6 +179,9 @@ func Setup(c *core.Core) (stop func(), err error) {
 	// Discovery: a few minutes in, a new VM appears and a container is deleted, so the
 	// device page shows "Neu gefunden" and "Verschwunden".
 	wg.Go(func() {
+		if c.Opt.Public {
+			return // already happened, see replayPast
+		}
 		select {
 		case <-ctx.Done():
 		case <-time.After(DiscoveryAfter):
@@ -176,6 +195,9 @@ func Setup(c *core.Core) (stop func(), err error) {
 			cancel()
 			wg.Wait()
 			closeAll()
+			if c.Opt.Public {
+				netcheck.SetPing(nil)
+			}
 		})
 	}, nil
 }
@@ -203,14 +225,14 @@ func createStatusPage(c *core.Core, now time.Time) {
 	if len(c.StatusPages()) > 0 {
 		return
 	}
-	p := core.StatusPage{Name: "Letzte 30 Tage", Range: core.StatusMonth, Enabled: true, Title: "IT-Status Muster GmbH",
-		Intro: "Bei Störungen erreichen Sie uns unter 0221 123456-0 oder support@muster-it.example.",
+	p := core.StatusPage{Name: "Letzte 30 Tage", Range: core.StatusMonth, Enabled: true, Token: "demo", Title: "IT-Status Muster GmbH",
+		Intro: "Bei Störungen erreichen Sie uns unter 0221 4710-100 oder support@muster.example.",
 		Components: []core.StatusComponent{
 			{Name: "Anmeldung und Benutzerkonten", Note: "Windows-Anmeldung, Kennwörter", Mode: core.StatusAll, Devices: []string{"demo-dc01"},
 				Checks: []core.StatusCheck{{Group: "Active Directory"}}},
 			{Name: "Dateiablage", Note: "Laufwerke S: und P:", Devices: []string{"demo-fs01", "demo-nas"}},
 			{Name: "Warenwirtschaft", Note: "ERP und Datenbank", Devices: []string{"demo-hv01", "demo-db01"}},
-			{Name: "Webseite", Note: "www.muster-gmbh.com", Devices: []string{"demo-web", "demo-web01"}},
+			{Name: "Webseite", Note: "www.muster.example", Devices: []string{"demo-web", "demo-web01"}},
 			{Name: "Netzwerk und Internet", Folders: []string{groupNet}},
 			{Name: "Drucken", Mode: core.StatusAll, Devices: []string{"demo-printer"}},
 		}}
@@ -218,7 +240,7 @@ func createStatusPage(c *core.Core, now time.Time) {
 		log.Printf("demo: status page: %v %v", errs, err)
 		return
 	}
-	p.Name, p.Range = "Letzte 24 Stunden", core.StatusDay24
+	p.Name, p.Range, p.Token = "Letzte 24 Stunden", core.StatusDay24, "demo-24h"
 	if _, errs, err := c.SaveStatusPage(p); err != nil || len(errs) > 0 {
 		log.Printf("demo: status page: %v %v", errs, err)
 	}
@@ -230,20 +252,11 @@ func createStatusPage(c *core.Core, now time.Time) {
 			}
 		}
 	}
-	day := func(d, h, m int) int64 {
-		t := now.AddDate(0, 0, -d)
-		return time.Date(t.Year(), t.Month(), t.Day(), h, m, 0, 0, t.Location()).Unix()
+	if c.Opt.Public {
+		return // replayPast has a longer history
 	}
-	for _, a := range []model.Alert{
-		{DeviceID: "demo-fs01", DeviceName: "fs01", CheckKey: "reach", CheckName: "Erreichbarkeit", Severity: model.StateCrit,
-			Message: "Agent meldet sich nicht", Started: day(5, 14, 10), Ended: day(5, 14, 32)},
-		{DeviceID: "demo-web", DeviceName: "Webseite", CheckKey: "net:http01", CheckName: "Startseite", Severity: model.StateCrit,
-			Message: "HTTP 503", Started: day(3, 9, 5), Ended: day(3, 9, 50)},
-		{DeviceID: "demo-printer", DeviceName: "Drucker Empfang", CheckKey: "snmp:printer", CheckName: "Drucker", Severity: model.StateWarn,
-			Message: "Papierstau", Started: day(1, 11, 20), Ended: day(1, 13, 5)},
-		{DeviceID: "demo-switch", DeviceName: "Switch Serverraum", CheckKey: "reach", CheckName: "Erreichbarkeit", Severity: model.StateCrit,
-			Message: "Keine Antwort", Started: day(2, 6, 0), Ended: day(2, 6, 4)},
-	} {
+	for _, p := range pastProblems[len(pastProblems)-4:] {
+		a := p.alert(now)
 		id, err := c.St.OpenAlert(a)
 		if err == nil {
 			err = c.St.CloseAlert(id, a.Ended)
@@ -265,19 +278,19 @@ func demoPage(w http.ResponseWriter, r *http.Request) {
 <body><h1>Willkommen bei der Muster GmbH</h1><p>Demo-Seite von PK95 Monitoring.</p></body></html>`)
 }
 
-// demoRDAP is the domain registry of the demo (RDAP): muster-gmbh.com expires in 26 days,
-// muster-gmbh.de is registered without a published date (as at DENIC).
+// demoRDAP is the domain registry of the demo (RDAP): muster.example expires in 26 days,
+// muster-shop.example is registered without a published date (as at DENIC).
 func demoRDAP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/rdap+json")
 	base := "http://" + r.Host + "/rdap/"
 	switch r.URL.Path {
 	case "/rdap/dns.json":
-		fmt.Fprintf(w, `{"services":[[["com"],[%q]],[["de"],[%q]]]}`, base+"com/", base+"de/")
-	case "/rdap/com/domain/muster-gmbh.com":
+		fmt.Fprintf(w, `{"services":[[["example"],[%q]]]}`, base)
+	case "/rdap/domain/muster.example":
 		exp := time.Now().AddDate(0, 0, 26).Add(2 * time.Hour).UTC().Format(time.RFC3339)
 		fmt.Fprintf(w, `{"status":["client transfer prohibited"],"events":[{"eventAction":"registration","eventDate":"2012-03-01T09:00:00Z"},
 			{"eventAction":"expiration","eventDate":%q}],"entities":[{"roles":["registrar"],"vcardArray":["vcard",[["fn",{},"text","Demo Registrar AG"]]]}]}`, exp)
-	case "/rdap/de/domain/muster-gmbh.de":
+	case "/rdap/domain/muster-shop.example":
 		fmt.Fprint(w, `{"status":["active"],"events":[{"eventAction":"last changed","eventDate":"2025-06-01T10:00:00Z"}]}`)
 	default:
 		http.NotFound(w, r)
@@ -293,7 +306,7 @@ func createDevices(c *core.Core, pve *fakepve.Server, ups *fakenut.Server, vbr *
 	ts := now.Unix()
 	// New demo devices date back to the start of the back-filled history, so reports and the
 	// status page history cover it.
-	created := now.AddDate(0, 0, -max(BackfillDays, 0)).Unix()
+	created := now.AddDate(0, 0, -max(historyDays(c), 0)).Unix()
 	keep := func(id string, d model.Device) model.Device {
 		// Keep what the user changed in the UI (name, group, thresholds …).
 		if old, err := c.Device(id); err == nil {
@@ -334,7 +347,9 @@ func createDevices(c *core.Core, pve *fakepve.Server, ups *fakenut.Server, vbr *
 	}
 
 	cfg := pve.Config()
-	pd := model.Device{ID: "demo-pve", Name: "Proxmox-Cluster", Type: model.TypeProxmox, Host: pve.Host(),
+	at := place(c, "192.168.10.51", 8006, tcpAddr(pve.Host(), pve.Port()))
+	cfg.Port = at.port
+	pd := model.Device{ID: "demo-pve", Name: "Proxmox-Cluster", Type: model.TypeProxmox, Host: at.host,
 		Group: groupServer, Enabled: true, Interval: 30, Proxmox: &cfg,
 		Notes: "Simulierter Cluster mit drei Knoten (Demo).", Created: created, Updated: ts}
 	if err := c.ImportDevice(keep(pd.ID, pd)); err != nil {
@@ -371,16 +386,19 @@ func createDevices(c *core.Core, pve *fakepve.Server, ups *fakenut.Server, vbr *
 		}
 	}
 
-	nd := model.Device{ID: "demo-nut", Name: "USV Technik (UniFi)", Type: model.TypeNUT, Host: ups.Host(), Group: groupInfra,
+	at = place(c, "192.168.10.6", 3493, tcpAddr(ups.Host(), ups.Port()))
+	nd := model.Device{ID: "demo-nut", Name: "USV Technik (UniFi)", Type: model.TypeNUT, Host: at.host, Group: groupInfra,
 		Enabled: true, Interval: 30, Created: created, Updated: ts,
 		Notes: "Simulierte UniFi UPS 2U am NUT-Server (Demo).",
-		NUT:   &model.NUTConfig{Port: ups.Port(), UPS: demoUPSName}}
+		NUT:   &model.NUTConfig{Port: at.port, UPS: demoUPSName}}
 	if err := c.ImportDevice(keep(nd.ID, nd)); err != nil {
 		return err
 	}
 
 	vcfg := vbr.Config()
-	vd := model.Device{ID: "demo-veeam", Name: "Veeam Backup", Type: model.TypeVeeam, Host: vbr.Host(), Group: groupServer,
+	at = place(c, "192.168.10.17", 9419, tcpAddr(vbr.Host(), vcfg.Port))
+	vcfg.Port = at.port
+	vd := model.Device{ID: "demo-veeam", Name: "Veeam Backup", Type: model.TypeVeeam, Host: at.host, Group: groupServer,
 		Enabled: true, Interval: 60, Created: created, Updated: ts, Veeam: &vcfg,
 		Notes: "Simulierter Veeam Backup & Replication 12 (Demo): Jobs mit Erfolg, Warnung und Fehler, zwei Repositories."}
 	if err := c.ImportDevice(keep(vd.ID, vd)); err != nil {
@@ -388,7 +406,9 @@ func createDevices(c *core.Core, pve *fakepve.Server, ups *fakenut.Server, vbr *
 	}
 
 	pcfg := pbsSrv.Config()
-	bd := model.Device{ID: "demo-pbs", Name: "Backup-Server (PBS)", Type: model.TypePBS, Host: pbsSrv.Host(), Group: groupServer,
+	at = place(c, "192.168.10.54", 8007, tcpAddr(pbsSrv.Host(), pcfg.Port))
+	pcfg.Port = at.port
+	bd := model.Device{ID: "demo-pbs", Name: "Backup-Server (PBS)", Type: model.TypePBS, Host: at.host, Group: groupServer,
 		Enabled: true, Interval: 60, Created: created, Updated: ts, PBS: &pcfg,
 		Notes: "Simulierter Proxmox Backup Server 3 (Demo): zwei Datastores, eine fehlgeschlagene Verifizierung, ein fehlgeschlagener Sync-Job."}
 	if err := c.ImportDevice(keep(bd.ID, bd)); err != nil {
@@ -396,7 +416,9 @@ func createDevices(c *core.Core, pve *fakepve.Server, ups *fakenut.Server, vbr *
 	}
 
 	rcfg := bmc.Config()
-	rd := model.Device{ID: "demo-idrac", Name: "iDRAC hv01", Type: model.TypeRedfish, Host: bmc.Host(), Group: groupServer,
+	at = place(c, "192.168.10.115", 443, tcpAddr(bmc.Host(), rcfg.Port))
+	rcfg.Port = at.port
+	rd := model.Device{ID: "demo-idrac", Name: "iDRAC hv01", Type: model.TypeRedfish, Host: at.host, Group: groupServer,
 		Enabled: true, Interval: 60, Created: created, Updated: ts, Redfish: &rcfg,
 		Notes: "Simulierter Dell iDRAC 9 eines PowerEdge R650 (Demo): Netzteil 2 ohne Eingangsstrom, eine SSD mit vorhergesagtem Ausfall."}
 	if err := c.ImportDevice(keep(rd.ID, rd)); err != nil {
@@ -404,7 +426,9 @@ func createDevices(c *core.Core, pve *fakepve.Server, ups *fakenut.Server, vbr *
 	}
 
 	ucfg := demoUniFi.Config()
-	ud := model.Device{ID: "demo-udm", Name: "UDM Pro Serverraum", Type: model.TypeUniFi, Host: demoUniFi.Host(), Group: groupNet,
+	at = place(c, "192.168.10.4", 443, tcpAddr(demoUniFi.Host(), ucfg.Port))
+	ucfg.Port = at.port
+	ud := model.Device{ID: "demo-udm", Name: "UDM Pro Serverraum", Type: model.TypeUniFi, Host: at.host, Group: groupNet,
 		Enabled: true, Interval: 60, Created: created, Updated: ts, UniFi: &ucfg,
 		Notes: "Simulierte UniFi Dream Machine Pro (Demo) mit UniFi Network und Protect: ein Access Point und eine Kamera offline, eine Kamera nimmt nicht auf."}
 	if err := c.ImportDevice(keep(ud.ID, ud)); err != nil {
@@ -412,7 +436,9 @@ func createDevices(c *core.Core, pve *fakepve.Server, ups *fakenut.Server, vbr *
 	}
 
 	ocfg := demoOPNsense.Config()
-	od := model.Device{ID: "demo-opnsense", Name: "Firewall Filiale", Type: model.TypeOPNsense, Host: demoOPNsense.Host(), Group: groupNet,
+	at = place(c, "192.0.2.1", 443, tcpAddr(demoOPNsense.Host(), ocfg.Port))
+	ocfg.Port = at.port
+	od := model.Device{ID: "demo-opnsense", Name: "Firewall Filiale", Type: model.TypeOPNsense, Host: at.host, Group: groupNet,
 		Enabled: true, Interval: 60, Created: created, Updated: ts, OPNsense: &ocfg,
 		Notes: "Simulierte OPNsense 25.7 (Demo) mit zwei WAN-Leitungen, IPsec zur Filiale, WireGuard, CARP und drei ausstehenden Updates."}
 	if err := c.ImportDevice(keep(od.ID, od)); err != nil {
@@ -427,19 +453,25 @@ func createDevices(c *core.Core, pve *fakepve.Server, ups *fakenut.Server, vbr *
 		return err
 	}
 
-	plainAddr := plain.Listener.Addr().(*net.TCPAddr)
+	page, plainPage, ping := web.URL+"/", plain.Listener.Addr().String(), "127.0.0.1"
+	host := ping
+	if c.Opt.Public {
+		host, ping = "www.muster.example", "203.0.113.10"
+		place(c, host, 443, web.Listener.Addr())
+		page, plainPage = "https://"+host+"/", place(c, host, 80, plain.Listener.Addr()).addr()
+	}
 	// The test server's certificate is self-signed, so a TLS check (which always verifies the
 	// chain) would be red forever. The HTTPS check accepts it and still reports the days left
 	// (cert.days) and the issuer, which is what the demo should show.
-	wd := model.Device{ID: "demo-web", Name: "Webseite", Type: model.TypeNet, Host: "127.0.0.1", Group: groupWeb,
+	wd := model.Device{ID: "demo-web", Name: "Webseite", Type: model.TypeNet, Host: host, Group: groupWeb,
 		Enabled: true, Interval: 30, Created: created, Updated: ts,
 		Notes: "Prüft einen lokalen Test-Webserver (Demo): Startseite mit Suchbegriff, Zertifikatslaufzeit, HTTP-Port, Ping und Domain-Ablauf.",
 		Checks: []model.NetCheck{
-			{ID: "http01", Type: model.NetHTTP, Name: "Startseite", Target: web.URL + "/", Keyword: "Willkommen", IgnoreTLS: true},
-			{ID: "tcp001", Type: model.NetTCP, Name: "HTTP-Port", Target: plainAddr.String()},
-			{ID: "ping01", Type: model.NetPing, Name: "Ping", Target: "127.0.0.1"},
-			{ID: "dom001", Type: model.NetDomain, Target: "www.muster-gmbh.com"},
-			{ID: "dom002", Type: model.NetDomain, Target: "muster-gmbh.de"},
+			{ID: "http01", Type: model.NetHTTP, Name: "Startseite", Target: page, Keyword: "Willkommen", IgnoreTLS: true},
+			{ID: "tcp001", Type: model.NetTCP, Name: "HTTP-Port", Target: plainPage},
+			{ID: "ping01", Type: model.NetPing, Name: "Ping", Target: ping},
+			{ID: "dom001", Type: model.NetDomain, Target: "www.muster.example"},
+			{ID: "dom002", Type: model.NetDomain, Target: "muster-shop.example"},
 		}}
 	if err := c.ImportDevice(keep(wd.ID, wd)); err != nil {
 		return err
@@ -469,6 +501,9 @@ func importOrUpgrade(c *core.Core, d model.Device, ts int64) error {
 		return c.ImportDevice(d)
 	}
 	changed := false
+	if old.SNMP != nil && old.Host != d.Host { // a demo database from before the sample addresses changed
+		old.Host, changed = d.Host, true
+	}
 	if old.Rules == nil && len(d.Rules) > 0 {
 		old.Rules, changed = slices.Clone(d.Rules), true
 	}

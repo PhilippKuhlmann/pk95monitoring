@@ -408,7 +408,10 @@ func (c *Core) SaveStatusPage(p StatusPage) (StatusPage, map[string]string, erro
 		old = list[i]
 		p.Token = old.Token
 	} else {
-		p.ID, p.Token = newID(6), newStatusToken()
+		p.ID = newID(6)
+		if !c.Opt.Public || p.Token == "" { // the public demo keeps its links over restarts
+			p.Token = newStatusToken()
+		}
 	}
 	p.NoticeAt = old.NoticeAt
 	if p.Notice != old.Notice || p.NoticeLevel != old.NoticeLevel {
