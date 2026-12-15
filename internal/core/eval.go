@@ -131,7 +131,7 @@ func instanceLabel(label, instance string) string {
 func redundantInstance(name, inst string) bool {
 	parts := strings.Split(inst, "/")
 	if len(parts) < 2 {
-		return false
+		return inst != "" && strings.HasSuffix(name, "("+inst+")") // "Platte WD40 (<serial>)"
 	}
 	low := strings.ToLower(name)
 	for _, p := range parts {
@@ -195,6 +195,7 @@ type thrResult struct {
 	limit   string              // its limit, e.g. "≥ 85 %"
 	metrics int                 // number of metrics that had a threshold
 	bad     []model.AlertMetric // the metrics named in reason
+	errs    []counter           // error counters above their threshold
 }
 
 // thresholdsOf judges all metrics of a check.
@@ -224,6 +225,9 @@ func thresholdsOf(ch model.Check, lists ...[]model.Threshold) thrResult {
 			inst = "" // "Platte nvme1n1 (pve1)": not "Medienfehler pve1/nvme1n1"
 		}
 		label := instanceLabel(MetricLabel(m.Name), inst)
+		if errorCounters[m.Name] {
+			r.errs = append(r.errs, counter{counterKey(m), label, m.Value})
+		}
 		text := label + " " + fmtValue(m.Value, unit) + " " + op + " " + fmtLimit(limit, unit)
 		if model.Rank(st) > model.Rank(r.state) {
 			r.state, r.count, reasons, r.bad = st, max(t.Count, 1), nil, nil
@@ -243,6 +247,8 @@ func thresholdsOf(ch model.Check, lists ...[]model.Threshold) thrResult {
 // then the check mode (a quiet check shows ok and keeps the bad state in Muted).
 // shared are the threshold lists after the device's own (Settings.SharedThresholds).
 func (c *Core) evaluate(d model.Device, rt *devState, prev map[string]model.CheckStatus, ch model.Check, now int64, shared [][]model.Threshold) model.CheckStatus {
+	p, had := prev[ch.Key]
+	ch, lost := c.keepLost(ch, p, now)
 	ch = c.withForecast(d.ID, ch, now)
 	native := ch.State
 	if model.Rank(native) == 1 || native == "" {
@@ -250,7 +256,7 @@ func (c *Core) evaluate(d model.Device, rt *devState, prev map[string]model.Chec
 	}
 	lists := append(append([][]model.Threshold{d.Thresholds}, shared...), model.DefaultThresholds())
 	tr := thresholdsOf(ch, lists...)
-	p, had := prev[ch.Key]
+	rt.errs[ch.Key] = tr.errs
 	prevThr := rt.thr[ch.Key]
 	if prevThr == "" {
 		prevThr = model.StateOK
@@ -270,7 +276,7 @@ func (c *Core) evaluate(d model.Device, rt *devState, prev map[string]model.Chec
 		rt.thr[ch.Key] = thr
 	}
 
-	cs := model.CheckStatus{Check: ch, Native: native, Pending: pending}
+	cs := model.CheckStatus{Check: ch, Native: native, Pending: pending, LostSince: lost}
 	cs.State = model.Worst(native, thr)
 	switch {
 	case thr != model.StateOK && model.Rank(thr) >= model.Rank(native):

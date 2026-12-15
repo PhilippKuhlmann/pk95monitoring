@@ -47,6 +47,11 @@ Welche Gäste laufen müssen, steht im Gerät: „Beim Booten starten“ (Standa
 Warnung ab 7, kritisch ab 30 Tagen) – vergessene Snapshots lassen LVM-Thin, ZFS und Ceph stetig volllaufen. Die
 Listen werden je Gast alle 30 Minuten gelesen; `PVEAuditor` genügt.
 
+**ZFS und Platten:** Je Pool ein Check mit Zustand, Belegung, Lese-, Schreib- und Prüfsummenfehlern, Datenfehlern und
+dem letzten Scrub (Warnung nach 35 Tagen oder wenn es noch keinen gab; nach einem Resilver oder abgebrochenen Scrub
+zählt dessen Zeitpunkt). Je Platte ein Check mit den SMART-Werten, alle 30 Minuten gelesen. Platten, die an eine VM
+durchgereicht sind, sieht der Knoten nicht – dafür in der VM den [Agent](agents.md#smart-werte-der-platten) nutzen.
+
 **Replikation:** Je Replikationsjob ein Check mit Ziel, Zeitplan und letzter Synchronisierung. Kritisch, sobald ein
 Lauf fehlschlägt (mit Fehlertext). Läuft ein Job ohne Fehlermeldung nicht mehr, warnt der Check eine Stunde nach dem
 geplanten Lauf und ist nach 24 Stunden kritisch; ein einzelner Lauf darf 12 Stunden dauern. Deaktivierte Jobs bleiben

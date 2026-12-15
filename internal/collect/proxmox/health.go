@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"pk95monitoring/internal/model"
+	"pk95monitoring/internal/smart"
 )
 
 // Hardware and cluster health beyond /disks/list and /disks/zfs: SMART attributes, ZFS pool
@@ -19,8 +20,9 @@ import (
 // certificates.
 
 const (
-	smartTTL = 30 * time.Minute // smartctl may wake sleeping disks: ask rarely
-	certTTL  = 6 * time.Hour
+	smartTTL   = 30 * time.Minute // smartctl may wake sleeping disks: ask rarely
+	smartRetry = 5 * time.Minute  // after an error
+	certTTL    = 6 * time.Hour
 )
 
 // ---- API types ----
@@ -53,6 +55,14 @@ type smartAttr struct {
 	Threshold num    `json:"threshold"`
 	Raw       text   `json:"raw"`
 	Fail      string `json:"fail"` // "-", "FAILING_NOW", "In_the_past"
+}
+
+func (i smartInfo) attrs() []smart.Attr {
+	out := make([]smart.Attr, 0, len(i.Attributes))
+	for _, a := range i.Attributes {
+		out = append(out, smart.Attr{ID: int(a.ID), Name: a.Name, Raw: string(a.Raw), Fail: a.Fail})
+	}
+	return out
 }
 
 // zfsDetail is GET /nodes/{node}/disks/zfs/{name} (zpool status).
@@ -208,7 +218,11 @@ func (c *Collector) smartFor(ctx context.Context, cl *client, devID, node, devPa
 	c.mu.Lock()
 	e, ok := c.dev(devID).smart[key]
 	c.mu.Unlock()
-	if ok && now.Sub(e.at) < smartTTL {
+	ttl := smartTTL
+	if e.err != nil {
+		ttl = smartRetry
+	}
+	if ok && now.Sub(e.at) < ttl {
 		return e
 	}
 	info, err := cl.smart(ctx, node, devPath)
@@ -241,164 +255,11 @@ func (c *Collector) certsFor(ctx context.Context, cl *client, devID, node string
 	return e
 }
 
-// ---- SMART ----
-
-// smartValues are the SMART values of a disk.
-type smartValues struct {
-	v       map[string]float64 // metric name -> value
-	facts   map[string]string
-	failing []string // attributes at or below their threshold now
-	critMsg []string // NVMe critical warning bits
-}
-
-func newSmartValues() smartValues {
-	return smartValues{v: map[string]float64{}, facts: map[string]string{}}
-}
-
-var leadingNum = regexp.MustCompile(`^\s*([0-9][0-9,.]*)`)
-
-// rawNumber is the leading number of a SMART raw value ("36 (Min/Max 22/45)", "12345h+12m",
-// "4,321"); commas are thousands separators.
-func rawNumber(s string) (float64, bool) {
-	m := leadingNum.FindStringSubmatch(s)
-	if m == nil {
-		return 0, false
-	}
-	f, err := strconv.ParseFloat(strings.ReplaceAll(m[1], ",", ""), 64)
-	return f, err == nil
-}
-
-// ataSmart reads the attributes of an ATA disk.
-func ataSmart(attrs []smartAttr) smartValues {
-	sv := newSmartValues()
-	byID := map[int]smartAttr{}
-	for _, a := range attrs {
-		byID[int(a.ID)] = a
-		if strings.EqualFold(strings.TrimSpace(a.Fail), "FAILING_NOW") {
-			sv.failing = append(sv.failing, strings.ReplaceAll(a.Name, "_", " "))
-		}
-	}
-	raw := func(id int) (float64, bool) {
-		a, ok := byID[id]
-		if !ok {
-			return 0, false
-		}
-		return rawNumber(string(a.Raw))
-	}
-	sum := func(name string, ids ...int) {
-		for _, id := range ids {
-			if v, ok := raw(id); ok {
-				sv.v[name] += v
-			}
-		}
-	}
-	if v, ok := raw(194); ok && v > 0 && v < 150 {
-		sv.v["disk.temp"] = v
-	} else if v, ok := raw(190); ok && v > 0 && v < 150 {
-		sv.v["disk.temp"] = v
-	}
-	sum("disk.reallocated", 5)
-	sum("disk.pending", 197)
-	sum("disk.uncorrectable", 198, 187)
-	sum("disk.crc_errors", 199)
-	if h, ok := raw(9); ok {
-		sv.facts["Betriebsstunden"] = hoursText(h)
-	}
-	if n, ok := raw(12); ok {
-		sv.facts["Einschaltvorgänge"] = groupThousands(int64(n))
-	}
-	return sv
-}
-
-// nvmeLine matches "Key:   value" lines of smartctl's NVMe health log.
-var nvmeLine = regexp.MustCompile(`^\s*([A-Za-z][A-Za-z /]+?):\s+(.+?)\s*$`)
-
-// nvmeSmart reads the smartctl text of an NVMe disk.
-func nvmeSmart(txt string) smartValues {
-	sv := newSmartValues()
-	kv := map[string]string{}
-	for line := range strings.Lines(txt) {
-		if m := nvmeLine.FindStringSubmatch(line); m != nil {
-			kv[strings.ToLower(m[1])] = m[2]
-		}
-	}
-	val := func(k string) (float64, bool) { return rawNumber(strings.TrimSuffix(kv[k], "%")) }
-	if v, ok := val("temperature"); ok && v > 0 && v < 150 {
-		sv.v["disk.temp"] = v
-	}
-	if v, ok := val("available spare"); ok {
-		sv.v["disk.spare"] = v
-	}
-	if v, ok := val("percentage used"); ok {
-		sv.v["disk.wearout"] = v
-	}
-	if v, ok := val("media and data integrity errors"); ok {
-		sv.v["disk.media_errors"] = v
-	}
-	if v, ok := val("power on hours"); ok {
-		sv.facts["Betriebsstunden"] = hoursText(v)
-	}
-	if v, ok := val("unsafe shutdowns"); ok {
-		sv.facts["Unsichere Abschaltungen"] = groupThousands(int64(v))
-	}
-	if w := kv["data units written"]; w != "" {
-		if i := strings.Index(w, "["); i >= 0 {
-			sv.facts["Geschrieben"] = strings.Trim(w[i:], "[]")
-		}
-	}
-	if cw := strings.TrimSpace(kv["critical warning"]); cw != "" {
-		if bits, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(cw), "0x"), 16, 8); err == nil && bits != 0 {
-			for i, msg := range []string{"Reserve unter Grenzwert", "Temperatur außerhalb des Bereichs", "Zuverlässigkeit eingeschränkt", "nur noch lesbar", "Pufferspeicher ausgefallen"} {
-				if bits&(1<<i) != 0 {
-					sv.critMsg = append(sv.critMsg, msg)
-				}
-			}
-		}
-	}
-	return sv
-}
-
-// hoursText formats power-on hours ("23.456 h (2,7 Jahre)").
-func hoursText(h float64) string {
-	s := groupThousands(int64(h)) + " h"
-	if y := h / 8766; y >= 1 {
-		s += " (" + strings.Replace(fmt.Sprintf("%.1f", y), ".", ",", 1) + " Jahre)"
-	} else if d := h / 24; d >= 1 {
-		s += " (" + strconv.Itoa(int(d)) + " Tage)"
-	}
-	return s
-}
-
-func groupThousands(n int64) string {
-	s := strconv.FormatInt(n, 10)
-	for i := len(s) - 3; i > 0; i -= 3 {
-		s = s[:i] + "." + s[i:]
-	}
-	return s
-}
-
-// smartProblems names the SMART counters that are not zero (the thresholds decide the state).
-func smartProblems(v map[string]float64) []string {
-	var out []string
-	add := func(name, one, many string) {
-		if n := int(v[name]); n == 1 {
-			out = append(out, one)
-		} else if n > 1 {
-			out = append(out, groupThousands(int64(n))+" "+many)
-		}
-	}
-	add("disk.pending", "1 ausstehender Sektor", "ausstehende Sektoren")
-	add("disk.reallocated", "1 neu zugewiesener Sektor", "neu zugewiesene Sektoren")
-	add("disk.uncorrectable", "1 nicht korrigierbarer Fehler", "nicht korrigierbare Fehler")
-	add("disk.media_errors", "1 Medienfehler", "Medienfehler")
-	return out
-}
-
 // ---- ZFS ----
 
 // scanInfo is the parsed "scan" line of zpool status.
 type scanInfo struct {
-	kind    string // scrub, resilver, "" (none requested or canceled)
+	kind    string // scrub, resilver, canceled, "" (never one)
 	running bool
 	done    float64 // percent while running
 	toGo    string  // "01:23:45" while running
@@ -417,7 +278,7 @@ func parseScan(s string, loc *time.Location) scanInfo {
 	low := strings.ToLower(strings.TrimSpace(s))
 	switch {
 	case strings.Contains(low, "canceled"):
-		return si
+		si.kind = "canceled"
 	case strings.HasPrefix(low, "scrub"):
 		si.kind = "scrub"
 	case strings.HasPrefix(low, "resilver"):
@@ -469,7 +330,7 @@ func applyZFSDetail(ch *model.Check, inst string, d zfsDetail, now time.Time) {
 		msg = append(msg, strings.Join(bad, ", "))
 	}
 	if errs > 0 {
-		msg = append(msg, fmt.Sprintf("%s Lese-/Schreib-/Prüfsummenfehler", groupThousands(int64(errs))))
+		msg = append(msg, fmt.Sprintf("%s Lese-/Schreib-/Prüfsummenfehler", smart.Thousands(int64(errs))))
 	}
 	if e := strings.TrimSpace(d.Errors); e != "" && !strings.EqualFold(e, "No known data errors") {
 		ch.State = model.Worst(ch.State, model.StateCrit)
@@ -484,16 +345,28 @@ func applyZFSDetail(ch *model.Check, inst string, d zfsDetail, now time.Time) {
 	case si.kind == "scrub" && si.running:
 		msg = append(msg, "Scrub läuft"+progressText(si))
 	}
-	if si.kind == "scrub" && !si.running && !si.at.IsZero() {
+	if si.kind != "" && !si.running && !si.at.IsZero() {
+		// zpool status only knows the latest scan. After a resilver or a canceled scrub the last
+		// scrub is at least that old; without counting it, a pool would go unchecked unnoticed.
 		days := now.Sub(si.at).Hours() / 24
 		ch.Metrics = append(ch.Metrics, model.Metric{Name: "zfs.scrub_age", Instance: inst, Value: round2(max(days, 0)), Unit: "d"})
-		ch.Facts["Letzter Scrub"] = si.at.Format("02.01.2006 15:04")
-		if si.errors > 0 {
-			ch.State = model.Worst(ch.State, model.StateWarn)
-			msg = append(msg, fmt.Sprintf("letzter Scrub mit %d Fehlern", si.errors))
+		at := si.at.Format("02.01.2006 15:04")
+		switch si.kind {
+		case "scrub":
+			ch.Facts["Letzter Scrub"] = at
+			if si.errors > 0 {
+				ch.State = model.Worst(ch.State, model.StateWarn)
+				msg = append(msg, fmt.Sprintf("letzter Scrub mit %d Fehlern", si.errors))
+			}
+		case "resilver":
+			ch.Facts["Letzter Scrub"] = "vor dem Resilver vom " + at
+		case "canceled":
+			ch.Facts["Letzter Scrub"] = "abgebrochen am " + at
 		}
-	} else if si.kind == "" && strings.Contains(strings.ToLower(d.Scan), "none requested") {
+	} else if s := strings.TrimSpace(d.Scan); s == "" || strings.Contains(strings.ToLower(s), "none requested") {
+		ch.State = model.Worst(ch.State, model.StateWarn)
 		ch.Facts["Letzter Scrub"] = "noch nie"
+		msg = append(msg, "noch nie geprüft (kein Scrub)")
 	}
 	if s := strings.TrimSpace(d.Scan); s != "" {
 		ch.Facts["Prüfung"] = strings.Join(strings.Fields(s), " ")

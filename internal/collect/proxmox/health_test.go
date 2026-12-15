@@ -88,7 +88,7 @@ func TestParseScan(t *testing.T) {
 		{"resilver in progress since Mon Nov 10 08:00:00 2025\n\t300G resilvered, 12.5% done, no estimated completion time", "resilver", true, "2025-11-10 08:00", 0, 12.5},
 		{"resilvered 1.2T in 03:21:00 with 0 errors on Mon Nov 10 11:21:00 2025", "resilver", false, "2025-11-10 11:21", 0, 0},
 		{"none requested", "", false, "", 0, 0},
-		{"scrub canceled on Sun Nov  9 01:00:00 2025", "", false, "", 0, 0},
+		{"scrub canceled on Sun Nov  9 01:00:00 2025", "canceled", false, "2025-11-09 01:00", 0, 0},
 	}
 	for _, tt := range tests {
 		si := parseScan(tt.in, loc)
@@ -135,9 +135,21 @@ func TestZFSDetail(t *testing.T) {
 	if ch := zfsChecks("pve3", pools, map[string]zfsDetail{"tank": d}, now)[0]; ch.State != model.StateCrit || !strings.Contains(ch.Message, "Datenfehler: 2 data errors") {
 		t.Errorf("data errors %s %q", ch.State, ch.Message)
 	}
-	// Without details (older PVE, no permission) the pool check stays as before.
-	if ch := zfsChecks("pve3", pools, nil, now)[0]; ch.State != model.StateWarn || strings.Contains(ch.Message, "Fehler") {
+	// Without details (older PVE, no permission) the pool check says that they are missing.
+	if ch := zfsChecks("pve3", pools, nil, now)[0]; ch.State != model.StateWarn || strings.Contains(ch.Message, "Fehler") || !ch.Unreadable {
 		t.Errorf("no details %s %q", ch.State, ch.Message)
+	}
+	// Never scrubbed is a warning; a resilver or a canceled scrub hides the last scrub, which is
+	// at least that old.
+	pools[0].Health = "ONLINE"
+	for scan, want := range map[string]string{"": "noch nie", "none requested": "noch nie",
+		"resilvered 1.2T in 03:21:00 with 0 errors on Fri Oct 10 11:21:00 2025": "vor dem Resilver vom 10.10.2025 11:21",
+		"scrub canceled on Fri Oct 10 01:00:00 2025":                            "abgebrochen am 10.10.2025 01:00"} {
+		ch := zfsChecks("pve3", pools, map[string]zfsDetail{"tank": {Scan: scan}}, now)[0]
+		age, ok := metricValue(ch, "zfs.scrub_age")
+		if never := want == "noch nie"; ch.Facts["Letzter Scrub"] != want || (ch.State == model.StateWarn) != never || ok == never || (ok && age < 41) {
+			t.Errorf("%q: %s %q %v", scan, ch.State, ch.Facts["Letzter Scrub"], age)
+		}
 	}
 }
 

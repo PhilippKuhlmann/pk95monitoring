@@ -2,11 +2,12 @@
 
 # Agent für Linux und Windows
 
-Installation des PK95-Agents und was er von selbst erkennt: Active Directory, Hyper-V, SQL Server, Docker und Podman.
+Installation des PK95-Agents und was er von selbst erkennt: Active Directory, Hyper-V, SQL Server, SMART-Werte, Docker und Podman.
 
 - [Active Directory](#active-directory)
 - [Hyper-V](#hyper-v)
 - [SQL Server](#sql-server)
+- [SMART-Werte der Platten](#smart-werte-der-platten)
 - [Docker und Podman](#docker-und-podman)
 - [Agent und API kombinieren](#agent-und-api-kombinieren)
 - [Zwei Geräte zusammenführen (z. B. UniFi-Konsole und SNMP)](#zwei-geräte-zusammenführen-z-b-unifi-konsole-und-snmp)
@@ -147,6 +148,23 @@ Fehlen die Rechte, sagt es der Check der Instanz und zeigt das T-SQL in seinen F
 
 Sicherungen mit Veeam (anwendungsgesteuert) oder einem Wartungsplan stehen in msdb und zählen. Einzelne Datenbanken
 oder Aufträge schaltest du mit einer Check-Regel ab (`mssql:db:<instanz>/<datenbank>`, `mssql:job:*`).
+
+## SMART-Werte der Platten
+
+Auf Linux-Servern liest der Agent die SMART-Werte aller Platten: Temperatur, Verschleiß, Reserve, defekte Sektoren,
+Medienfehler, Betriebsstunden. Er braucht dafür `smartctl` ab Version 7.0:
+
+```bash
+apt install smartmontools
+```
+
+- Erkannt werden SATA-, SAS- und NVMe-Platten, USB-Platten (wenn das Gehäuse SMART durchreicht) und Platten hinter
+  RAID-Controllern, die `smartctl --scan` auflistet. Virtuelle Platten und USB-Sticks entfallen.
+- Je Platte gibt es einen Check mit Modell und Seriennummer (`smart:<Seriennummer>`). Er bleibt derselbe, wenn die
+  Platte den Anschluss wechselt. USB-Platten gelten als
+  [Wechseldatenträger](monitoring.md#wechseldatenträger-usb-festplatten).
+- Gelesen wird alle 30 Minuten und wenn eine Platte dazukommt oder fehlt. Schlafende Platten werden nicht geweckt.
+- Auf Proxmox-VE-Knoten liest der Agent kein SMART: Dort kommen die Werte über die API.
 
 ## Docker und Podman
 

@@ -39,6 +39,7 @@ the overview for them. Shared types: `internal/model/model.go` (read it first �
 | `internal/netscan` | network scan: expands ranges, pings, tries TCP ports, SNMP v2c system group, web title/certificate, Redfish root; classifies hosts with a suggestion |
 | `internal/mssql` | Microsoft SQL Server: PowerShell query (System.Data.SqlClient, Windows authentication), parser and checks (pure Go; used by the Windows agent and the demo) |
 | `internal/addc` | Active Directory domain controller: PowerShell query, parser and checks (pure Go; used by the Windows agent and the demo) |
+| `internal/smart` | SMART of disks: evaluation and check (`Disk.Check`) for the Proxmox VE collector and the agent, parser of `smartctl --json` |
 | `internal/docker` | Docker / Podman: Engine API client over the unix socket, `Tracker` (restarts within the last hour, network rates, last good report) and checks (used by the Linux agent and the demo) |
 | `internal/hyperv` | Hyper-V: PowerShell query, parser and checks of the VMs and their replication (pure Go; used by the Windows agent and the demo) |
 | `internal/agentdist` | server side of agent distribution: install scripts (embedded templates), binary catalog with SHA-256 |
@@ -174,13 +175,14 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
 | agent | `hv:vm:<VMId>` | VM <name> | Hyper-V: Running = ok (warn on heartbeat LostCommunication) with `guest.cpu` (%), `guest.mem` (demand / assigned %), `guest.mem_used` (assigned B), instance VM name; Off/Saved = crit when AutomaticStartAction is Start/StartIfRunning and it is no Replica copy, else ok; Paused/PausedCritical = crit; transitional states ok; `checkpoint.age` (d, oldest non-replica checkpoint, threshold 7/30); facts vCPUs, RAM, Generation, Konfigurationsversion, Autostart, Cluster, Replikat, Prüfpunkte, Ältester Prüfpunkt, Status. Not part of the inventory (VMs move between cluster nodes and Replica servers) |
 | agent | `hv:repl:<VMId>` | Replikation <name> | Hyper-V Replikation (only replicated VMs): health Critical / state Error, UpdateError = crit; Suspended, health Warning, resynchronizing or waiting for it, initial replication not started, failover and unexpected states = warn; initial replication running ok; "Replicating" of a running primary VM without a replication for 4 intervals (at least 1 h) = warn, 24 h = crit, on the Replica server 24 h = warn; `repl.age` (min since LastReplicationTime); facts Status, Integrität, Modus, Primärserver, Replikatserver, Intervall, Letzte Replikation. Not part of the inventory |
 | agent | `docker` | Docker / Podman | Docker (Linux agent, only with a socket: `DOCKER_HOST=unix://…`, `/var/run/docker.sock`, `/run/podman/podman.sock`; queried every minute in the background, the first result is waited for): "Docker 27.3.1 · n von m Containern laufen", facts Version, API, Speichertreiber, Datenverzeichnis, Images. Socket refuses (`docker.ErrDown`) = crit, other errors = unknown; on errors the containers of the last good report are listed unknown |
+| agent | `smart:<serial>` | Platte <model> (<serial>) | Platten: SMART values read with `smartctl --json --nocheck=standby` (devices of `smartctl --scan`) every 30 min and when a disk of `/sys/block` appears or goes; Linux only, not on Proxmox VE nodes (read over the API) and not for disks without SMART (virtual, USB sticks). A sleeping disk keeps its last values, one that cannot be read any more is `unreadable`. `removable` for USB disks; fact Gerät |
 | agent | `docker:ct:<name>` | Container <name> | Docker: running = ok (health unhealthy = crit with the last failing healthcheck output) with `guest.cpu` (% of the host's CPUs, or of `NanoCpus`), `guest.mem_used` (usage − inactive_file), `guest.mem` (% of the limit, the host's RAM without one), `guest.netin`/`guest.netout` (B/s from two readings), `docker.restarts` (automatic restarts within the last hour, from `RestartCount` deltas of the same container ID; threshold 1/5); restarting = crit; paused = warn; exited/dead = crit when the restart policy is always/unless-stopped, or the exit code ≠ 0 with on-failure or in a Compose project (not one-off), or OOM-killed with a restart policy; else ok ("beendet mit Code n vor …"); created = ok. Keyed by name (Compose re-creates containers with new IDs); part of the inventory |
 | proxmox | `pve:cluster` | Cluster | Cluster (quorum, nodes online) |
 | proxmox | `pve:node:<node>` | Knoten <node> | Knoten |
 | proxmox | `pve:vm:<vmid>` / `pve:ct:<vmid>` | VM <vmid> <name> / CT … | VMs / Container (snapshots: `GET /nodes/<n>/<qemu\|lxc>/<vmid>/snapshot` of guests on online nodes, without "current"; read every 30 min, at most 25 lists per poll; `snapshot.age` of the oldest, facts Snapshots, Ältester Snapshot ("<name> vom <date>"), message "· 2 Snapshots, ältester 12 Tage alt"; demo: VM 102 has one 12 days old, VM 105 one from yesterday) |
 | proxmox | `pve:storage:<node>:<storage>` | Speicher <storage> (<node>) | Speicher (shared storage once, under one node) |
-| proxmox | `pve:zfs:<node>:<pool>` | ZFS <pool> (<node>) | Speicher (health from `/disks/zfs`; `/disks/zfs/<pool>` adds vdevs not ONLINE, read/write/checksum errors, data errors = crit, resilver = warn, scrub progress/age/errors) |
-| proxmox | `pve:disk:<node>:<dev>` | Platte <dev> (<node>) | Platten (SMART health from `/disks/list`; `/disks/smart`, cached 30 min since smartctl may wake disks: ATA attributes 194/190 temp, 5 reallocated, 197 pending, 198+187 uncorrectable, 199 CRC, 9 hours, 12 cycles, FAILING_NOW = crit; NVMe health log: temp, spare, percentage used, media errors, critical warning bits = crit; warn/crit of the counters by the `disk.*` thresholds) |
+| proxmox | `pve:zfs:<node>:<pool>` | ZFS <pool> (<node>) | Speicher (health from `/disks/zfs`; `/disks/zfs/<pool>` adds vdevs not ONLINE, read/write/checksum errors, data errors = crit, resilver = warn, scrub progress/age/errors; never scrubbed = warn; details not readable = `unreadable`) |
+| proxmox | `pve:disk:<node>:<dev>` | Platte <dev> (<node>) | Platten (SMART health from `/disks/list`; `/disks/smart`, cached 30 min since smartctl may wake disks: evaluated by `internal/smart`; without values `unreadable`, unknown when the health is unknown too: ATA attributes 194/190 temp, 5 reallocated, 197 pending, 198+187 uncorrectable, 199 CRC, 9 hours, 12 cycles, FAILING_NOW = crit; NVMe health log: temp, spare, percentage used, media errors, critical warning bits = crit; warn/crit of the counters by the `disk.*` thresholds) |
 | proxmox | `pve:repl:<job>` | Replikation <vmid> <name> → <target> | Replikation (`/nodes/<n>/replication` of the source node: fail_count > 0 = crit with the error; no run 1 h after `next_sync` = warn, 24 h = crit; an active run (`pid`) older than 12 h = warn, 24 h = crit; never ran = warn unless another job of the node is running; disabled = ok; `repl.age`; request failed = fact "Hinweis Replikation" of the node). Never new in the inventory: alerts at once, a lost job is vanished |
 | proxmox | `pve:ha` | Hochverfügbarkeit | Cluster (only with HA resources: a resource in error = crit, fence/recovery = warn, no quorum = crit) |
 | proxmox | `pve:ceph` | Ceph | Speicher (only when Ceph answers `/cluster/ceph/status`: HEALTH_OK/WARN/ERR with the check summaries) |
@@ -285,14 +287,14 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
 | `guest.netin`, `guest.netout`, `guest.diskread`, `guest.diskwrite` | B/s | ditto | pve |
 | `storage.usage` | % | `<node>/<storage>`, `ceph` | pve |
 | `cpu.iowait` | % | `<node>` | pve (IO delay of `/nodes/<n>/status` `wait`) |
-| `disk.temp` | °C | `<node>/<dev>` | pve SMART |
+| `disk.temp` | °C | `<node>/<dev>`, `<serial>` (agent) | pve SMART, agent (smartctl) |
 | `disk.wearout` | % | ditto | pve (used life: 100 − PVE wearout, NVMe "Percentage Used") |
 | `disk.spare` | % | ditto | pve NVMe available spare |
 | `disk.reallocated`, `disk.pending`, `disk.uncorrectable`, `disk.crc_errors` | "" | ditto | pve ATA SMART raw values |
 | `disk.media_errors` | "" | ditto | pve NVMe |
 | `zfs.usage`, `zfs.frag` | % | `<node>/<pool>` | pve |
 | `zfs.errors` | "" | ditto | pve (sum of vdev read/write/checksum errors) |
-| `zfs.scrub_age` | d | ditto | pve (days since the last finished scrub) |
+| `zfs.scrub_age` | d | ditto | pve (days since the last finished scrub; after a resilver or a canceled scrub since that, the last scrub is older) |
 | `repl.age` | min | `<job>`, VM name | pve, Hyper-V (minutes since the last sync/replication) |
 | `ad.repl_age` | h | partner DC | Active Directory: hours since the last successful inbound replication (default threshold warn 12, crit 24) |
 | `mssql.data_size`, `mssql.log_size` | B | – | SQL Server database data / log files |
@@ -353,6 +355,9 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
    warn from 1, `zfs.usage` 80/90 %, `zfs.errors` warn from 1, `zfs.scrub_age` warn from 35 days.
    Hyper-V: `checkpoint.age` 7/30 days. Proxmox snapshots: `snapshot.age` 7/30 days. Docker: `docker.restarts` 1/5. Storage forecast: `forecast.days` below 30/7 days.
    Active Directory: `ad.repl_age` 12/24 h, `ad.time_offset` 60/240 s.
+   Values that stop arriving (`Check.unreadable`, `core/losses.go`): for 2 h the check keeps the last metrics it
+   lacks, then it warns ("Werte seit … nicht mehr lesbar", `CheckStatus.lost_since`) until they are back. A check
+   that never had them stays as the collector reports it.
 3. Threshold state needs `Count` consecutive bad values (`CheckStatus.Pending`), going back to ok
    is immediate. Native states (service stopped …) are immediate.
 4. Effective check state = worst(native, thresholds). `CheckStatus.Reason` e.g.
@@ -1249,7 +1254,10 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   "Bis …" with date and time) and a note (`Alert.AckUntil`, `Alert.AckNote`; shown with the dashboard line, the
   tag title, the alerts table, the check page and the "Alarm quittiert" event). An acknowledged alert gets no
   reminders (re-notify) until it gets worse: an escalation warn → crit clears the acknowledgement, a timed one
-  too (`Store.UnackAlert`), and notifies. `expireAcks` (every tick, before `renotify`) ends timed ones at
+  too (`Store.UnackAlert`), and notifies. Rising error counters do the same at the same severity
+  (`errorCounters` in `core/losses.go`: `disk.reallocated/pending/uncorrectable/media_errors`, `zfs.errors`, while
+  above their threshold): `Alert.Counters` keeps what was last reported or acknowledged, a higher value reports
+  again ("Medienfehler von 1 auf 5 gestiegen"), at most once an hour. `expireAcks` (every tick, before `renotify`) ends timed ones at
   `AckUntil`: the alert is open again, colours its device, logs and notifies "Quittierung abgelaufen: …" (not
   while the device is muted). The bell counts
   open alerts nobody acknowledged. The check keeps its state but gets `CheckStatus.Acked`: it counts as ok for the

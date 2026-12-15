@@ -99,7 +99,7 @@ func TestDiskWearout(t *testing.T) {
 		{disk{DevPath: "/dev/sda", Type: "ssd", Health: "PASSED", Wearout: optNum{V: 10, OK: true}}, "ok", 90},
 		{disk{DevPath: "/dev/sda", Type: "ssd", Health: "FAILED", Wearout: optNum{V: 5, OK: true}}, "crit", 95},
 		{disk{DevPath: "/dev/nvme0n1", Type: "nvme", Health: "OK"}, "ok", -1},
-		{disk{DevPath: "/dev/sdb", Type: "hdd", Health: "UNKNOWN"}, "ok", -1},
+		{disk{DevPath: "/dev/sdb", Type: "hdd", Health: "UNKNOWN"}, "unknown", -1},
 		{disk{DevPath: "/dev/sdc", Type: "hdd", Health: "PREFAIL"}, "warn", -1},
 	}
 	for _, tt := range tests {

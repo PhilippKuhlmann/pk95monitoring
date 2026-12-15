@@ -360,6 +360,13 @@ func (c *Core) setAckLocked(id int64, ackedBy string, at int64, o AckOptions, ac
 			break
 		}
 		rt := c.rt[d.ID]
+		// from now on only more errors than these count as worse (not evaluated since the start:
+		// the stored ones)
+		if list, ok := rt.errs[oa.a.CheckKey]; ok && ackedBy != "" {
+			if err := c.noteCounters(oa, list); err != nil {
+				log.Printf("alert counters: %v", err)
+			}
+		}
 		c.finish(d, rt, rt.st.Checks, now)
 		name := c.displayName(d)
 		if ackedBy != "" {

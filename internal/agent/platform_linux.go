@@ -14,6 +14,7 @@ import (
 	"pk95monitoring/internal/docker"
 	"pk95monitoring/internal/eventrules"
 	"pk95monitoring/internal/model"
+	"pk95monitoring/internal/smart"
 )
 
 // updatesWait is how long a report waits for a running update search.
@@ -26,6 +27,9 @@ type platformState struct {
 	events  *periodic[map[string]eventrules.Result]
 	docker  *periodic[docker.Report]
 	dockerT docker.Tracker
+	smart   *periodic[map[smart.Device]knownDisk]
+	disks   map[smart.Device]knownDisk // only used by querySMART
+	blocks  []string                   // disks of the kernel at the last report
 
 	evMu      sync.Mutex
 	evQueries []eventrules.Query
@@ -72,6 +76,7 @@ func (c *Collector) platformChecks(ctx context.Context, cfg Config, h HostInfo) 
 		}
 		out = append(out, eventrules.Evaluate(cfg.EventRules, cfg.EventIgnore, res, time.Now())...)
 	}
+	out = append(out, c.smartChecks(ctx)...)
 	if c.plat.docker == nil {
 		c.plat.docker = newPeriodic(time.Minute, time.Minute, 45*time.Second, c.plat.queryDocker)
 	}

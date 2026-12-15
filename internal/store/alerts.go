@@ -13,7 +13,7 @@ import (
 
 // ---- alerts ----
 
-const alertCols = "id, device_id, device_name, check_key, check_name, severity, message, started, ended, acked_by, acked_at, ack_until, ack_note, held, metrics"
+const alertCols = "id, device_id, device_name, check_key, check_name, severity, message, started, ended, acked_by, acked_at, ack_until, ack_note, held, metrics, counters"
 
 // OpenAlert stores a new active alert (Started 0 = now) and returns its id.
 func (s *Store) OpenAlert(a model.Alert) (int64, error) {
@@ -56,6 +56,15 @@ func (s *Store) UpdateAlert(id int64, severity, message string, metrics []model.
 	return affected(s.db.Exec("UPDATE alerts SET severity = ?, message = ?, metrics = ? WHERE id = ?", severity, message, metricsJSON(metrics), id))
 }
 
+// SetAlertCounters stores the error counters of an alert as last reported or acknowledged.
+func (s *Store) SetAlertCounters(id int64, counters map[string]float64) error {
+	b, err := json.Marshal(counters)
+	if err != nil {
+		return err
+	}
+	return affected(s.db.Exec("UPDATE alerts SET counters = ? WHERE id = ?", string(b), id))
+}
+
 // ReleaseAlert marks the notification of a held alert as due (sent or no longer needed).
 func (s *Store) ReleaseAlert(id int64) error {
 	return affected(s.db.Exec("UPDATE alerts SET held = 0 WHERE id = ?", id))
@@ -93,13 +102,18 @@ func (s *Store) queryAlerts(ctx context.Context, q string, args ...any) ([]model
 	out := []model.Alert{}
 	for rows.Next() {
 		var a model.Alert
-		var metrics string
+		var metrics, counters string
 		if err := rows.Scan(&a.ID, &a.DeviceID, &a.DeviceName, &a.CheckKey, &a.CheckName, &a.Severity, &a.Message,
-			&a.Started, &a.Ended, &a.AckedBy, &a.AckedAt, &a.AckUntil, &a.AckNote, &a.Held, &metrics); err != nil {
+			&a.Started, &a.Ended, &a.AckedBy, &a.AckedAt, &a.AckUntil, &a.AckNote, &a.Held, &metrics, &counters); err != nil {
 			return nil, err
 		}
 		if metrics != "" {
 			if err := json.Unmarshal([]byte(metrics), &a.Metrics); err != nil {
+				return nil, fmt.Errorf("alert %d: %w", a.ID, err)
+			}
+		}
+		if counters != "" {
+			if err := json.Unmarshal([]byte(counters), &a.Counters); err != nil {
 				return nil, fmt.Errorf("alert %d: %w", a.ID, err)
 			}
 		}

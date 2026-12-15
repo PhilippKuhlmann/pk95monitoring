@@ -627,6 +627,9 @@ type Check struct {
 	// Absent: the removable medium is not attached. The collector reports it (PBS) or the core
 	// keeps a missing removable check of the inventory this way (agent disks).
 	Absent bool `json:"absent,omitempty"`
+	// Unreadable: values this check normally has could not be read (SMART of a disk, details of
+	// a ZFS pool). The core warns when it had them before (CheckStatus.LostSince).
+	Unreadable bool `json:"unreadable,omitempty"`
 }
 
 // MaxJobRuns is how many runs a backup job reports (the dots on the page "Sicherungen").
@@ -680,6 +683,8 @@ type CheckStatus struct {
 	// Acked: the open alert of this warn/crit check is acknowledged. The check keeps its
 	// State, but counts as ok for the device until it gets worse (that clears the ack).
 	Acked bool `json:"acked,omitempty"`
+	// LostSince is the time (unix) since which an Unreadable check misses values it had before.
+	LostSince int64 `json:"lost_since,omitempty"`
 }
 
 // HiddenCheck is a check switched off by a rule (listed so the UI can show it again).
@@ -839,6 +844,10 @@ type Alert struct {
 	// Metrics broke their threshold when the alert got its severity (charts in the
 	// notifications); empty for a state reported by the collector.
 	Metrics []AlertMetric `json:"-"`
+	// Counters are the error counters of the check (metric name, "\x00", instance) as last
+	// reported or acknowledged: a higher value reports the alert again. nil = not known (an
+	// alert from before this field).
+	Counters map[string]float64 `json:"-"`
 }
 
 // AlertMetric is a metric that raised an alert, with the threshold of that time.

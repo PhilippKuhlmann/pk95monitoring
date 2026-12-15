@@ -153,6 +153,10 @@ ALTER TABLE sessions ADD COLUMN passkey_id INTEGER REFERENCES passkeys (id) ON D
 	`
 ALTER TABLE alerts ADD COLUMN metrics TEXT NOT NULL DEFAULT '';
 `,
+	// the error counters of the check as last reported or acknowledged (JSON object, '' = not known)
+	`
+ALTER TABLE alerts ADD COLUMN counters TEXT NOT NULL DEFAULT '';
+`,
 }
 
 // ErrNotFound is returned when an object does not exist.

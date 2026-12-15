@@ -15,6 +15,7 @@ import (
 	"pk95monitoring/internal/hyperv"
 	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/mssql"
+	"pk95monitoring/internal/smart"
 )
 
 // Check groups of the agent (same as internal/agent).
@@ -34,6 +35,12 @@ type simDisk struct {
 	pct, amp       float64 // usage in % and its daily swing
 	grow           float64 // percentage points per day since the demo started (storage forecast)
 	usb            bool    // a USB disk: attached for the first minutes of the demo, then unplugged
+}
+
+// simSmart is a healthy physical SSD.
+type simSmart struct {
+	dev, model, serial, size, hours string
+	temp, wear                      float64
 }
 
 // usbPlugged is how long after the demo start a USB disk stays attached (it is in the
@@ -56,6 +63,7 @@ type simAgent struct {
 	memBase, memAmp     float64
 	swapPct             float64
 	disks               []simDisk
+	smart               []simSmart // linux: physical disks read with smartctl
 	iface               string
 	rxBase, txBase      float64 // bytes/s
 	services            []string
@@ -126,11 +134,13 @@ func demoAgents(now time.Time) []*simAgent {
 			rules: []model.CheckRule{{Match: "disk:/boot*", Mode: model.ModeOff}}},
 		{id: "demo-db01", name: "db01", group: groupServer, ip: "192.168.10.22", os: "linux",
 			platform: "debian", ver: "12.12", kernel: "6.1.0-40-amd64",
-			cpuModel: "AMD EPYC 7313P 16-Core Processor", cores: 4, threads: 8, memGB: 16,
+			cpuModel: "AMD EPYC 7313P 16-Core Processor", cores: 16, threads: 32, memGB: 64,
 			cpuBase: 18, cpuAmp: 12, memBase: 71, memAmp: 4, swapPct: 9,
 			disks: []simDisk{{mount: "/", fs: "ext4", dev: "/dev/sda1", total: 32 * gib, pct: 38, amp: 0.3},
 				{mount: "/var/lib/postgresql", fs: "xfs", dev: "/dev/sdb1", total: 500 * gib, pct: 57, amp: 2}},
-			iface: "ens18", rxBase: 650e3, txBase: 380e3, services: []string{"postgresql"},
+			smart: []simSmart{{dev: "sda", model: "INTEL SSDSC2KB960G8", serial: "BTYF1380021A960CGN", size: "894 GiB", temp: 29, wear: 12, hours: "21.480 h (2,5 Jahre)"},
+				{dev: "sdb", model: "INTEL SSDSC2KB960G8", serial: "BTYF1380024C960CGN", size: "894 GiB", temp: 31, wear: 12, hours: "21.480 h (2,5 Jahre)"}},
+			iface: "eno1", rxBase: 650e3, txBase: 380e3, services: []string{"postgresql"},
 			known:   map[string]simService{"postgresql": {"postgresql", true}, "ssh": {"ssh", true}},
 			pending: 7, security: 3, boot: t - 64*day - 5*3600, seed: 4.6,
 			rules: []model.CheckRule{{Match: "updates", Mode: model.ModeQuiet}}},
@@ -477,6 +487,16 @@ func (a *simAgent) checks(c *core.Core, t int64, services []string) []model.Chec
 				{Name: "disk.used", Instance: d.mount, Value: used, Unit: "B"},
 				{Name: "disk.total", Instance: d.mount, Value: d.total, Unit: "B"},
 			}, Facts: f, Removable: d.usb})
+	}
+
+	for i, s := range a.smart {
+		ch := smart.Disk{Key: "smart:" + s.serial, Name: "Platte " + s.model + " (" + s.serial + ")", Instance: s.serial,
+			Model: s.model, Serial: s.serial, Type: "SSD", Size: s.size, Health: "PASSED",
+			Values: smart.Values{Facts: map[string]string{"Betriebsstunden": s.hours}, V: map[string]float64{
+				"disk.temp": math.Round(s.temp + 2*a.wave(t, 9+float64(i))), "disk.wearout": s.wear, "disk.spare": 100,
+				"disk.reallocated": 0, "disk.pending": 0, "disk.uncorrectable": 0, "disk.crc_errors": 0}}}.Check()
+		ch.Facts["Gerät"] = s.dev
+		out = append(out, ch)
 	}
 
 	rx := round2(math.Max(a.rxBase*(1+0.7*a.wave(t, 6)), 0))

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"pk95monitoring/internal/model"
+	"pk95monitoring/internal/smart"
 )
 
 func zfsChecks(node string, pools []zfsPool, details map[string]zfsDetail, now time.Time) []model.Check {
@@ -41,6 +42,10 @@ func zfsChecks(node string, pools []zfsPool, details map[string]zfsDetail, now t
 		ch.Message = strings.Join(msg, " · ")
 		if d, ok := details[p.Name]; ok {
 			applyZFSDetail(&ch, inst, d, now)
+		} else {
+			// errors, data errors and scrubs are unknown: the core warns when it knew them before
+			ch.Unreadable, ch.State = true, model.Worst(ch.State, model.StateUnknown)
+			ch.Facts["Hinweis"] = "Fehlerzähler und Scrub des Pools sind nicht lesbar."
 		}
 		checks = append(checks, ch)
 	}
@@ -48,101 +53,40 @@ func zfsChecks(node string, pools []zfsPool, details map[string]zfsDetail, now t
 }
 
 // diskChecks reports every physical disk: SMART health from /disks/list and, when PVE
-// answers /disks/smart, its attributes (temperature, sector and media errors, spare, wear).
-// The thresholds of the disk.* metrics decide warn/crit; the native state covers SMART
-// FAILED, attributes failing now and NVMe critical warnings.
-func diskChecks(node string, disks []disk, smart map[string]smartEntry) []model.Check {
+// answers /disks/smart, its values (temperature, sector and media errors, spare, wear).
+func diskChecks(node string, disks []disk, info map[string]smartEntry) []model.Check {
 	var checks []model.Check
 	for _, d := range disks {
 		dev := strings.TrimPrefix(d.DevPath, "/dev/")
 		if dev == "" {
 			continue
 		}
-		inst := node + "/" + dev
-		health := strings.ToUpper(strings.TrimSpace(d.Health))
-		ch := model.Check{
-			Key:   "pve:disk:" + node + ":" + dev,
-			Name:  "Platte " + dev + " (" + node + ")",
-			Group: "Platten",
-			Facts: map[string]string{},
-		}
-		for k, v := range map[string]string{"Modell": d.Model, "Seriennummer": d.Serial, "Typ": strings.ToUpper(d.Type)} {
-			if strings.TrimSpace(v) != "" {
-				ch.Facts[k] = strings.TrimSpace(v)
-			}
+		sd := smart.Disk{
+			Key: "pve:disk:" + node + ":" + dev, Name: "Platte " + dev + " (" + node + ")", Instance: node + "/" + dev,
+			Model: d.Model, Serial: d.Serial, Type: d.Type, Health: d.Health,
 		}
 		if d.Size > 0 {
-			ch.Facts["Größe"] = fmtBytes(float64(d.Size))
+			sd.Size = fmtBytes(float64(d.Size))
 		}
-		var msg []string
-		switch health {
-		case "PASSED", "OK":
-			ch.State = model.StateOK
-			msg = append(msg, "SMART "+health)
-		case "FAILED":
-			ch.State = model.StateCrit
-			msg = append(msg, "SMART FAILED – Platte tauschen")
-		case "", "UNKNOWN":
-			ch.State = model.StateOK
-			msg = append(msg, "SMART nicht verfügbar")
-		default:
-			ch.State = model.StateWarn
-			msg = append(msg, "SMART "+health)
-		}
-
-		sv := newSmartValues()
-		if e, ok := smart[d.DevPath]; ok && e.err == nil {
+		if e, ok := info[d.DevPath]; ok && e.err == nil {
 			if len(e.info.Attributes) > 0 {
-				sv = ataSmart(e.info.Attributes)
+				sd.Values = smart.ATA(e.info.attrs())
 			} else if e.info.Text != "" {
-				sv = nvmeSmart(e.info.Text)
+				sd.Values = smart.Text(e.info.Text)
 			}
 		}
+		read := !sd.Values.Empty()
 		// PVE reports the remaining life (100 = new) for SSDs and NVMe; the metric is the used part.
 		if d.Wearout.OK && d.Type != "hdd" {
-			sv.v["disk.wearout"] = 100 - d.Wearout.V
-		}
-		if len(sv.failing) > 0 {
-			ch.State = model.StateCrit
-			msg = append(msg, "SMART-Wert unter Grenze: "+strings.Join(sv.failing, ", "))
-		}
-		if len(sv.critMsg) > 0 {
-			ch.State = model.StateCrit
-			msg = append(msg, "NVMe-Warnung: "+strings.Join(sv.critMsg, ", "))
-		}
-		if t, ok := sv.v["disk.temp"]; ok {
-			msg = append(msg, strconv.Itoa(int(t))+" °C")
-		}
-		if w, ok := sv.v["disk.wearout"]; ok {
-			ch.Facts["Verschleiß"] = fmtPct(w)
-			msg = append(msg, "Verschleiß "+fmtPct(w))
-		}
-		if sp, ok := sv.v["disk.spare"]; ok {
-			ch.Facts["Reserve"] = fmtPct(sp)
-		}
-		msg = append(msg, smartProblems(sv.v)...)
-		if n := sv.v["disk.crc_errors"]; n > 0 {
-			ch.Facts["CRC-Fehler (Kabel)"] = groupThousands(int64(n))
-		}
-		for k, v := range sv.facts {
-			ch.Facts[k] = v
-		}
-		for _, name := range []string{"disk.temp", "disk.wearout", "disk.spare", "disk.reallocated", "disk.pending", "disk.uncorrectable", "disk.media_errors", "disk.crc_errors"} {
-			if v, ok := sv.v[name]; ok {
-				m := model.Metric{Name: name, Instance: inst, Value: round2(v)}
-				switch name {
-				case "disk.temp":
-					m.Unit = "°C"
-				case "disk.wearout", "disk.spare":
-					m.Unit = "%"
-				}
-				ch.Metrics = append(ch.Metrics, m)
+			if sd.Values.V == nil {
+				sd.Values.V = map[string]float64{}
 			}
+			sd.Values.V["disk.wearout"] = 100 - d.Wearout.V
 		}
-		if d.Model != "" {
-			msg = append(msg, strings.TrimSpace(d.Model))
+		ch := sd.Check()
+		if !read { // the wear level alone comes from the disk list
+			ch.Unreadable, ch.Facts["Hinweis"] = true, smart.NoValues
 		}
-		ch.Message = strings.Join(msg, " · ")
 		checks = append(checks, ch)
 	}
 	return checks

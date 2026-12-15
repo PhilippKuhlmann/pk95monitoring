@@ -23,6 +23,7 @@ type devState struct {
 	st       model.DeviceStatus
 	thr      map[string]string    // check key → threshold state after hysteresis (only bad ones)
 	detail   map[string]thrDetail // check key → the threshold verdict in effect
+	errs     map[string][]counter // check key → its error counters above their threshold
 	fails    int                  // consecutive failed polls
 	lastEval int64                // agents: time of the newest evaluated report
 	saved    int64                // agents: LastSeen persisted with the device
@@ -60,7 +61,7 @@ type updateOffer struct {
 func newDevState(id string) *devState {
 	return &devState{
 		st:  model.DeviceStatus{DeviceID: id, State: model.StateUnknown, Checks: []model.CheckStatus{}},
-		thr: map[string]string{}, detail: map[string]thrDetail{}, newKeys: map[string]bool{},
+		thr: map[string]string{}, detail: map[string]thrDetail{}, errs: map[string][]counter{}, newKeys: map[string]bool{},
 	}
 }
 
@@ -74,6 +75,7 @@ type thrDetail struct {
 type openAlert struct {
 	a        model.Alert
 	notified int64
+	reported int64                 // last report of the state or of rising error counters
 	peak     string                // worst state notified while open: gates the "Wieder OK" notification
 	rules    map[string]*ruleState // progress of each notification rule (by rule ID)
 }
@@ -218,6 +220,11 @@ func (c *Core) finish(d model.Device, rt *devState, checks []model.CheckStatus, 
 	for k := range rt.detail {
 		if !keep[k] {
 			delete(rt.detail, k)
+		}
+	}
+	for k := range rt.errs {
+		if !keep[k] {
+			delete(rt.errs, k)
 		}
 	}
 	rt.st.DeviceID, rt.st.Checks = d.ID, checks
@@ -393,8 +400,11 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 					continue
 				}
 				a.ID = id
-				oa = &openAlert{a: a, notified: now, peak: cs.State}
+				oa = &openAlert{a: a, notified: now, reported: now, peak: cs.State}
 				c.open[k] = oa
+				if err := c.noteCounters(oa, rt.errs[cs.Key]); err != nil {
+					log.Printf("alert counters: %v", err)
+				}
 				det := c.alertDetails(d, rt, cs, "", a.Started)
 				c.Event(sevName(cs.State), name, title, body, det, false)
 				if !a.Held {
@@ -406,16 +416,38 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 				}
 				continue
 			}
-			if oa.a.Severity == cs.State {
-				continue
-			}
+			// Worse is a higher severity or, with the same one, more errors than reported.
 			escalate := model.Rank(cs.State) > model.Rank(oa.a.Severity)
+			risen := ""
+			if oa.a.Severity == cs.State {
+				risen = oa.risen(rt.errs[cs.Key])
+				if risen != "" && now-oa.reported < growthPause {
+					continue
+				}
+				if risen == "" {
+					// an alert from before the counters were stored: start from what they are now
+					if list, ok := rt.errs[cs.Key]; ok && oa.a.Counters == nil {
+						if err := c.noteCounters(oa, list); err != nil {
+							log.Printf("alert counters: %v", err)
+						}
+					}
+					continue
+				}
+				escalate = true
+			}
 			if err := c.St.UpdateAlert(oa.a.ID, cs.State, body, rt.detail[cs.Key].metrics); err != nil {
 				log.Printf("update alert: %v", err)
 				continue
 			}
 			oa.a.Severity, oa.a.Message, oa.a.Metrics = cs.State, body, rt.detail[cs.Key].metrics
 			if escalate {
+				oa.reported = now
+				if err := c.noteCounters(oa, rt.errs[cs.Key]); err != nil {
+					log.Printf("alert counters: %v", err)
+				}
+				if risen != "" {
+					body = risen
+				}
 				// An acknowledgement holds until the alert gets worse: then it counts (and
 				// reminds) again.
 				if oa.a.AckedBy != "" {
