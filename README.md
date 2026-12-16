@@ -178,3 +178,10 @@ Docker-Host
 
 Ein Go-Programm mit SQLite und eingebauter Weboberfläche. Der Container läuft ohne Root-Rechte, und gespeicherte
 Zugangsdaten gehen nie zurück an den Browser. Mehr dazu unter [Sicherheit](docs/installation.md#sicherheit).
+
+## Lizenz
+
+PK95 Monitoring ist freie Software unter der [GNU Affero General Public License, Version 3](LICENSE)
+(AGPL-3.0-only), Copyright © 2026 Philipp Kuhlmann. Du darfst es nutzen, ändern und weitergeben. Gibst du es weiter
+oder bietest du eine geänderte Version über ein Netzwerk an, gehört der Quellcode unter derselben Lizenz dazu.
+Mitgelieferte Bibliotheken, Schriften und Daten behalten ihre eigenen Lizenzen.
