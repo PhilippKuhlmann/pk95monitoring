@@ -367,12 +367,14 @@ dialog::backdrop { background: rgba(17, 24, 39, 0.6); }
 .sheet-or::before, .sheet-or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 .sheet-hint { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .sheet-theme { position: absolute; top: 12px; right: 12px; z-index: 3; }
-.net-bg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; color: #9ec2e7; opacity: 0.55; }
-:root[data-theme="dark"] .net-bg { color: #1b4d8e; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .net-bg { color: #1b4d8e; } }
-.net-bg .packet { stroke-dasharray: 3 100; animation: packet 6s linear infinite; }
-@keyframes packet { from { stroke-dashoffset: 103; } to { stroke-dashoffset: 0; } }
-@media (min-width: 1024px) { .sheet-page { grid-template-columns: 26rem 1fr; padding: 64px 48px; } .sheet { margin: 0; } }
+.sheet-plan, .sheet-plan-dark { display: none; position: relative; width: 100%; height: auto; max-height: 82vh; object-fit: contain; pointer-events: none; }
+@media (min-width: 1024px) {
+  .sheet-page { grid-template-columns: 26rem 1fr; padding: 64px 48px; } .sheet { margin: 0; }
+  :root:not([data-theme="dark"]) .sheet-plan, :root[data-theme="dark"] .sheet-plan-dark { display: block; }
+}
+@media (min-width: 1024px) and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .sheet-plan { display: none; } :root:not([data-theme="light"]) .sheet-plan-dark { display: block; }
+}
 
 .muted { color: var(--muted); } .ink-2 { color: var(--ink-2); } .small { font-size: 12px; } .nowrap { white-space: nowrap; } .good { color: #16a34a; } .bad { color: #dc2626; }
 .flex { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .grow { flex: 1; min-width: 0; } .mt { margin-top: 12px; } .mb { margin-bottom: 12px; }
