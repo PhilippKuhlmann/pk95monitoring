@@ -827,16 +827,16 @@ function passkeyFail(e) {
 const deviceName = () => ([[/iPhone/, "iPhone"], [/iPad/, "iPad"], [/Android/, "Android"], [/Windows/, "Windows-PC"], [/Mac/, "Mac"], [/Linux/, "Linux-PC"]].find(([re]) => re.test(navigator.userAgent)) || [0, ""])[1];
 
 // ---------- login & setup (x-anmeldeblatt) ----------
-const NET_SVG = `<svg class="net-bg" viewBox="0 0 800 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2">
-  <path d="M470 150h120v90h110M590 240v130h-80M510 370h-60v110M700 240v170h-90"/>
-  <rect x="440" y="130" width="40" height="40" rx="2"/><rect x="690" y="220" width="40" height="40" rx="2"/><rect x="430" y="460" width="40" height="40" rx="2"/><rect x="590" y="390" width="40" height="40" rx="2"/>
-  <path class="packet" stroke-width="3" d="M470 150h120v90h110"/><path class="packet" stroke-width="3" style="animation-delay:-2s" d="M590 240v130h-80M510 370h-60v110"/></svg>`;
+// The graphic beside the card comes from the UI kit of PK95 Core (ui-kit/dist/plans), one file per theme.
+// style.css shows the one that fits; lazy loading keeps the hidden one from being fetched.
+const SHEET_PLANS = ["", "-dark"].map((t) =>
+  `<img class="sheet-plan${t}" src="/plans/monitoring${t}.svg" alt="" loading="lazy" width="760" height="596">`).join("");
 function sheet(title, body, foot) {
-  return `<div class="sheet-page"><div class="sheet-grid"></div>${NET_SVG}
+  return `<div class="sheet-page"><div class="sheet-grid"></div>
     <button class="bar-btn sheet-theme" type="button" data-theme-icon aria-label="Erscheinungsbild wechseln">${themeIcon()}</button>
     <div class="sheet">${demoBanner()}<div class="sheet-strip"><span>${esc(title)}</span><span>v${esc(state.version)}</span></div>
     <div class="sheet-body"><h1 class="sheet-brand"><img src="/logo.svg" alt=""><span>PK95 Monitoring</span></h1>${state.instance ? `<p class="muted" style="margin:-20px 0 24px">${esc(state.instance)}</p>` : ""}${body}</div>
-    ${foot ? `<div class="sheet-foot">${foot}</div>` : ""}</div></div>`;
+    ${foot ? `<div class="sheet-foot">${foot}</div>` : ""}</div>${SHEET_PLANS}</div>`;
 }
 function loginPage() {
   app.innerHTML = sheet("Anmeldung", `<form novalidate>
