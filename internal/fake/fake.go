@@ -152,6 +152,7 @@ func Setup(c *core.Core) (stop func(), err error) {
 	} else {
 		createWindows(c)
 		createStatusPage(c, now)
+		createBoards(c)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -215,6 +216,39 @@ func createWindows(c *core.Core) {
 	} {
 		if _, errs, err := c.SaveWindow(w); err != nil || len(errs) > 0 {
 			log.Printf("demo: window %s: %v %v", w.Name, errs, err)
+		}
+	}
+}
+
+// createBoards adds two dashboards on the first demo start.
+func createBoards(c *core.Core) {
+	if list, err := c.Boards(); err != nil || len(list) > 0 {
+		return
+	}
+	servers := []string{"demo-dc01", "demo-fs01", "demo-db01", "demo-sql01", "demo-hv01", "demo-pve1"}
+	hardware := []string{"demo-idrac"}
+	warn, crit := 70.0, 85.0
+	for _, b := range []core.Board{
+		{Name: "Hardware-Server", Tiles: []core.Tile{
+			{Kind: core.TileText, Text: "Serverraum Köln\nWartung jeden zweiten Dienstag ab 20 Uhr", W: 18, H: 5},
+			{Kind: core.TileClock, Show: []string{"seconds", "live"}, X: 18, W: 6, H: 5},
+			{Title: "CPU-Auslastung", Kind: core.TileColumn, Metric: "cpu.usage", Devices: servers, Group: core.GroupDevice, Sort: "name", X: 0, Y: 5, W: 12, H: 16},
+			{Title: "Arbeitsspeicher", Kind: core.TileBar, Metric: "mem.usage", Devices: servers, Group: core.GroupDevice, X: 12, Y: 5, W: 12, H: 16},
+			{Title: "Vollste Festplatten", Kind: core.TileDonut, Metric: "disk.usage", Devices: servers, Limit: 6, X: 0, Y: 21, W: 12, H: 16},
+			{Title: "Belegter Speicher je Server", Kind: core.TilePie, Metric: "disk.used", Devices: servers, Group: core.GroupDevice, Agg: "sum", X: 12, Y: 21, W: 12, H: 16},
+			{Title: "CPU-Verlauf", Kind: core.TileLine, Metric: "cpu.usage", Devices: servers, Group: core.GroupDevice, Limit: 6, X: 0, Y: 37, W: 24, H: 16},
+			{Title: "Temperaturen", Kind: core.TileGauge, Metric: "temp", Devices: hardware, X: 0, Y: 53, W: 12, H: 14, Warn: &warn, Crit: &crit},
+			{Title: "Höchste CPU-Auslastung heute", Kind: core.TileNumber, Metric: "cpu.usage", Devices: servers, Group: core.GroupAll, Stat: "max", X: 12, Y: 53, W: 6, H: 14},
+			{Title: "Leistungsaufnahme", Kind: core.TileNumber, Metric: "power.watts", Devices: hardware, X: 18, Y: 53, W: 6, H: 14},
+		}},
+		{Name: "Netzwerk", Tiles: []core.Tile{
+			{Title: "Antwortzeiten", Kind: core.TileBar, Metric: "ping.rtt", X: 0, Y: 0, W: 10, H: 16},
+			{Title: "Empfangen je Gerät", Kind: core.TileDonut, Metric: "if.rx", Folders: []string{groupNet}, Group: core.GroupDevice, Agg: "sum", Stat: "avg", X: 10, Y: 0, W: 14, H: 16},
+			{Title: "Datenverkehr", Kind: core.TileLine, Metric: "if.rx", Folders: []string{groupNet}, Limit: 5, X: 0, Y: 16, W: 24, H: 16},
+		}},
+	} {
+		if _, errs, err := c.SaveBoard(b); err != nil || len(errs) > 0 {
+			log.Printf("demo: dashboard %s: %v %v", b.Name, errs, err)
 		}
 	}
 }

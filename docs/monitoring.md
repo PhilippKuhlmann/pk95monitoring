@@ -2,11 +2,12 @@
 
 # Überwachen und benachrichtigen
 
-Checks auswählen, Schwellwerte, Alarme, Benachrichtigungen, Übersichten und Statusseiten.
+Checks auswählen, Schwellwerte, Alarme, Benachrichtigungen, eigene Dashboards, Übersichten und Statusseiten.
 
 - [Was wird überwacht? – Checks auswählen](#was-wird-überwacht--checks-auswählen)
 - [Schwellwerte und Alarme](#schwellwerte-und-alarme)
 - [Benachrichtigungen](#benachrichtigungen)
+- [Eigene Dashboards](#eigene-dashboards)
 - [Statusseiten](#statusseiten)
 - [Sicherungen (Übersicht)](#sicherungen-übersicht)
 - [Updates überwachen oder nicht](#updates-überwachen-oder-nicht)
@@ -164,6 +165,51 @@ Wer über mehrere Regeln dran ist, bekommt jede Meldung nur einmal. Systemmeldun
 höchstens 50 neue Alarme. Was darüber hinausgeht, fasst eine Nachricht „Gerät: viele Meldungen auf einmal“
 zusammen; die Alarme selbst stehen trotzdem unter **Alarme**. So kann ein Gerät mit sehr vielen Checks (oder ein
 manipulierter Agent) die Benachrichtigungswege nicht fluten.
+
+## Eigene Dashboards
+
+Unter **Dashboards** baust du dir eigene Übersichten aus Kacheln, zum Beispiel eine Seite nur für die Hardware-Server.
+Alle Benutzer sehen dieselben Dashboards. „Neues Dashboard“ beginnt leer oder mit einer Vorlage – Geräte wählen, fertig:
+
+- **Proxmox-Cluster:** CPU und Arbeitsspeicher des ganzen Clusters und je Knoten, IO-Wartezeit, Speicherbereiche,
+  ZFS-Pools, VMs und Container (CPU, Arbeitsspeicher, Netzwerk, Schreiblast), Plattentemperatur und Verschleiß,
+  Sicherungen, Replikation, Snapshots und offene Updates.
+- **Proxmox-Server:** dasselbe für einen oder mehrere einzelne Server (Standalone), ohne die Cluster-Teile.
+- **Hardware-Server:** CPU, Arbeitsspeicher, Festplatten, Temperaturen und Verlauf für Geräte oder Ordner.
+
+Kacheln, für die es keine Werte gibt (zum Beispiel ohne ZFS), lässt die Vorlage weg. Danach lässt sich alles ändern.
+
+**Bearbeiten** schaltet die Werkzeuge ein; jede Änderung wird sofort gespeichert. Kacheln liegen frei auf einem Raster:
+mit der Maus dorthin ziehen, wo sie stehen sollen, und an der Ecke unten rechts größer oder kleiner ziehen. Andere
+Kacheln machen dabei Platz, Lücken dürfen bleiben („Lücken schließen“ räumt sie weg). Mit der Tastatur geht es über den
+Knopf „Verschieben“ und die Pfeiltasten, mit Umschalt ändert sich die Größe. Auf schmalen Bildschirmen stehen die
+Kacheln untereinander und lassen sich nicht anordnen. Beim Hinzufügen und Bearbeiten zeigt eine Vorschau
+das Ergebnis:
+
+- **Darstellung:** Balken, Säulen, Torte, Ring, Tacho, Verlauf, Zahl, Text oder Uhr. Bei Prozentwerten (CPU, Festplattenbelegung) zeigen
+  Torte und Ring je Eintrag belegt und frei, bei Mengen (belegter Speicher, Datenverkehr) die Anteile an der Summe.
+- **Messwert und Geräte:** jeder Wert, den Monitoring aufzeichnet, für einzelne Geräte, Ordner oder alle, auf Wunsch ohne
+  angehängte Agents (sonst erscheint ein Proxmox-Knoten mit Agent doppelt). Einzelne
+  Einträge, etwa eine Wiederherstellungspartition, lassen sich ausblenden.
+- **Aufteilung:** jeder Wert einzeln (jede Platte), ein Wert je Gerät oder alles in einem – als höchster,
+  niedrigster, Durchschnitt oder Summe.
+- **Wert:** aktuell (die letzte Messung) oder Durchschnitt, höchster und niedrigster Wert der letzten 5, 15 oder
+  30 Minuten, der letzten Stunde bis zu einem Jahr. Gemessen wird normalerweise alle 60 Sekunden; das Intervall steht
+  beim Gerät (mindestens 10 Sekunden).
+- **Farben:** nach Zustand (grün, gelb, rot nach den Schwellwerten des Geräts), verschiedene Farben oder eine feste.
+- **Tacho:** ein Zeiger je Eintrag über einem grünen, gelben und roten Bereich, zum Beispiel für Temperaturen. Die
+  Bereiche folgen den Schwellwerten des Geräts oder eigenen Grenzen („Gelb ab“, „Rot ab“); ist Rot kleiner als Gelb,
+  sind niedrige Werte schlecht (Akku). Eigene Grenzen gelten nur für die Anzeige und lösen keinen Alarm aus. Anfang
+  und Ende der Skala wählt Monitoring selbst, wenn nichts eingetragen ist.
+- **Text:** eine Überschrift, ein Hinweis oder eine Telefonnummer in vier Schriftgrößen; Internetadressen werden zu
+  Links.
+- **Uhr:** die Uhrzeit des Geräts, auf dem das Dashboard läuft, auf Wunsch mit Sekunden und Datum. „Live“ mit grünem
+  Punkt zeigt, dass aktuelle Werte zu sehen sind; „Nicht live“ in Rot, dass seit über zwei Minuten keine neuen kamen oder
+  die Verbindung fehlt.
+
+Ein Klick auf einen Eintrag öffnet den Check oder das Gerät dazu. Die Werte aktualisieren sich jede Minute. Für einen Bildschirm an der
+Wand die automatische Abmeldung beachten (*Einstellungen*): Dass sich eine Seite selbst aktualisiert, zählt nicht als
+Benutzung.
 
 ## Statusseiten
 

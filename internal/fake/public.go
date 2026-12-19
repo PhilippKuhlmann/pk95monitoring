@@ -132,7 +132,7 @@ func replayPast(c *core.Core, agents []*simAgent, pve *fakepve.Server, now time.
 		at  time.Time
 		run func()
 	}
-	steps := []step{{now.AddDate(0, 0, -29), func() { createWindows(c); createStatusPage(c, now) }}}
+	steps := []step{{now.AddDate(0, 0, -29), func() { createWindows(c); createStatusPage(c, now); createBoards(c) }}}
 	for _, p := range pastProblems {
 		a := p.alert(now)
 		started, ended := time.Unix(a.Started, 0), time.Unix(a.Ended, 0)
