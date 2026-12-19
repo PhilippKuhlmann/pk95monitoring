@@ -62,7 +62,7 @@ func TestOutlook(t *testing.T) {
 			}
 		}
 	}
-	o = e.c.outlook()
+	o = e.c.outlook(nil)
 	if x := o.Expiry; x.Next == nil || x.Next.CheckKey != "tls:soon" || x.State != model.StateWarn || x.More != 0 || x.Handled != 1 {
 		t.Errorf("expiry after ack %+v", x)
 	}

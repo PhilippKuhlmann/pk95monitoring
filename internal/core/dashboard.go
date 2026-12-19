@@ -55,12 +55,16 @@ type DashCheck struct {
 
 // dashboard collects totals, offline devices and problem checks. Devices that are disabled
 // or in maintenance are counted but not listed; quiet and new checks are never problems.
-func (c *Core) dashboard(now int64) (Totals, []DashCheck, []DashCheck) {
+// keep chooses the devices (nil = all); it is called with c.mu held.
+func (c *Core) dashboard(now int64, keep func(model.Device) bool) (Totals, []DashCheck, []DashCheck) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var t Totals
 	offline, problems := []DashCheck{}, []DashCheck{}
 	for _, d := range c.devices {
+		if keep != nil && !keep(d) {
+			continue
+		}
 		top := !c.attached(d)
 		if !d.Enabled {
 			if top {

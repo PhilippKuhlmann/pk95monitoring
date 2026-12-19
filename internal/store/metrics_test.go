@@ -736,6 +736,7 @@ func TestMigrateNetCheckSeries(t *testing.T) {
 		`ALTER TABLE alerts DROP COLUMN counters`,
 		`ALTER TABLE alerts DROP COLUMN metrics`,
 		`ALTER TABLE alerts DROP COLUMN held`,
+		`DROP TABLE screens`,
 		`ALTER TABLE users DROP COLUMN role`,
 		`ALTER TABLE users DROP COLUMN last_login`,
 		`ALTER TABLE sessions DROP COLUMN last_seen`,

@@ -169,8 +169,15 @@ manipulierter Agent) die Benachrichtigungswege nicht fluten.
 ## Eigene Dashboards
 
 Unter **Dashboards** baust du dir eigene Übersichten aus Kacheln, zum Beispiel eine Seite nur für die Hardware-Server.
-Alle Benutzer sehen dieselben Dashboards. „Neues Dashboard“ beginnt leer oder mit einer Vorlage – Geräte wählen, fertig:
+Alle Benutzer sehen dieselben Dashboards. Auch die **Übersichtsseite** selbst lässt sich so gestalten: „Anpassen“ oben rechts macht aus ihr Kacheln, die du
+verschieben, größer oder kleiner ziehen, entfernen und um andere ergänzen kannst – auch um Diagramme. Das gilt für alle
+Benutzer; anpassen dürfen Bediener und Administratoren. „Standard wiederherstellen“ bringt die ursprüngliche Seite zurück.
+Die Warnung, wenn Benachrichtigungen nicht ankommen, steht immer oben.
 
+„Neues Dashboard“ beginnt leer oder mit einer Vorlage – Geräte wählen, fertig:
+
+- **Übersicht:** dasselbe wie auf der Übersichtsseite, für alle oder ausgewählte Geräte: Zustand, Hinweise, offene
+  Probleme und die letzten Ereignisse.
 - **Proxmox-Cluster:** CPU und Arbeitsspeicher des ganzen Clusters und je Knoten, IO-Wartezeit, Speicherbereiche,
   ZFS-Pools, VMs und Container (CPU, Arbeitsspeicher, Netzwerk, Schreiblast), Plattentemperatur und Verschleiß,
   Sicherungen, Replikation, Snapshots und offene Updates.
@@ -201,15 +208,46 @@ das Ergebnis:
   Bereiche folgen den Schwellwerten des Geräts oder eigenen Grenzen („Gelb ab“, „Rot ab“); ist Rot kleiner als Gelb,
   sind niedrige Werte schlecht (Akku). Eigene Grenzen gelten nur für die Anzeige und lösen keinen Alarm aus. Anfang
   und Ende der Skala wählt Monitoring selbst, wenn nichts eingetragen ist.
+- **Probleme:** was gerade nicht in Ordnung ist, wie auf der Übersicht: nicht erreichbare Geräte, kritische Fehler und
+  Warnungen, auf Wunsch auch quittierte. Was davon erscheint, für welche Geräte und in welcher Schriftgröße, ist
+  wählbar. Quittieren geht direkt in der Liste (nicht auf dem Fernseher).
+- **Zustand:** große Zähler: Geräte online und offline, Dienste OK, Warnungen und kritische Fehler. Sie wachsen mit der
+  Kachel, ebenso die Hinweise.
+- **Hinweise:** ob die Sicherungen gelaufen sind, welcher Speicher als Nächstes voll wird, was abläuft und welche Systeme
+  Updates brauchen.
+- **Ereignisse:** was bei den Geräten in den letzten 12 Stunden passiert ist. Anmeldungen und geänderte Einstellungen
+  stehen nicht darin.
 - **Text:** eine Überschrift, ein Hinweis oder eine Telefonnummer in vier Schriftgrößen; Internetadressen werden zu
   Links.
 - **Uhr:** die Uhrzeit des Geräts, auf dem das Dashboard läuft, auf Wunsch mit Sekunden und Datum. „Live“ mit grünem
   Punkt zeigt, dass aktuelle Werte zu sehen sind; „Nicht live“ in Rot, dass seit über zwei Minuten keine neuen kamen oder
   die Verbindung fehlt.
 
-Ein Klick auf einen Eintrag öffnet den Check oder das Gerät dazu. Die Werte aktualisieren sich jede Minute. Für einen Bildschirm an der
-Wand die automatische Abmeldung beachten (*Einstellungen*): Dass sich eine Seite selbst aktualisiert, zählt nicht als
-Benutzung.
+Ein Klick auf einen Eintrag öffnet den Check oder das Gerät dazu. Die Werte aktualisieren sich jede Minute.
+
+### Dashboards auf dem Fernseher
+
+Für einen Bildschirm an der Wand braucht es keine Anmeldung, sondern einen geheimen Link. Unter **Dashboards →
+Fernseher** richtet ihn ein Administrator ein: Name, ein oder mehrere Dashboards, hell oder dunkel. Mehrere Dashboards
+wechseln sich ab, ohne Angabe alle 30 Sekunden.
+
+- Der Link öffnet das Dashboard im Vollbild, passend zur Größe des Bildschirms. Oben stehen der Name, die offenen
+  kritischen Alarme und Warnungen (ohne quittierte) und die Uhrzeit. Reißt die Verbindung ab, bleiben die letzten Werte
+  stehen, und nach zweieinhalb Minuten erscheint „Nicht live“ mit dem Stand.
+- Er zeigt **nur die gewählten Dashboards** und sonst nichts, ändern lässt sich damit auch nichts. Wer ihn hat, sieht
+  diese Dashboards aber: Behandle ihn wie ein Passwort. Er steht nur beim Einrichten da, gespeichert ist er nicht.
+- **Neuer Link** sperrt den alten sofort, **Löschen** ebenso. In der Liste steht, welcher Fernseher läuft und wann er
+  zuletzt da war.
+- Passen nicht alle offenen Probleme in ihre Kachel, blättert sie alle 10 Sekunden weiter; das nächste Dashboard kommt
+  erst nach der letzten Seite.
+- Änderungen an den Dashboards erscheinen von selbst, spätestens nach einer Minute. Wer Dashboards bearbeiten darf
+  (auch Bediener), bestimmt damit, was der Fernseher zeigt.
+- Passt ein Dashboard nicht lesbar auf den Bildschirm, **scrollt es von selbst** langsam nach unten und beginnt dann von
+  vorn. Bei mehreren Dashboards kommt das nächste erst, wenn das lange einmal ganz zu sehen war, auch wenn das länger
+  dauert als eingestellt.
+
+Wie ein Raspberry Pi das beim Einschalten von selbst öffnet, steht unter
+[Fernseher mit Raspberry Pi](installation.md#fernseher-mit-raspberry-pi).
 
 ## Statusseiten
 

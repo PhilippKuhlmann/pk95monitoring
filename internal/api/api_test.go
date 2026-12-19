@@ -263,6 +263,8 @@ func (stubAuth) AgentDevice(token string) (string, error) {
 	return "", store.ErrNotFound
 }
 
+func (stubAuth) CheckScreen(string) (store.Screen, error) { return store.Screen{}, store.ErrNotFound }
+
 func (stubAuth) CheckAPIToken(plain string) (store.APIToken, error) {
 	if plain == "pk95_good" {
 		return store.APIToken{ID: 1, Name: "Zentrale"}, nil

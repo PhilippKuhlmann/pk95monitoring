@@ -9,6 +9,7 @@ Docker, mehrere Kunden auf einem Host, Reverse Proxy, Anmeldung, Umgebungsvariab
 - [Hinter einem Reverse Proxy (empfohlen mit eigenem Zertifikat)](#hinter-einem-reverse-proxy-empfohlen-mit-eigenem-zertifikat)
 - [Umgebungsvariablen](#umgebungsvariablen)
 - [Öffentliche Demo](#öffentliche-demo)
+- [Fernseher mit Raspberry Pi](#fernseher-mit-raspberry-pi)
 - [Anmeldung mit Passkey](#anmeldung-mit-passkey)
 - [Sicherung und Update](#sicherung-und-update)
 - [Sicherheit](#sicherheit)
@@ -191,6 +192,38 @@ oder löscht sie. Das Konto aus der Einrichtung ist Administrator, ebenso alle K
   neuen Passwort gelten Passkeys weiter; bei einem verlorenen Gerät entfernst du sie mit dem Schloss in der Liste.
 - Ein Administrator bleibt immer übrig. Das eigene Konto kann nur ein anderer Administrator ändern oder löschen.
 - Änderungen an Konten stehen unter **Ereignisse**, bei quittierten Alarmen steht der Name.
+
+## Fernseher mit Raspberry Pi
+
+Ein Raspberry Pi am Fernseher zeigt deine Dashboards dauerhaft im Vollbild, ohne Tastatur und ohne Anmeldung. Wie du den
+Link dafür einrichtest, steht unter [Dashboards auf dem Fernseher](monitoring.md#dashboards-auf-dem-fernseher).
+
+1. **Raspberry Pi vorbereiten:** Raspberry Pi 3 oder neuer, mit dem Raspberry Pi Imager *Raspberry Pi OS (64-bit)* (mit
+   Desktop) auf die SD-Karte schreiben, WLAN und Benutzer im Imager eintragen. Die automatische Anmeldung am Desktop muss
+   eingeschaltet sein (`sudo raspi-config` → *System Options* → *Auto Login*).
+2. **Fernseher einrichten:** im Monitoring unter *Dashboards → Fernseher → Fernseher einrichten*. Danach zeigt das Fenster
+   unter *Raspberry Pi* den fertigen Befehl mit deinem Link.
+3. **Befehl einfügen:** im Terminal des Raspberry Pi oder per SSH. Er trägt Chromium in den Autostart ein, schaltet das
+   Abschalten des Bildschirms aus und startet neu:
+
+   ```bash
+   mkdir -p ~/.config/labwc
+   echo "chromium 'https://<host>:8443/screen#<geheim>' --kiosk --noerrdialogs --disable-infobars --no-first-run --password-store=basic &" >> ~/.config/labwc/autostart
+   sudo raspi-config nonint do_blanking 1
+   sudo reboot
+   ```
+
+- **Selbst erzeugtes Zertifikat:** Der Befehl im Monitoring enthält dann zusätzlich
+  `--user-data-dir=… --ignore-certificate-errors-spki-list=…`. Damit vertraut Chromium genau dem Schlüssel dieses Servers
+  und keinem anderen. Bekommt der Server ein neues Zertifikat, braucht der Raspberry Pi den neuen Befehl.
+- **Neuer Link oder Fehler im Befehl:** Der Befehl hängt seine Zeile an. Entferne vorher die alte aus
+  `~/.config/labwc/autostart` (per SSH, `nano ~/.config/labwc/autostart`).
+- **Vollbild verlassen:** mit angeschlossener Tastatur `Alt` + `F4`.
+- **Nach einem Update des Monitorings** lädt die Seite von selbst neu. Ist der Server nicht erreichbar, versucht sie es
+  jede Minute wieder.
+- **Andere Geräte:** Der Link geht in jedem aktuellen Browser, auch auf einem Mini-PC, einem Tablet oder im Browser des
+  Fernsehers. Er besteht aus Kleinbuchstaben und Ziffern ohne leicht zu verwechselnde Zeichen (kein l, o, 0, 1), damit
+  er sich notfalls mit der Fernbedienung eintippen lässt.
 
 ## Anmeldung mit Passkey
 

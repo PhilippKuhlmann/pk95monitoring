@@ -49,8 +49,9 @@
   (immer vollständig, sortiert nach Offline, Kritisch, Warnung; direkt quittierbar); darunter steht als zweite Tabelle, was in den letzten 12 Stunden passiert ist.
   Quittierte Probleme stehen eingeklappt unter „Quittiert“ und zählen nicht als Warnung oder Kritisch.
 - **Eigene Dashboards:** Übersichten aus Kacheln, z. B. CPU, Arbeitsspeicher und Festplatten aller Hardware-Server – als
-  Balken, Säulen, Torte, Ring, Tacho, Verlauf oder große Zahl, dazu freier Text und eine Uhr. Messwert, Geräte, Farben, Größe und Anordnung sind frei wählbar; Vorlagen für Proxmox-Cluster, Proxmox-Server und Hardware-Server sind sofort fertig
-  ([Anleitung](monitoring.md#eigene-dashboards)).
+  Balken, Säulen, Torte, Ring, Tacho, Verlauf oder große Zahl, dazu offene Probleme, Zustand, Hinweise und Ereignisse wie auf der Übersicht, freier Text und eine Uhr. Auch die Übersichtsseite selbst ist frei gestaltbar. Messwert, Geräte, Farben, Größe und Anordnung sind frei wählbar; Vorlagen für Übersicht, Proxmox-Cluster, Proxmox-Server und Hardware-Server sind sofort fertig
+  ([Anleitung](monitoring.md#eigene-dashboards)). Auf dem **Fernseher** laufen sie im Vollbild und ohne Anmeldung über
+  einen geheimen Link, z. B. mit einem [Raspberry Pi](installation.md#fernseher-mit-raspberry-pi).
 - **Übersichten:** Update-Stand aller Server, Systemprotokolle (Windows und Linux) mit Regeln und Ausnahmen, Ablaufdaten aller Zertifikate und Domains samt Speicherprognose („voll in 23 Tagen“), Verfügbarkeitsberichte
   (auch als Monatsbericht per E-Mail).
 - **Alarme und Benachrichtigungen** per E-Mail, Telegram, ntfy, Gotify oder Webhook – mit Schwellwerten,

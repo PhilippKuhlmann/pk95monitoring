@@ -168,6 +168,19 @@ ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'viewer';
 ALTER TABLE users ADD COLUMN last_login INTEGER NOT NULL DEFAULT 0;
 UPDATE users SET role = 'admin';
 `,
+	// screens: dashboards on a TV, behind a secret link (boards: JSON list of dashboard IDs)
+	`
+CREATE TABLE screens (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	name       TEXT    NOT NULL,
+	token_hash TEXT    NOT NULL UNIQUE,
+	boards     TEXT    NOT NULL,
+	seconds    INTEGER NOT NULL,
+	theme      TEXT    NOT NULL,
+	created    INTEGER NOT NULL,
+	last_seen  INTEGER NOT NULL DEFAULT 0
+);
+`,
 }
 
 // ErrNotFound is returned when an object does not exist.

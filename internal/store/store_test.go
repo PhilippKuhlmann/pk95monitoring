@@ -42,7 +42,7 @@ func TestMigrateFromEmpty(t *testing.T) {
 		t.Fatalf("user_version = %d, want %d", v, len(migrations))
 	}
 	for _, table := range []string{"settings", "objects", "users", "sessions", "events", "series", "samples",
-		"rollups", "alerts", "statuses", "api_tokens", "agent_tokens", "passkeys"} {
+		"rollups", "alerts", "statuses", "api_tokens", "agent_tokens", "passkeys", "screens"} {
 		if n := count(t, s, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table); n != 1 {
 			t.Errorf("table %s missing", table)
 		}

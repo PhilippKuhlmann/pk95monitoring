@@ -52,6 +52,7 @@ type authStore interface {
 	Session(token string, lim store.SessionLimits) (store.Session, error)
 	TouchSession(token string, lim store.SessionLimits) error
 	CheckAPIToken(plain string) (store.APIToken, error)
+	CheckScreen(token string) (store.Screen, error)
 	AgentDevice(token string) (string, error)
 }
 
@@ -230,6 +231,11 @@ func (s *Server) routes() {
 	a("POST /api/passkeys", s.addPasskey)
 	a("DELETE /api/passkeys/{id}", s.deletePasskey)
 	a("GET /api/system", s.system)
+	a("GET /api/screens", s.listScreens)
+	a("POST /api/screens", s.saveScreen)
+	a("PUT /api/screens/{id}", s.saveScreen)
+	a("POST /api/screens/{id}/link", s.rotateScreen)
+	a("DELETE /api/screens/{id}", s.deleteScreen)
 	a("GET /api/users", s.listUsers)
 	a("POST /api/users", s.createUser)
 	a("PUT /api/users/{id}", s.setUserRole)
@@ -257,6 +263,14 @@ func (s *Server) routes() {
 	x("GET /api/v1/devices/{id}", s.v1Device)
 	x("GET /api/v1/alerts", s.v1Alerts)
 	x("GET /api/v1/report", s.availability)
+
+	// dashboards on a TV (secret of the screen's link, read-only)
+	tv := func(pattern string, h func(http.ResponseWriter, *http.Request, store.Screen)) {
+		s.routeList = append(s.routeList, route{pattern, "screen"})
+		m.Handle(pattern, s.screen(h))
+	}
+	tv("GET /api/screen", s.screenConfig)
+	tv("GET /api/screen/boards/{id}", s.screenData)
 
 	m.Handle("/", s.static())
 }
