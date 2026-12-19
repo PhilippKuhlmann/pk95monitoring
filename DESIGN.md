@@ -1376,6 +1376,11 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   "Wechseldatenträger" / "Wechseldatenträger – Fehlen melden" (`Device.Removable`) and "Jetzt prüfen"; current value; one chart
   per metric of the check (pairs like rx/tx and used/total share one) for 1 h … 1 y via `/series` + `/metrics`
   (fill levels with a forecast continue as a dashed line, see "Storage forecast"; not in a zoomed window);
+  the legend shows the last value and the average over the window shown (mean of the points; `NO_AVG`: none for ages,
+  running counters, totals and status codes), also on the chart tab; up to three averages (`MAX_AVG_LINES`) are drawn
+  as dotted lines, too (up to now; not for a steady value, whose line it would only cover);
+  where two charts fit side by side, a button gives one the full width and 400 px height (`.chart-panel.wide`;
+  remembered per metric in `localStorage` `pk95mon-wide`), also on the chart tab;
   charts here and on the device's chart tab zoom by dragging over them (mouse/pen, not touch), "+"/"−" or a
   double click; while zoomed the bar offers earlier/later (half a window), zoom out (double span), "Zurück"
   (zoom history, back to the preset) and "Zeitraum …" (from/to as dates); zoomed windows are not persisted
