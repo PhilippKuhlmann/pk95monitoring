@@ -9,6 +9,8 @@ const ICONS = {
 "rocket": "M15.59 14.37a6 6 0 01-5.84 7.38v-4.8m5.84-2.58a14.98 14.98 0 006.16-12.12A14.98 14.98 0 009.631 8.41m5.96 5.96a14.926 14.926 0 01-5.841 2.58m-.119-8.54a6 6 0 00-7.381 5.84h4.8m2.581-5.84a14.927 14.927 0 00-2.58 5.84m2.699 2.7c-.103.021-.207.041-.311.06a15.09 15.09 0 01-2.448-2.448 14.9 14.9 0 01.06-.312m-2.24 2.39a4.493 4.493 0 00-1.757 4.306 4.493 4.493 0 004.306-1.758M16.5 9a1.5 1.5 0 11-3 0 1.5 1.5 0 013 0z",
 "cog": "M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.324.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.24-.438.613-.431.992a6.759 6.759 0 010 .255c-.007.378.138.75.43.99l1.005.828c.424.35.534.954.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.57 6.57 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.28c-.09.543-.56.941-1.11.941h-2.594c-.55 0-1.02-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.992a6.932 6.932 0 010-.255c.007-.378-.138-.75-.43-.99l-1.004-.828a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.087.22-.128.332-.183.582-.495.644-.869l.214-1.281z M15 12a3 3 0 11-6 0 3 3 0 016 0z",
 "plus": "M12 4.5v15m7.5-7.5h-15",
+"enlarge": "M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15",
+"reduce": "M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25",
 "pencil": "M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10",
 "trash": "M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0",
 "play": "M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.348a1.125 1.125 0 010 1.971l-11.54 6.347a1.125 1.125 0 01-1.667-.985V5.653z",
@@ -4347,6 +4349,22 @@ function nearest(points, t) {
   return Math.abs(points[lo][0] - t) <= Math.abs(points[hi][0] - t) ? points[lo] : points[hi];
 }
 
+// avgOf is the average of a series over the window shown (null = none). Every point stands for the
+// same time, so gaps do not count. Ages, running counters, totals and codes have none.
+const NO_AVG = /\.(total|budget|pages|status|errors|crc_errors|media_errors|reallocated|uncorrectable)$|^disk\.pending$|[._]age$/;
+const avgOK = (name, unit) => unit === "1/s" || (!["d", "h", "s"].includes(unit) && !NO_AVG.test(name));
+function avgOf(x, unit) {
+  const v = x.trend || !avgOK(x.name, unit) ? [] : (x.points || []).map((p) => p[1]).filter(isNum);
+  return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+}
+// avgHTML is the average for the legend.
+function avgHTML(x, unit) {
+  const v = avgOf(x, unit);
+  return v === null ? "" : ` <span class="muted" title="Durchschnitt im gezeigten Zeitraum">Ø ${esc(fmtVal(v, unit))}</span>`;
+}
+// A chart with more averages than this shows them in the legend only: more lines would hide the values.
+const MAX_AVG_LINES = 3;
+
 // chartCls is the colour class of series i of a chart; a series with dash (a total next to the
 // used value) is a gray dashed line, a trend (forecast) an amber dashed one.
 const chartCls = (list, i) => (list[i] && list[i].trend ? "st" : list[i] && list[i].dash ? "sd" : `s${i % N_COLORS}`);
@@ -4358,7 +4376,7 @@ const chartCls = (list, i) => (list[i] && list[i].trend ? "st" : list[i] && list
 // "+" zooms in around the selected point. thr {warn, crit, below, h} draws the limits of a threshold
 // as lines with the bands beyond them shaded (threshold preview); h overrides the height.
 function drawChart(box, list, unit, from, to, step, nowAt, win, thr) {
-  const W = Math.max(280, Math.round(box.clientWidth || 600)), H = thr && thr.h ? thr.h : W < 520 ? 190 : 230;
+  const W = Math.max(280, Math.round(box.clientWidth || 600)), H = thr && thr.h ? thr.h : box.closest(".chart-panel.wide") ? 400 : W < 520 ? 190 : 230;
   const PL = 62, PR = 12, PT = 10, PB = 24;
   const iw = W - PL - PR, ih = H - PT - PB;
   const pts = list.map((s) => (s.points || []).filter((p) => p && isNum(p[0])).sort((a, b) => a[0] - b[0]));
@@ -4431,6 +4449,12 @@ function drawChart(box, list, unit, from, to, step, nowAt, win, thr) {
     });
   });
   if (clip) s += "</g>";
+  // the averages as dotted lines up to now, not in the threshold preview (it has the lines of the limits)
+  const avgs = thr ? [] : list.map((x, i) => [avgOf(x, unit), i]).filter(([v]) => v !== null);
+  if (avgs.length <= MAX_AVG_LINES) avgs.forEach(([v, i]) => {
+    if (!pts[i].some((p) => isNum(p[1]) && Math.abs(Y(p[1]) - Y(v)) > 2)) return; // a steady value: the line would only lie on it
+    const y = f1(Y(v)); s += `<line class="avl ${chartCls(list, i)}" x1="${PL}" x2="${f1(X(isNum(nowAt) ? Math.min(to, nowAt) : to))}" y1="${y}" y2="${y}"/>`;
+  });
   box.dataset.cut = capped ? y1 : "";
   s += `<rect class="zsel" data-zsel x="0" y="${PT}" width="0" height="${ih}" visibility="hidden"/><line class="xh" data-xh x1="-10" x2="-10" y1="${PT}" y2="${PT + ih}" visibility="hidden"/><g data-dots${clip ? ` clip-path="url(#${clip})"` : ""}></g></svg><div class="chart-tip" hidden></div>`;
   box.innerHTML = s;
@@ -4515,6 +4539,29 @@ function drawChart(box, list, unit, from, to, step, nowAt, win, thr) {
   };
   box.onfocus = () => show(cur ?? to);
   box.onblur = hide;
+}
+
+// ---------- charts over the full width ----------
+// Where two charts fit side by side, each has a button that gives it the full width and more height.
+// The choice is remembered per metric (its first name), so the next switch port opens the same way.
+const CHART_MIN_W = 540; // the column width of .charts in style.css
+const wideCharts = () => { try { const l = JSON.parse(lsGet("pk95mon-wide") || "[]"); return Array.isArray(l) ? l : []; } catch (e) { return []; } };
+const canWiden = (charts, n) => n > 1 && charts.clientWidth >= 2 * CHART_MIN_W + (parseFloat(getComputedStyle(charts).columnGap) || 0);
+// chartPanelHTML is one chart panel: title, metric names, the button (can: see canWiden), legend, chart box.
+function chartPanelHTML({ title, names, legend, aria, i, can }) {
+  const wide = can && wideCharts().includes(names[0]), l = wide ? "Verkleinern" : "Auf volle Breite vergrößern";
+  return `<div class="panel chart-panel${wide ? " wide" : ""}"><div class="panel-head"><div class="panel-title">${esc(title)}</div><div class="flex"><span class="muted small mono">${esc(names.join(" · "))}</span>${can ? `<button class="ib sm-ib" type="button" data-wide="${esc(names[0])}" title="${l}" aria-label="${esc(`${title}: ${l}`)}">${icon(wide ? "reduce" : "enlarge")}</button>` : ""}</div></div>${legend}
+        <div class="chart-box" tabindex="0" role="img" aria-label="${esc(aria)}" data-chart="${i}"></div></div>`;
+}
+// bindWide binds the buttons; redraw draws all charts again.
+function bindWide(charts, redraw) {
+  qsa("[data-wide]", charts).forEach((b) => b.onclick = () => {
+    const k = b.dataset.wide, l = wideCharts();
+    lsSet("pk95mon-wide", JSON.stringify(l.includes(k) ? l.filter((x) => x !== k) : [...l, k]));
+    redraw();
+    const n = qs(`[data-wide="${CSS.escape(k)}"]`, charts);
+    if (n) { n.focus({ preventScroll: true }); n.closest(".chart-panel").scrollIntoView({ block: "nearest" }); }
+  });
 }
 
 // ---------- chart time window: a preset range ending now, or a window of the user's own ----------
@@ -4629,14 +4676,16 @@ async function chartsTab(box, dv, st, alive, att = []) {
     qs("[data-ch-info]", box).textContent = `${fmtTime(from, true)} bis ${fmtTime(to, true)}${cache.step ? ` · ein Punkt je ${fmtUptime(cache.step)}` : ""}`;
     if (!by.length) { charts.innerHTML = empty("Keine Daten im Zeitraum", "", "", "chart"); return; }
     const lbl = (x) => x.label || x.instance || metricLabel(x.name);
+    const can = canWiden(charts, by.length);
     charts.innerHTML = by.map(([k, list], gi) => {
       const [n, unit] = k.split("|");
       list.sort((a, b) => (a.label !== undefined) - (b.label !== undefined) || String(lbl(a)).localeCompare(String(lbl(b)), "de", { numeric: true }));
       const last = (x) => { for (let i = (x.points || []).length - 1; i >= 0; i--) if (isNum(x.points[i][1])) return x.points[i][1]; return null; };
-      const legend = list.length > 1 || list[0].instance || list[0].label ? `<div class="legend">${list.map((x, i) => `<span><i class="sw s${i % N_COLORS}"></i>${esc(lbl(x))} <b>${esc(fmtVal(last(x), unit))}</b></span>`).join("")}</div>` : `<div class="legend"><span>zuletzt <b>${esc(fmtVal(last(list[0]), unit))}</b></span></div>`;
-      return `<div class="panel chart-panel"><div class="panel-head"><div class="panel-title">${esc(metricLabel(n))}</div><span class="muted small mono">${esc(n)}</span></div>${legend}
-        <div class="chart-box" tabindex="0" role="img" aria-label="${esc(`Diagramm ${metricLabel(n)}, ${list.length} ${list.length === 1 ? "Reihe" : "Reihen"} – mit den Pfeiltasten durch die Werte gehen, mit + und − zoomen`)}" data-chart="${gi}"></div></div>`;
+      const legend = list.length > 1 || list[0].instance || list[0].label ? `<div class="legend">${list.map((x, i) => `<span><i class="sw s${i % N_COLORS}"></i>${esc(lbl(x))} <b>${esc(fmtVal(last(x), unit))}</b>${avgHTML(x, unit)}</span>`).join("")}</div>` : `<div class="legend"><span>zuletzt <b>${esc(fmtVal(last(list[0]), unit))}</b>${avgHTML(list[0], unit)}</span></div>`;
+      return chartPanelHTML({ title: metricLabel(n), names: [n], legend, i: gi, can,
+        aria: `Diagramm ${metricLabel(n)}, ${list.length} ${list.length === 1 ? "Reihe" : "Reihen"} – mit den Pfeiltasten durch die Werte gehen, mit + und − zoomen` });
     }).join("");
+    bindWide(charts, drawCharts);
     qsa("[data-chart]", charts).forEach((cb) => { const [k, list] = by[+cb.dataset.chart]; drawChart(cb, list, k.split("|")[1], from, to, cache.step, undefined, win); });
   };
   const load = async () => {
@@ -5149,12 +5198,14 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
         d.to = Math.max(d.to, to + ext);
       });
     });
+    const can = canWiden(charts, defs.length);
     charts.innerHTML = defs.map((d, i) => {
-      const legend = d.full.length > 1 ? `<div class="legend">${d.full.map((x, j) => `<span><i class="sw ${chartCls(d.full, j)}${x.dash ? " dash" : ""}"></i>${esc(x.label)} <b>${esc(x.trend ? fullIn({ metrics: (c.metrics || []).filter((m) => (m.i || "") === x.inst) }) : fmtVal(last(x), d.unit))}</b></span>`).join("")}</div>`
-        : `<div class="legend"><span>zuletzt <b>${esc(fmtVal(last(d.full[0]), d.unit))}</b></span></div>`;
-      return `<div class="panel chart-panel"><div class="panel-head"><div class="panel-title">${esc(d.title)}</div><span class="muted small mono">${esc(d.names.join(" · "))}</span></div>${legend}
-        <div class="chart-box" tabindex="0" role="img" aria-label="${esc(`Diagramm ${d.title}, ${d.full.length} ${d.full.length === 1 ? "Reihe" : "Reihen"} – mit den Pfeiltasten durch die Werte gehen, mit + und − zoomen`)}" data-chart="${i}"></div></div>`;
+      const legend = d.full.length > 1 ? `<div class="legend">${d.full.map((x, j) => `<span><i class="sw ${chartCls(d.full, j)}${x.dash ? " dash" : ""}"></i>${esc(x.label)} <b>${esc(x.trend ? fullIn({ metrics: (c.metrics || []).filter((m) => (m.i || "") === x.inst) }) : fmtVal(last(x), d.unit))}</b>${avgHTML(x, d.unit)}</span>`).join("")}</div>`
+        : `<div class="legend"><span>zuletzt <b>${esc(fmtVal(last(d.full[0]), d.unit))}</b>${avgHTML(d.full[0], d.unit)}</span></div>`;
+      return chartPanelHTML({ title: d.title, names: d.names, legend, i, can,
+        aria: `Diagramm ${d.title}, ${d.full.length} ${d.full.length === 1 ? "Reihe" : "Reihen"} – mit den Pfeiltasten durch die Werte gehen, mit + und − zoomen` });
     }).join("");
+    bindWide(charts, drawCharts);
     qsa("[data-chart]", charts).forEach((cb) => { const d = defs[+cb.dataset.chart]; drawChart(cb, d.full, d.unit, from, d.to, step, to, win); });
   };
   const loadCharts = async () => {

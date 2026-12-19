@@ -61,6 +61,10 @@
   letzten 30 Tage, angekündigte Wartung und ein Hinweis bei Störungen, ohne Gerätenamen oder Details.
 - **Verlauf:** Diagramme bis zu einem Jahr (Rohwerte 2 Tage, 5-Minuten-Werte 35 Tage, Stundenwerte 400 Tage).
   Ereignisse bleiben 180 Tage, beendete Alarme 400 Tage; alles einstellbar unter *Einstellungen → Allgemein*.
+  Neben dem letzten Wert steht der Durchschnitt (Ø) des gezeigten Zeitraums, auch nach dem Hineinzoomen;
+  bei bis zu drei Messreihen ist er zusätzlich als gepunktete Linie eingezeichnet.
+  Stehen zwei Diagramme nebeneinander, vergrößert der Knopf oben rechts eines auf die volle Breite (wird je
+  Messwert im Browser gemerkt).
   Zum Hineinzoomen im Diagramm mit der Maus einen Ausschnitt markieren (Doppelklick oder „Herauszoomen“
   vergrößert wieder, „Zurück“ geht Schritt für Schritt zurück, die Pfeile blättern früher/später);
   „Zeitraum …“ zeigt ein Fenster mit selbst gewählter Uhrzeit von–bis. Auf der Tastatur: `+` und `−`
