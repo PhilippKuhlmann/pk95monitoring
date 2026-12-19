@@ -77,18 +77,26 @@ func (s *Server) getDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	alerts = mergeAlerts(open, alerts)
-	out := map[string]any{"device": redactDevice(d), "status": s.C.Status(id), "alerts": alertList(alerts),
+	admin := currentUser(r).Role == store.RoleAdmin
+	view := func(d model.Device) deviceOut {
+		if out := redactDevice(d); admin {
+			return out
+		} else {
+			return out.withoutAccess()
+		}
+	}
+	out := map[string]any{"device": view(d), "status": s.C.Status(id), "alerts": alertList(alerts),
 		"windows": s.C.DeviceWindows(id)}
 	if d.Type != model.TypeAgent {
 		list := []attachedOut{}
 		for _, a := range kids {
-			list = append(list, attachedOut{Device: redactDevice(a), Status: s.C.Status(a.ID)})
+			list = append(list, attachedOut{Device: view(a), Status: s.C.Status(a.ID)})
 		}
 		out["attached"] = list
 	}
 	if p, err := s.C.Device(d.ParentID); d.ParentID != "" && err == nil && p.Type != model.TypeAgent {
 		out["parent"] = parentOut{ID: p.ID, Name: p.Name, Type: p.Type}
-	} else {
+	} else if admin {
 		out["suggest"] = s.C.Suggest(id)
 	}
 	writeJSON(w, http.StatusOK, out)

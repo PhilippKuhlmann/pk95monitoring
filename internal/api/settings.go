@@ -15,7 +15,13 @@ import (
 )
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, redactSettings(s.C.Settings()))
+	out := redactSettings(s.C.Settings())
+	if currentUser(r).Role != store.RoleAdmin {
+		// what the pages explain with it (limits of a check, systems without update monitoring)
+		writeJSON(w, http.StatusOK, map[string]any{"thresholds": out.Thresholds, "threshold_profiles": out.Profiles, "defaults": out.Defaults, "updates": out.Updates})
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {

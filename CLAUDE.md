@@ -14,6 +14,8 @@ Architecture, keys, metrics and the REST contract: `DESIGN.md`. Shared types: `i
 - Public demo for the website: `.claude/launch.json` → `public-demo` (`PK95_DEMO=1`): read-only, nothing leaves the
   server. New routes are locked there until listed in `demoOpen` (`internal/api/demo.go`); every connection the server
   opens goes through `internal/netguard`; sample data only from example ranges or the Muster GmbH (192.168.10.0/24).
+- Roles: a new route is for administrators only until listed in `routeRole` (`internal/api/users.go`); buttons that change
+  something get their selector in `web/style.css` ("roles").
 - Agent cross-build: `GOOS=windows GOARCH=amd64 go build ./cmd/pk95agent` (must stay CGO-free)
 - Code is always English: identifiers, comments, file names, URL routes (`/devices`, `/alerts`,
   `/events`, `/agents`, `/settings`), JSON keys, log messages, commits. Only texts shown to end

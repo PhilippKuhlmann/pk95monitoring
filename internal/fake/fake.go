@@ -220,7 +220,7 @@ func createWindows(c *core.Core) {
 	}
 }
 
-// createBoards adds two dashboards on the first demo start.
+// createBoards adds three dashboards on the first demo start.
 func createBoards(c *core.Core) {
 	if list, err := c.Boards(); err != nil || len(list) > 0 {
 		return
@@ -245,6 +245,12 @@ func createBoards(c *core.Core) {
 			{Title: "Antwortzeiten", Kind: core.TileBar, Metric: "ping.rtt", X: 0, Y: 0, W: 10, H: 16},
 			{Title: "Empfangen je Gerät", Kind: core.TileDonut, Metric: "if.rx", Folders: []string{groupNet}, Group: core.GroupDevice, Agg: "sum", Stat: "avg", X: 10, Y: 0, W: 14, H: 16},
 			{Title: "Datenverkehr", Kind: core.TileLine, Metric: "if.rx", Folders: []string{groupNet}, Limit: 5, X: 0, Y: 16, W: 24, H: 16},
+		}},
+		{Name: "Störungen", Tiles: []core.Tile{
+			{Kind: core.TileStatus, Show: []string{"online", "offline", "ok", "warn", "crit"}, W: 24, H: 5},
+			{Kind: core.TileOutlook, Show: []string{"backups", "storage", "expiry", "updates"}, Y: 5, W: 24, H: 5},
+			{Kind: core.TileProblems, Show: []string{"offline", "crit", "warn"}, Y: 10, W: 24, H: 18},
+			{Kind: core.TileEvents, Show: []string{"info"}, Y: 28, W: 24, H: 14},
 		}},
 	} {
 		if _, errs, err := c.SaveBoard(b); err != nil || len(errs) > 0 {

@@ -57,7 +57,7 @@ func TestRouteAccess(t *testing.T) {
 		r.RemoteAddr = "203.0.113.6:1234"
 		r.Header.Set("X-PK95", "1")
 		switch rt.access {
-		case "token", "agent":
+		case "token", "agent", "screen":
 			r.AddCookie(&http.Cookie{Name: cookieName, Value: "good"})
 		case "session":
 			r.Header.Set("Authorization", "Bearer pk95_good")

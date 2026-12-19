@@ -79,14 +79,14 @@ func due(total int, rows []ExpiryRow) *OutlookDue {
 	return o
 }
 
-// storages counts the checks with a fill level (the ones a forecast is made for).
-func (c *Core) storages() int {
+// storages counts the checks with a fill level (the ones a forecast is made for); ids: see outlook.
+func (c *Core) storages(ids map[string]bool) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	n := 0
 	for id, d := range c.devices {
 		rt := c.rt[id]
-		if rt == nil || !d.Enabled {
+		if rt == nil || !d.Enabled || (ids != nil && !ids[id]) {
 			continue
 		}
 		for _, cs := range rt.st.Checks {
@@ -98,10 +98,11 @@ func (c *Core) storages() int {
 	return n
 }
 
-// outlook collects the fields.
-func (c *Core) outlook() Outlook {
+// outlook collects the fields for the devices ids (nil = all).
+func (c *Core) outlook(ids map[string]bool) Outlook {
 	var o Outlook
-	if rows := c.Backups().Rows; len(rows) > 0 {
+	other := func(id string) bool { return ids != nil && !ids[id] }
+	if rows := slices.DeleteFunc(c.Backups().Rows, func(r BackupRow) bool { return other(r.DeviceID) }); len(rows) > 0 {
 		b := &OutlookBackups{Total: len(rows), State: model.StateOK}
 		for _, r := range rows {
 			live := !r.Acked && r.Mode == ""
@@ -121,14 +122,16 @@ func (c *Core) outlook() Outlook {
 	}
 	var storage, expiry []ExpiryRow
 	for _, r := range c.Expiry() {
-		if r.Kind == "storage" {
+		switch {
+		case other(r.DeviceID):
+		case r.Kind == "storage":
 			storage = append(storage, r)
-		} else {
+		default:
 			expiry = append(expiry, r)
 		}
 	}
-	o.Storage, o.Expiry = due(c.storages(), storage), due(len(expiry), expiry)
-	if rows := c.Updates(); len(rows) > 0 {
+	o.Storage, o.Expiry = due(c.storages(ids), storage), due(len(expiry), expiry)
+	if rows := slices.DeleteFunc(c.Updates(), func(r UpdateRow) bool { return other(r.DeviceID) }); len(rows) > 0 {
 		u := &OutlookUpdates{Total: len(rows), State: model.StateOK}
 		for _, r := range rows {
 			security := r.Security != nil && *r.Security > 0
