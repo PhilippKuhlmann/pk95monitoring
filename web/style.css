@@ -842,6 +842,9 @@ path.tv-slice { stroke: var(--panel); stroke-width: 0.8; }
 .tabs button .icon { width: 18px; height: 18px; }
 .tabs button:hover { color: var(--ink); }
 .tabs button[aria-selected="true"] { color: var(--accent-ink); border-bottom-color: var(--accent); }
+/* settings: all areas stay visible – without icons where they would not fit on one line, on phones on several lines */
+.set-tabs { flex-wrap: wrap; overflow: visible; }
+@media (max-width: 1240px) { .set-tabs button { padding-left: 8px; padding-right: 8px; } .set-tabs button .icon { display: none; } }
 .ck-summary { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin: 12px 12px 0; padding: 0 4px; font-size: 14px; color: var(--ink-2); }
 .dv-notes { white-space: pre-line; }
 .ck-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr)); align-items: start; }
