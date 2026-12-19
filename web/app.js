@@ -5184,7 +5184,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
       ["Letzte Prüfung", data.status && data.status.last_poll ? `${fmtTime(data.status.last_poll, true)} (${fmtAgo(data.status.last_poll)})` : "—"],
     ];
     factsBox.innerHTML = `<div class="panel-head"><div class="panel-title">Werte und Details</div></div>
-      <table class="kv ckd-kv">${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>`;
+      <table class="kv">${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>`;
     drawEvents();
   };
 
@@ -5219,7 +5219,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
       if (e) rows.push([instLabel(x.n, x.i), e.t.disabled ? "aus" : thrText(e.t), e.src]);
     }
     thrBox.innerHTML = headH + (rows.length ? `<div class="table-wrap"><table class="ckd-thr"><thead><tr><th>Messwert</th><th>Grenze</th><th>Gilt aus</th></tr></thead><tbody>
-        ${rows.map(([n, t, s]) => `<tr><td>${esc(n)}</td><td>${esc(t)}</td><td class="muted small nowrap">${esc(s)}</td></tr>`).join("")}</tbody></table></div>`
+        ${rows.map(([n, t, s]) => `<tr><td>${esc(n)}</td><td>${esc(t)}</td><td class="muted small nowrap" data-l="Gilt aus">${esc(s)}</td></tr>`).join("")}</tbody></table></div>`
       : `<p class="muted small">${c && (c.metrics || []).length ? "Für die Werte dieses Checks gilt keine Grenze – der Zustand kommt vom Gerät selbst." : "Dieser Check hat keine Messwerte; der Zustand kommt vom Gerät selbst (z. B. Dienst läuft / gestoppt)."}</p>`) +
       (c && isQuiet(c) ? `<p class="t-sub" style="margin-top:8px">Nur Anzeige: Grenzen werden ausgewertet, lösen aber keinen Alarm aus.</p>` : "");
     drawExplain();
@@ -5714,7 +5714,7 @@ function runDialog(j, r) {
     : j.type === "proxmox" ? `<p class="muted small">Für diesen Lauf liegen die Aufgabenprotokolle noch nicht vor – sie werden nach und nach gelesen.</p>` : "";
   const d = openDialog(`<div class="dlg-head"><span class="dlg-ic ${r.state === "crit" ? "red" : ""}">${icon("archive")}</span>
       <div class="grow"><div class="dlg-title">${esc(j.name)}</div><p class="dlg-text">Lauf vom ${esc(fmtTime(r.start, true))} · ${esc(j.device)}${j.target ? ` → ${esc(j.target)}` : ""}</p></div>${statePill(r.state)}</div>
-    <div class="dlg-body"><table class="kv ckd-kv">${kv.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>${table}</div>
+    <div class="dlg-body"><table class="kv">${kv.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>${table}</div>
     <div class="dlg-foot"><a class="btn gray" href="${checkPath(j.device_id, j.check_key)}" data-go>Zum Check</a><button class="btn" type="button" data-close>Schließen</button></div>`, "wide");
   qs("[data-close]", d).onclick = () => d.close();
   qs("[data-go]", d).addEventListener("click", () => d.close());
