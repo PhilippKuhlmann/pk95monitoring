@@ -450,13 +450,14 @@ function toast(text, kind = "ok") {
 const toastErr = (e) => { if (!e.demo) toast(e.message || String(e), "error"); }; // api() already showed the demo's refusal
 
 // ---------- dialogs ----------
+// A click beside a dialog does not close it (input would be lost), so every dialog needs its own
+// button for that; Esc works as well.
 function openDialog(html, cls = "") {
   const d = document.createElement("dialog");
   d.className = cls;
   d.innerHTML = html;
   document.body.appendChild(d);
   d.addEventListener("close", () => setTimeout(() => d.remove(), 0));
-  d.addEventListener("click", (e) => { if (e.target === d && !d.dataset.busy) d.close(); });
   d.showModal();
   return d;
 }
@@ -562,7 +563,7 @@ function formDialog({ title, text, ic = "pencil", tone = "", fields, submit, but
   form.onsubmit = async (e) => {
     e.preventDefault();
     const btn = qs('button[type="submit"]', d);
-    btn.disabled = true; d.dataset.busy = "1";
+    btn.disabled = true;
     const old = btn.innerHTML;
     btn.innerHTML = `<span class="spinner"></span> ${esc(button)}`;
     try {
@@ -570,7 +571,7 @@ function formDialog({ title, text, ic = "pencil", tone = "", fields, submit, but
       const r = await submit(formValues(form), d);
       if (r !== false) d.close();
     } catch (err) { showErrors(d, err); }
-    finally { btn.disabled = false; btn.innerHTML = old; delete d.dataset.busy; }
+    finally { btn.disabled = false; btn.innerHTML = old; }
   };
   const first = qs("input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, textarea", d);
   if (first) first.focus();
@@ -4013,14 +4014,14 @@ function thresholdEditor(box, rows, effective, fallbackText, { device = "", prof
       }
       if (!save) { list = next; draw(); d.close(); return; }
       const btn = qs('button[type="submit"]', d);
-      btn.disabled = true; d.dataset.busy = "1";
+      btn.disabled = true;
       btn.innerHTML = `<span class="spinner"></span> ${button}`;
       try {
         list = copy(await save(next));
         draw();
         d.close();
         toast(add ? "Schwellwert hinzugefügt." : "Schwellwert gespeichert.");
-      } catch (err) { showErrors(d, err); } finally { btn.disabled = false; btn.textContent = button; delete d.dataset.busy; }
+      } catch (err) { showErrors(d, err); } finally { btn.disabled = false; btn.textContent = button; }
     };
     if (add) { const b = qs(".ss-btn", d); if (b) b.click(); } // choose the metric first
   };
