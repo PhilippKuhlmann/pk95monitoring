@@ -180,6 +180,7 @@ type settingsOut struct {
 	Agent      core.AgentSettings      `json:"agent"`
 	Report     core.ReportSettings     `json:"report"`
 	Updates    core.UpdateSettings     `json:"updates"`
+	Sessions   core.SessionSettings    `json:"sessions"`
 }
 
 func redactSettings(s core.Settings) settingsOut {
@@ -197,6 +198,7 @@ func redactSettings(s core.Settings) settingsOut {
 		Agent:      s.Agent,
 		Report:     s.Report,
 		Updates:    s.Updates,
+		Sessions:   s.Sessions,
 	}
 }
 
@@ -237,6 +239,11 @@ func mergeSettings(cur core.Settings, body []byte) (core.Settings, error) {
 			return cur, fmt.Errorf("threshold_profiles: %w", err)
 		}
 		cur.Profiles = ps
+	}
+	if raw, ok := present("sessions"); ok {
+		if err := json.Unmarshal(raw, &cur.Sessions); err != nil {
+			return cur, fmt.Errorf("sessions: %w", err)
+		}
 	}
 	if raw, ok := present("central"); ok {
 		if err := json.Unmarshal(raw, &cur.Central); err != nil {

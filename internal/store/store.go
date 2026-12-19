@@ -157,6 +157,11 @@ ALTER TABLE alerts ADD COLUMN metrics TEXT NOT NULL DEFAULT '';
 	`
 ALTER TABLE alerts ADD COLUMN counters TEXT NOT NULL DEFAULT '';
 `,
+	// last use of a session (sign-out after inactivity)
+	`
+ALTER TABLE sessions ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0;
+UPDATE sessions SET last_seen = created_at;
+`,
 }
 
 // ErrNotFound is returned when an object does not exist.
@@ -389,22 +394,71 @@ func hashToken(token string) string {
 // password; the session ends when that passkey is removed (and cannot start once it is gone).
 func (s *Store) CreateSession(token string, userID, passkeyID int64, ttl time.Duration) error {
 	now := time.Now()
-	_, err := s.db.Exec("INSERT INTO sessions (token_hash, user_id, passkey_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
-		hashToken(token), userID, sql.NullInt64{Int64: passkeyID, Valid: passkeyID != 0}, now.Unix(), now.Add(ttl).Unix())
+	_, err := s.db.Exec("INSERT INTO sessions (token_hash, user_id, passkey_id, created_at, expires_at, last_seen) VALUES (?, ?, ?, ?, ?, ?)",
+		hashToken(token), userID, sql.NullInt64{Int64: passkeyID, Valid: passkeyID != 0}, now.Unix(), now.Add(ttl).Unix(), now.Unix())
 	return err
 }
 
-// SessionUser returns the user of a valid session.
-func (s *Store) SessionUser(token string) (User, error) {
-	var id int64
-	err := s.db.QueryRow("SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?", hashToken(token), time.Now().Unix()).Scan(&id)
+// SessionLimits end a session after Idle without use and at the latest Max after sign-in
+// (0: no limit of that kind).
+type SessionLimits struct{ Idle, Max time.Duration }
+
+// valid is the condition (with its arguments) of a session that has not ended at now.
+func (lim SessionLimits) valid(now int64) (string, []any) {
+	q, args := "expires_at > ?", []any{now}
+	if lim.Max > 0 {
+		q += " AND created_at > ?"
+		args = append(args, now-int64(lim.Max.Seconds()))
+	}
+	if lim.Idle > 0 {
+		q += " AND last_seen > ?"
+		args = append(args, now-int64(lim.Idle.Seconds()))
+	}
+	return q, args
+}
+
+// Session is a valid session: its user and how long it still lasts.
+type Session struct {
+	User User
+	Left int64 // seconds until it ends unless it is used
+	Max  bool  // Left is bound by the maximum duration: using the session does not renew it
+}
+
+// Session returns a valid session.
+func (s *Store) Session(token string, lim SessionLimits) (Session, error) {
+	now := time.Now().Unix()
+	q, args := lim.valid(now)
+	var id, created, end, seen int64
+	err := s.db.QueryRow("SELECT user_id, created_at, expires_at, last_seen FROM sessions WHERE token_hash = ? AND "+q,
+		append([]any{hashToken(token)}, args...)...).Scan(&id, &created, &end, &seen)
 	if errors.Is(err, sql.ErrNoRows) {
-		return User{}, ErrNotFound
+		return Session{}, ErrNotFound
 	}
 	if err != nil {
-		return User{}, err
+		return Session{}, err
 	}
-	return s.UserByID(id)
+	u, err := s.UserByID(id)
+	if err != nil {
+		return Session{}, err
+	}
+	if lim.Max > 0 {
+		end = min(end, created+int64(lim.Max.Seconds()))
+	}
+	ss := Session{User: u, Left: end - now, Max: true}
+	if idle := seen + int64(lim.Idle.Seconds()) - now; lim.Idle > 0 && idle < ss.Left {
+		ss.Left, ss.Max = idle, false
+	}
+	return ss, nil
+}
+
+// TouchSession notes that a session was used (a write at most every 15 seconds). One that has
+// ended under lim is not renewed: it must never come back.
+func (s *Store) TouchSession(token string, lim SessionLimits) error {
+	now := time.Now().Unix()
+	q, args := lim.valid(now)
+	_, err := s.db.Exec("UPDATE sessions SET last_seen = ? WHERE token_hash = ? AND last_seen < ? AND "+q,
+		append([]any{now, hashToken(token), now - 15}, args...)...)
+	return err
 }
 
 // DeleteSession ends a session.
@@ -413,9 +467,10 @@ func (s *Store) DeleteSession(token string) error {
 	return err
 }
 
-// PruneSessions removes expired sessions.
-func (s *Store) PruneSessions() error {
-	_, err := s.db.Exec("DELETE FROM sessions WHERE expires_at <= ?", time.Now().Unix())
+// PruneSessions removes the sessions that have ended under lim.
+func (s *Store) PruneSessions(lim SessionLimits) error {
+	q, args := lim.valid(time.Now().Unix())
+	_, err := s.db.Exec("DELETE FROM sessions WHERE NOT ("+q+")", args...)
 	return err
 }
 

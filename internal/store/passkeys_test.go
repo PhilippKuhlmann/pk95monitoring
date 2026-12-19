@@ -70,7 +70,7 @@ func TestPasskeys(t *testing.T) {
 		t.Fatalf("%+v %v", old, err)
 	}
 	for tok, want := range map[string]bool{"current": true, "lost": false, "password": true} {
-		if _, err := s.SessionUser(tok); (err == nil) != want {
+		if _, err := s.Session(tok, SessionLimits{}); (err == nil) != want {
 			t.Errorf("session %s: %v", tok, err)
 		}
 	}

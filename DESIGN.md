@@ -834,6 +834,11 @@ run automatically on start), plus:
 - `agent_tokens(device_id PK, token_hash UNIQUE, created)`
 - `passkeys(id PK, user_id, name, rp_id, credential_id UNIQUE, data, sign_count, created, last_used)` – `data` = credential
   record of the library (JSON, public key only); `users.passkey_handle`, `sessions.passkey_id` (all migration 5)
+- `sessions(token_hash PK, user_id, created_at, expires_at, last_seen, passkey_id)` (`last_seen`: migration 8). A session
+  ends after `sessions.idle_minutes` without use and `sessions.max_hours` after sign-in (settings; defaults 60 and 12,
+  0 = never), at the latest after 400 days (`expires_at`, like the cookie). `store.SessionLimits.valid` is the one
+  condition for checking, renewing and pruning, so a session that has ended is never renewed; saving other limits
+  first removes what has ended under the old ones.
 
 Query picks the source by range: ≤ 48 h raw, ≤ 35 d 5-min rollups, else hourly, and buckets
 into the requested step (avg/min/max per bucket).
@@ -859,7 +864,10 @@ entered again. CSP: `default-src 'self'; img-src 'self' data:; style-src 'self' 
 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`.
 
 Public:
-- `GET /api/session` → `{setup, version, instance, passkeys, user?, demo?: {username, password}}` (`demo` only in the public demo; `passkeys`: there is at least one; `user` only with a valid session)
+- `GET /api/session` → `{setup, version, instance, passkeys, user?, session?: {left, max, idle_minutes}, demo?: {username, password}}` (`demo` only in the public demo; `passkeys`: there is at least one; `user` and `session` only with a valid session; `left`: seconds until it ends unless it is used, `max`: use does not renew it)
+- A request counts as use of the session when it changes something or carries `X-PK95-Active: 1`. `web/app.js` sends
+  that header within a minute after a click, key or scroll, so pages refreshing themselves do not keep a session
+  alive. It asks `/api/session` every 30 s, warns 2 minutes before the end and then shows the login page in place.
 - `POST /api/login {username, password}` → `{user}` (rate limited: 10 failures / 15 min per client and per
   account + client, a try counts before the password is checked; failures of an account from all addresses only
   slow its sign-ins down by 2 s, so nobody can lock the owner out; clients are IPv4 addresses or IPv6 /64 networks,
@@ -1044,7 +1052,7 @@ Authenticated:
   time) also `{page, pages, total, keep_days}`, `keep_days` being the retention
 - `GET /api/agents[?device=<id>&node=<node>]` → `{enroll_key, server_url, fingerprint, version, auto_update, linux_cmd, windows_cmd, binaries:[{os, arch, file, size, sha256, available}], agents:[DeviceRow]}` (`linux_cmd`/`windows_cmd` empty when the binary is missing; see Agent → one-liners; with `device` the commands include `--device <id> [--node <node>]`, 404 for an unknown device, 400 for an agent; `agents` = all agent devices incl. attached ones)
 - `POST /api/agents/key` → `{enroll_key}` (rotate)
-- `GET /api/settings` → `{general:{instance, public_url, retention_raw_days, retention_5m_days, retention_1h_days, retention_event_days, retention_alert_days, renotify_hours, notify_delay_min}, notify: notify.Settings (redacted), thresholds:[Threshold], threshold_profiles:[{id, name, thresholds:[Threshold]}], defaults:[Threshold], central:{enabled, url, has_token, interval}, agent:{auto_update, windows_services:[string], linux_services:[string], event_rules:[EventRule], event_ignore:[EventIgnore]}, updates:{windows, linux, proxmox}}` (`updates`, default all true: whose OS update checks are monitored – `UpdateSettings.watches`; a source that is off has its `updates` / `pve:updates:<node>` checks dropped on ingest, saving drops the current ones and ends their alerts without notification, and `AgentReply.skip_updates` stops the search on the agent; firmware checks are not affected; service lists: names or patterns, ≤ 200 entries of ≤ 256 characters, never `null`; `event_rules` holds only changed built-in and own central rules – the UI edits them through `/api/eventlog`)
+- `GET /api/settings` → `{general:{instance, public_url, retention_raw_days, retention_5m_days, retention_1h_days, retention_event_days, retention_alert_days, renotify_hours, notify_delay_min}, notify: notify.Settings (redacted), thresholds:[Threshold], threshold_profiles:[{id, name, thresholds:[Threshold]}], defaults:[Threshold], central:{enabled, url, has_token, interval}, agent:{auto_update, windows_services:[string], linux_services:[string], event_rules:[EventRule], event_ignore:[EventIgnore]}, updates:{windows, linux, proxmox}, sessions:{idle_minutes, max_hours}}` (`sessions`: 0 = never, else 5–1440 minutes and 1–720 hours, the idle time shorter than the maximum; `updates`, default all true: whose OS update checks are monitored – `UpdateSettings.watches`; a source that is off has its `updates` / `pve:updates:<node>` checks dropped on ingest, saving drops the current ones and ends their alerts without notification, and `AgentReply.skip_updates` stops the search on the agent; firmware checks are not affected; service lists: names or patterns, ≤ 200 entries of ≤ 256 characters, never `null`; `event_rules` holds only changed built-in and own central rules – the UI edits them through `/api/eventlog`)
 - `PUT /api/settings` (same shape; missing sections unchanged) → same as GET. `threshold_profiles` replaces the whole
   list: a profile without `id` gets one, names are required, unique (case-insensitive) and ≤ 60 characters (errors
   `threshold_profiles.N.name`, `threshold_profiles.N.thresholds.M.field`), at most 50; devices of a removed profile

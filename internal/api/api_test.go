@@ -244,12 +244,14 @@ func TestServerURL(t *testing.T) {
 // stubAuth is a session and API token store for the middleware tests.
 type stubAuth struct{}
 
-func (stubAuth) SessionUser(token string) (store.User, error) {
+func (stubAuth) Session(token string, _ store.SessionLimits) (store.Session, error) {
 	if token == "good" {
-		return store.User{ID: 1, Username: "admin"}, nil
+		return store.Session{User: store.User{ID: 1, Username: "admin"}}, nil
 	}
-	return store.User{}, store.ErrNotFound
+	return store.Session{}, store.ErrNotFound
 }
+
+func (stubAuth) TouchSession(string, store.SessionLimits) error { return nil }
 
 func (stubAuth) AgentDevice(token string) (string, error) {
 	if token == "agent-good" {
@@ -266,7 +268,7 @@ func (stubAuth) CheckAPIToken(plain string) (store.APIToken, error) {
 }
 
 func testServer() *Server {
-	return &Server{auths: stubAuth{}, mux: http.NewServeMux(), fails: map[string][]time.Time{}, hits: map[string]*window{}}
+	return &Server{C: &core.Core{}, auths: stubAuth{}, mux: http.NewServeMux(), fails: map[string][]time.Time{}, hits: map[string]*window{}}
 }
 
 func errorOf(t *testing.T, rec *httptest.ResponseRecorder) string {
