@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNewerVersion(t *testing.T) {
@@ -102,6 +103,132 @@ func TestSelfUpdate(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(eventTitleList(t, e), "|"), "Version 1.3.0 verfügbar") {
 		t.Fatal("no 'available' event")
+	}
+}
+
+func TestAutoUpdate(t *testing.T) {
+	dir := t.TempDir()
+	e := newEnv(t, Options{DataDir: dir}) // version 1.2.0
+	upd := filepath.Join(dir, "update")
+	write := func(name, s string) {
+		t.Helper()
+		if err := os.MkdirAll(upd, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(upd, name), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	take := func() bool { // the helper takes the request
+		return os.Remove(filepath.Join(upd, "request.json")) == nil
+	}
+	tick := func() { e.c.updateTick(context.Background()); e.c.running.Wait() }
+	daily := AutoUpdatePlan{Enabled: true, Weekdays: []int{0, 1, 2, 3, 4, 5, 6}, Time: "4:00"}
+	begin := e.clk.Now().Local()
+	at := func(days, h, m int) { // local time, days after the start
+		d := begin.AddDate(0, 0, days)
+		e.clk.Add(time.Date(d.Year(), d.Month(), d.Day(), h, m, 0, 0, time.Local).Sub(e.clk.Now()))
+	}
+	at(0, 4, 30)
+	fakeGitHub(t, "v1.3.0")
+	if a := e.c.Update().Auto; a.Enabled || a.Time != "04:00" || len(a.Weekdays) != 7 || a.Next != 0 {
+		t.Fatalf("default %+v", a)
+	}
+	if errs, _ := e.c.SetAutoUpdate(daily); errs["enabled"] == "" {
+		t.Fatal("accepted without helper")
+	}
+	write("helper.json", `{"version":1,"mode":"compose"}`)
+	if !e.c.Update().HelperOld {
+		t.Fatal("old helper not seen")
+	}
+	if errs, _ := e.c.SetAutoUpdate(AutoUpdatePlan{Enabled: true, Time: "25:00"}); errs["time"] == "" || errs["weekdays"] == "" {
+		t.Fatalf("errors %v", errs)
+	}
+	if errs, err := e.c.SetAutoUpdate(daily); len(errs) > 0 || err != nil {
+		t.Fatal(errs, err)
+	}
+	if tick(); take() {
+		t.Fatal("saving within the window started an update")
+	}
+	at(1, 3, 59)
+	if a := e.c.Update().Auto; a.Time != "04:00" || a.Next != e.clk.Now().Unix()+60 {
+		t.Fatalf("next %+v at %d", a, e.clk.Now().Unix())
+	}
+	if tick(); take() {
+		t.Fatal("too early")
+	}
+	// GitHub does not answer: again after half an hour
+	ok := GitHubAPI
+	GitHubAPI = "http://127.0.0.1:1"
+	at(1, 4, 0)
+	tick()
+	GitHubAPI = ok
+	at(1, 4, 10)
+	if tick(); take() {
+		t.Fatal("asked again too soon")
+	}
+	at(1, 4, 31)
+	if tick(); !take() {
+		t.Fatal("not requested")
+	}
+	write("status.json", fmt.Sprintf(`{"state":"failed","tag":"v1.3.0","finished":%d,"code":1}`, e.clk.Now().Unix()))
+	if tick(); take() {
+		t.Fatal("twice in one night")
+	}
+	// a failed download is tried again the next two nights, then no more
+	for _, day := range []int{2, 3} {
+		at(day, 4, 1)
+		if tick(); !take() {
+			t.Fatalf("day %d", day)
+		}
+	}
+	at(4, 4, 1)
+	if tick(); take() || !strings.Contains(e.c.Update().Auto.Note, "3-mal") {
+		t.Fatalf("after three tries: %+v", e.c.Update().Auto)
+	}
+	at(5, 4, 1)
+	tick()
+	if n := strings.Count(strings.Join(eventTitleList(t, e), "|"), "Version 1.3.0 nicht automatisch installiert"); n != 1 {
+		t.Fatalf("warnings %d", n)
+	}
+	// a version that did not start, and one without effect, are not tried again
+	fakeGitHub(t, "v1.4.0")
+	write("status.json", `{"state":"failed","tag":"v1.4.0","finished":50,"code":3}`)
+	at(6, 4, 1)
+	if tick(); take() || !strings.Contains(e.c.Update().Auto.Note, "nicht gestartet") {
+		t.Fatalf("rolled back: %+v", e.c.Update().Auto)
+	}
+	write("status.json", `{"state":"done","tag":"v1.4.0","finished":60}`)
+	at(7, 4, 1)
+	if tick(); take() || !strings.Contains(e.c.Update().Auto.Note, ":latest") {
+		t.Fatalf("no effect: %+v", e.c.Update().Auto)
+	}
+	// nothing new: no note
+	fakeGitHub(t, "v1.2.0")
+	at(8, 4, 1)
+	if tick(); take() || e.c.Update().Auto.Note != "" {
+		t.Fatalf("current: %+v", e.c.Update().Auto)
+	}
+	// GitHub silent for the whole window
+	GitHubAPI = "http://127.0.0.1:1"
+	at(9, 4, 1)
+	tick()
+	at(9, 7, 1)
+	if tick(); !strings.Contains(e.c.Update().Auto.Note, "GitHub") {
+		t.Fatalf("unreachable: %+v", e.c.Update().Auto)
+	}
+	// a helper that does not take the request, or never reports
+	os.Remove(filepath.Join(upd, "status.json"))
+	write("request.json", fmt.Sprintf(`{"tag":"v1.4.0","requested":%d}`, e.clk.Now().Unix()-3600))
+	fakeGitHub(t, "v1.4.0")
+	at(10, 4, 1)
+	if tick(); !strings.Contains(e.c.Update().Auto.Note, "reagiert nicht") {
+		t.Fatalf("silent helper: %+v", e.c.Update().Auto)
+	}
+	take()
+	write("status.json", `{"state":"running","tag":"v1.4.0","started":10}`)
+	if info := e.c.Update(); info.Phase != "failed" || !info.CanInstall {
+		t.Fatalf("lost run: %+v", info)
 	}
 }
 

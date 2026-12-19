@@ -146,7 +146,7 @@ docker compose pull && docker compose up -d
 ```
 
 Die Datenbank wird beim Start automatisch angepasst, die Agents aktualisieren sich selbst. Auf Wunsch geht es auch per
-Klick in der Oberfläche, siehe [Sicherung und Update](docs/installation.md#sicherung-und-update). Alle Versionen stehen
+Klick in der Oberfläche oder automatisch zu einer festen Zeit, siehe [Sicherung und Update](docs/installation.md#sicherung-und-update). Alle Versionen stehen
 unter [Releases](https://github.com/PhilippKuhlmann/pk95monitoring/releases).
 
 ## Dokumentation

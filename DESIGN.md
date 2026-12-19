@@ -1034,8 +1034,8 @@ Authenticated:
   fact "Voll voraussichtlich"), detail (issuer / registrar / "<usage> belegt · Zuwachs <rate> % pro Tag"), state, level
   (ok|warn|crit: the threshold verdict on `days` alone, not the state of the whole check), acked, mode, message}`.
 - `GET /api/update` → UpdateInfo `{current, latest, tag, available, notes, url, published, checked, error, auto_check,
-  helper, helper_mode, phase (requested|running|done|failed), phase_tag, started, finished, log, can_install, reason,
-  repo}`; `PUT /api/update {auto_check}`; `POST /api/update/check` (502 with the reason when GitHub fails);
+  helper, helper_mode, helper_old?, auto:{enabled, weekdays (0 = Sunday), time, next?, note?}, phase (requested|running|done|failed), phase_tag, started, finished, log, can_install, reason,
+  repo}`; `PUT /api/update {auto_check?, auto?:{enabled, weekdays, time}}` (422: enabled|weekdays|time); `POST /api/update/check` (502 with the reason when GitHub fails);
   `POST /api/update/install` (409 with the reason) → UpdateInfo.
 - `GET /api/notify/rules` → `{rules:[NotifyRuleView], channels:{mail, telegram, hook (switched on), mail_to}}`;
   NotifyRuleView = NotifyRule + `{matches (devices), quiet (German text, "" = none), quiet_now}`, by name.
@@ -1228,20 +1228,27 @@ A container cannot replace itself, so installing goes through the host helper `d
 - `sudo sh updater.sh install [CONTAINER]` (default pk95monitoring) reads the container's `/data` mount, compose
   working dir and service from `docker inspect`, copies itself to `/usr/local/lib/pk95monitoring/`, creates
   `<data>/update/` (owner of the volume, so uid 10001 can write) and the units `pk95mon-update-<container>.path`
-  (`PathExists=<data>/update/request.json`) and `.service` (oneshot, 30 min), and writes `helper.json`
+  (`PathExists=<data>/update/request.json`) and `.service` (oneshot, 60 min), and writes `helper.json`
   `{version, mode: update.sh|compose, installed}`. `uninstall` removes them.
 - "Installieren" (`POST /api/update/install`, only with helper, newer release, nothing running; never in the demo)
   writes `request.json` `{tag, requested}`. The helper removes it, validates the tag (`^v\d+\.\d+\.\d+$`), writes
   `status.json` `{state: running|done|failed, tag, started, finished, code}` and runs `./update.sh <tag>` in the compose
   dir when present (the production server builds from the repository), else `docker compose pull <service>` +
-  `up -d <service>` (image `:latest`); output in `update.log`. The helper runs as root but reads, writes and deletes in the update folder only
+  `up -d <service>` (image `:latest`). It then waits until the container is healthy (at most 10 min, or 3 restarts); in
+  compose mode a version that does not start is replaced by the previous image (`docker tag` + `up -d --pull never`,
+  code 3; 4 = that failed, too). `helper.json` version 2 stands for this, older helpers set `helper_old`. Output in `update.log`. The helper runs as root but reads, writes and deletes in the update folder only
   as the folder's owner (`setpriv --reuid --regid --clear-groups`, util-linux; `install` requires it): files there
   are written by the container, so links in it must not make root touch host files. The update output goes to a
   root-owned temp file and is copied into `update.log` as the owner.
 - The UI polls every 3 s, shows the phase (requested, running, failed with the end of `update.log`), waits through
   the restart and reloads in the new version. `updateTick` (30 s) reports a finished helper run once (key
   `<tag>/<finished>`): "Auf Version X aktualisiert", "Update auf X ohne Wirkung" (done, but the old version runs –
-  fixed image tag) or "Update auf X fehlgeschlagen".
+  fixed image tag) or "Update auf X fehlgeschlagen"; the last two are also sent as notifications.
+- **Automatic updates** (`core/autoupdate.go`, settings keys `update_auto`, `update_auto_run`; off by default, needs the
+  helper): at the planned time (weekdays + local time) `updateTick` asks GitHub and requests a newer version like
+  "Installieren". Without an answer it asks again every 30 min for 3 h. Saving the plan during that time does not start
+  an update. A version is left to the user after 3 failed runs, at once when it did not start (code ≥ 3) or had no
+  effect; the reason is `auto.note` and is sent once per version as a warning.
 - CI creates the GitHub release only after the image is on ghcr.io (`release` needs `image`).
 
 ## Demo mode

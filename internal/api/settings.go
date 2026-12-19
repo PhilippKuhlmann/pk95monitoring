@@ -215,17 +215,31 @@ func (s *Server) getUpdate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.C.Update())
 }
 
-// putUpdate turns the regular look for new versions on or off: {auto_check}.
+// putUpdate changes the regular look for new versions and the plan for automatic updates:
+// {auto_check?, auto?: {enabled, weekdays, time}}; what is missing stays.
 func (s *Server) putUpdate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		AutoCheck bool `json:"auto_check"`
+		AutoCheck *bool                `json:"auto_check"`
+		Auto      *core.AutoUpdatePlan `json:"auto"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
-	if err := s.C.SetUpdateAutoCheck(req.AutoCheck); err != nil {
-		fail(w, err)
-		return
+	if req.Auto != nil {
+		errs, err := s.C.SetAutoUpdate(*req.Auto)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if fieldErrs(w, errs) {
+			return
+		}
+	}
+	if req.AutoCheck != nil {
+		if err := s.C.SetUpdateAutoCheck(*req.AutoCheck); err != nil {
+			fail(w, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, s.C.Update())
 }

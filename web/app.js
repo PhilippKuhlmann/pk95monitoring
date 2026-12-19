@@ -7233,13 +7233,16 @@ function pickedTargets(dl) {
 }
 const targetSet = (x) => new Set([...(x.folders || []).map((f) => "f:" + f), ...(x.devices || []).map((id) => "d:" + id)]);
 
+// weekdayChips is the choice of weekdays (data-wd) for a field of type "html".
+const weekdayChips = (days) => `<span class="fl">Wochentage</span><div class="wd-chips">${WDAYS.map(([d, sh, l]) =>
+  `<label class="wd-chip" title="${l}"><input type="checkbox" data-wd value="${d}" ${(days || []).includes(d) ? "checked" : ""}><span>${sh}</span></label>`).join("")}</div><span class="err" hidden></span>`;
+const pickedWeekdays = (root) => qsa("[data-wd]:checked", root).map((x) => Number(x.value));
+
 // windowDialog creates (w = null) or edits a maintenance window.
 function windowDialog(w, devices, groups, done) {
   w = w || { enabled: true, repeat: "monthly", week: 2, weekdays: [2], offset: 0, day: 1, start: "22:00", minutes: 240, devices: [], folders: [], note: "" };
   const mmode = w.repeat === "monthly" && !w.week ? "day" : "week";
   const wd1 = (w.weekdays || [])[0] ?? 2;
-  const chips = `<span class="fl">Wochentage</span><div class="wd-chips">${WDAYS.map(([d, sh, l]) =>
-    `<label class="wd-chip" title="${l}"><input type="checkbox" data-wd value="${d}" ${(w.weekdays || []).includes(d) ? "checked" : ""}><span>${sh}</span></label>`).join("")}</div><span class="err" hidden></span>`;
   const targets = targetPicker(devices, groups, targetSet(w));
   const d = formDialog({
     title: w.id ? "Wartungsfenster bearbeiten" : "Neues Wartungsfenster", ic: "wrench", button: "Speichern",
@@ -7253,7 +7256,7 @@ function windowDialog(w, devices, groups, done) {
       { name: "week", label: "Woche", type: "select", value: w.week || 2, options: [[1, "1."], [2, "2."], [3, "3."], [4, "4."], [5, "letzter"]] },
       { name: "wday", label: "Wochentag", type: "select", value: wd1, options: WDAYS.map(([v, , l]) => [v, l]) },
       { name: "offset", label: "Versatz (Tage)", type: "number", min: -7, max: 14, value: w.offset || 0, hint: "z. B. 2 = Donnerstag nach dem Microsoft-Patchday (2. Dienstag)." },
-      { type: "html", name: "weekdays", wide: true, html: chips },
+      { type: "html", name: "weekdays", wide: true, html: weekdayChips(w.weekdays) },
       { name: "start", label: "Beginn", type: "time", value: w.start || "22:00" },
       { name: "hours", label: "Dauer (Std.)", type: "number", min: 0.25, max: 168, step: 0.25, value: (w.minutes || 240) / 60 },
       { type: "html", name: "targets", wide: true, html: targets },
@@ -7280,7 +7283,7 @@ function windowDialog(w, devices, groups, done) {
         ...pickedTargets(dl), weekdays: [],
       };
       if (v.repeat === "once") body.date = v.date;
-      if (v.repeat === "weekly") body.weekdays = qsa("[data-wd]:checked", dl).map((x) => Number(x.value));
+      if (v.repeat === "weekly") body.weekdays = pickedWeekdays(dl);
       if (v.repeat === "monthly") {
         if (v.mmode === "day") body.day = v.day;
         else Object.assign(body, { week: Number(v.week), weekdays: [Number(v.wday)], offset: v.offset });
@@ -7884,8 +7887,11 @@ async function updatePanel(box, alive) {
         <tr><td>Neueste Version</td><td>${i.latest ? `${esc(i.latest)} ${i.available ? pill("neu", "green", true) : pill("aktuell")}${i.published ? ` <span class="muted small">vom ${esc(fmtTime(i.published, true))}</span>` : ""}${/^https:\/\//.test(i.url || "") ? ` · <a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Versionshinweise</a>` : ""}` : '<span class="muted">noch nicht nachgesehen</span>'}</td></tr>
         <tr><td>Zuletzt nachgesehen</td><td>${i.checked ? esc(fmtTime(i.checked, true)) : "—"}${i.error ? `<div class="bad small">${esc(i.error)}</div>` : ""}</td></tr>
         <tr><td>Update-Helfer</td><td>${i.helper ? `${pill("eingerichtet", "green", true)} <span class="muted small">${i.helper_mode === "update.sh" ? "mit update.sh (baut aus dem Repository)" : "mit docker compose pull"}</span>` : pill("nicht eingerichtet")}</td></tr>
+        <tr><td>Automatisch</td><td>${i.auto.enabled ? `${pill("ein", "green", true)} <span class="muted small">nächstes Mal ${esc(fmtTime(i.auto.next, true))}</span>` : pill("aus")} <button class="link-btn small" type="button" data-upd-auto ${i.helper || i.auto.enabled ? "" : "disabled"}>${i.auto.enabled ? "ändern" : "einrichten"}</button>${i.helper || i.auto.enabled ? "" : ' <span class="muted small">braucht den Update-Helfer</span>'}</td></tr>
       </table>
       ${phase}
+      ${i.auto.note ? callout("yellow", "Letztes automatisches Update nicht ausgeführt", esc(i.auto.note)) : ""}
+      ${i.helper && i.helper_old ? callout("yellow", "Update-Helfer erneuern", `Der eingerichtete Helfer kehrt noch nicht zur bisherigen Version zurück, wenn eine neue nicht startet. Vor allem mit automatischen Updates einmalig auf dem Docker-Host ausführen (<code>pk95monitoring</code> = Name des Containers):${codeBlock(helperCmd)}`) : ""}
       <div class="flex mt">
         ${i.available ? `<button class="btn" type="button" data-upd-install ${i.can_install && !restarting ? "" : "disabled"}>${icon("download")} Version ${esc(i.latest)} installieren</button>` : ""}
         <button class="btn gray" type="button" data-upd-check ${busy || restarting ? "disabled" : ""}>${icon("refresh")} Nach Updates suchen</button>
@@ -7905,6 +7911,20 @@ async function updatePanel(box, alive) {
       await run(ib, async () => { info = await POST("/api/update/install"); draw(); poll(); }, "Update angefordert.");
     };
     qs("[data-upd-check]", box).onclick = (e) => run(e.currentTarget, async () => { info = await POST("/api/update/check"); draw(); }, "Nachgesehen.");
+    qs("[data-upd-auto]", box).onclick = () => formDialog({
+      title: "Automatische Updates", ic: "download",
+      text: "Zur gewählten Zeit installiert der Server eine neue Version von selbst. Er startet dabei neu und ist für etwa eine Minute nicht erreichbar; Agents liefern ihre Werte nach.",
+      fields: [
+        { name: "enabled", label: "Neue Versionen automatisch installieren", type: "checkbox", value: i.auto.enabled, wide: true },
+        { type: "html", name: "weekdays", wide: true, html: weekdayChips(i.auto.weekdays) },
+        { name: "time", label: "Uhrzeit", type: "time", value: i.auto.time, hint: "Am besten nachts. Ist GitHub nicht erreichbar, versucht es der Server bis zu 3 Stunden lang." },
+      ],
+      submit: async (v, dl) => {
+        info = await PUT("/api/update", { auto: { enabled: v.enabled, weekdays: pickedWeekdays(dl), time: v.time } });
+        toast(info.auto.enabled ? `Gespeichert – nächstes Mal ${fmtTime(info.auto.next, true)}.` : "Automatische Updates sind aus.");
+        draw();
+      },
+    });
     qs('[name="auto_check"]', box).onchange = (e) => run(null, async () => { info = await PUT("/api/update", { auto_check: e.target.checked }); }, "Gespeichert.");
   };
   // poll follows a running update through the restart into the new version.
