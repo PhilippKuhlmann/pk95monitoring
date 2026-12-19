@@ -256,7 +256,7 @@ body > .demo-banner { max-width: 788px; margin: 16px auto -16px; } /* status pag
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ---- tables ---- */
-.table-wrap { overflow-x: auto; }
+.table-wrap { position: relative; overflow-x: auto; } /* relative: else .sr-only headers escape and widen the page */
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 thead { border-bottom: 1px solid var(--line); }
 th { text-align: left; padding: 8px 16px; font-size: 12px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.025em; color: var(--muted); white-space: nowrap; }
@@ -1384,6 +1384,22 @@ tr.row-link, .toner.row-link { cursor: pointer; }
 }
 .dev-table td.dt-checks { white-space: normal; min-width: 150px; max-width: 230px; }
 .dev-table td.dt-name { max-width: 340px; }
+/* medium widths: tighter cells, the percentage above its bar, and messages that do not widen the table */
+.dt-panel { container-type: inline-size; }
+@media (min-width: 721px) {
+  @container (max-width: 1120px) {
+    .dev-table td:not(.dt-sel), .dev-table th:not(.dt-sel) { padding-left: 8px; padding-right: 8px; }
+    .dev-table td.dt-name { min-width: 160px; max-width: none; padding-left: calc(8px + var(--d, 0) * 16px); }
+    .dt-msg { max-width: none; contain: inline-size; }
+    .dev-table td.dt-name .t-main, .dt-meta .mono { overflow-wrap: anywhere; }
+    .dt-type { white-space: normal; }
+    .dev-table td.dt-checks { min-width: 130px; }
+    .dev-table td.bar-cell { width: 80px; min-width: 72px; }
+    .dev-table td.bar-cell .usage { flex-direction: column; align-items: stretch; gap: 4px; }
+    .dev-table td.bar-cell .usage .track { flex: none; min-width: 0; }
+    .dev-table td.bar-cell .usage .pct { order: -1; width: auto; text-align: left; }
+  }
+}
 
 /* ---- maintenance windows ---- */
 .wd-chips { display: flex; flex-wrap: wrap; gap: 6px; }

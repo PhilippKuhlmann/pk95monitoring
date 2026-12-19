@@ -1364,7 +1364,7 @@ PAGES["/devices"] = async (el, token) => {
     const box = qs("[data-list]", el);
     const filtering = !!(q || f.state || f.type);
     const rows = view === "folders" ? renderTree(folderTree(list), 0, filtering, []) : list.map((d) => devRow(d, 0, true));
-    box.innerHTML = list.length ? `<div class="panel flush"><div class="table-wrap"><table class="resp dev-table ${view === "folders" ? "dev-folders" : ""}"><thead><tr><th class="dt-sel">${selBox("data-dsel-all", "Alle angezeigten Geräte auswählen")}</th><th>Zustand</th><th>Gerät</th><th>Checks</th><th>CPU</th><th>RAM</th><th>Disk</th><th><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
+    box.innerHTML = list.length ? `<div class="panel flush dt-panel"><div class="table-wrap"><table class="resp dev-table ${view === "folders" ? "dev-folders" : ""}"><thead><tr><th class="dt-sel">${selBox("data-dsel-all", "Alle angezeigten Geräte auswählen")}</th><th>Zustand</th><th>Gerät</th><th>Checks</th><th>CPU</th><th>RAM</th><th>Disk</th><th><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
       ${rows.join("")}
       </tbody></table></div></div><p class="muted small" style="margin:0 12px">${list.length} von ${all.length} Geräten</p>
       <div class="sv-bulk" data-dbulk hidden><span class="sv-bulk-n" data-dbulk-n></span>
