@@ -173,11 +173,30 @@ Mit `PK95_DEMO=1` läuft die Anwendung als Demo für Besucher einer Webseite:
 - **Anmeldesperre:** Sie zählt nur je Adresse des Besuchers, nicht je Benutzername. Damit sich Besucher hinter dem Proxy
   nicht gegenseitig aussperren, muss dieser `X-Forwarded-For` setzen.
 
+## Benutzer und Rollen
+
+Unter **Einstellungen → Benutzer** legt ein Administrator weitere Konten an, ändert ihre Rolle, setzt ein neues Passwort
+oder löscht sie. Das Konto aus der Einrichtung ist Administrator, ebenso alle Konten aus der Zeit vor den Rollen.
+
+| Rolle | Darf |
+| --- | --- |
+| **Administrator** | alles: Geräte, Schwellwerte, Agents, Einstellungen, Benutzer |
+| **Bediener** | alles ansehen, Alarme quittieren, Wartung und Wartungsfenster setzen, „Jetzt prüfen“, Dashboards bauen |
+| **Nur lesen** | Geräte, Alarme, Ereignisse, Dashboards und Berichte ansehen, nichts ändern |
+
+- Bediener und „Nur lesen“ sehen keine Einstellungen, Zugangsdaten, Anmeldeschlüssel der Agents, API-Tokens und Links
+  der Statusseiten. Der Server prüft das bei jeder Anfrage, nicht nur die Oberfläche.
+- Das eigene Passwort und eigene Passkeys verwaltet jeder selbst unter **Mein Konto**.
+- Wird die Rolle geändert, das Passwort neu gesetzt oder das Konto gelöscht, ist es sofort überall abgemeldet. Nach einem
+  neuen Passwort gelten Passkeys weiter; bei einem verlorenen Gerät entfernst du sie mit dem Schloss in der Liste.
+- Ein Administrator bleibt immer übrig. Das eigene Konto kann nur ein anderer Administrator ändern oder löschen.
+- Änderungen an Konten stehen unter **Ereignisse**, bei quittierten Alarmen steht der Name.
+
 ## Anmeldung mit Passkey
 
 Statt mit Benutzername und Passwort kannst du dich mit einem Passkey anmelden: Fingerabdruck, Gesicht, Geräte-PIN,
-Passwortmanager oder Sicherheitsschlüssel. Einrichten unter **Einstellungen → Konto → Passkey hinzufügen** (Name und
-aktuelles Passwort angeben); danach zeigt die Anmeldeseite „Mit Passkey anmelden“. Mehrere Passkeys je Konto sind
+Passwortmanager oder Sicherheitsschlüssel. Einrichten unter **Einstellungen → Konto → Passkey hinzufügen** (ohne
+Administratorrechte: **Mein Konto**; Name und aktuelles Passwort angeben); danach zeigt die Anmeldeseite „Mit Passkey anmelden“. Mehrere Passkeys je Konto sind
 möglich. Das Passwort funktioniert immer weiter, aussperren kannst du dich damit also nicht.
 
 Voraussetzungen (vom Browser vorgegeben):
@@ -248,6 +267,8 @@ Die Datenbank wird beim Start automatisch migriert. Die Agents ziehen mit automa
   vorher mit Nachfrage. Seiten, die sich selbst aktualisieren, zählen nicht als Benutzung. Beide Zeiten stehen unter
   Einstellungen → Allgemein → Abmeldung; für eine dauerhafte Anzeige an der Wand beides auf „Nie“ stellen (eine neue
   Anmeldung ist dann erst nach 400 Tagen nötig).
+- **Rollen:** siehe [Benutzer und Rollen](#benutzer-und-rollen); was nicht ausdrücklich freigegeben ist, dürfen nur
+  Administratoren.
 - Passkeys verlangen immer PIN oder Biometrie des Geräts; der Server speichert nur den öffentlichen Schlüssel.
 - Proxmox und Agents pinnen Zertifikate per **SHA-256-Fingerabdruck**; Agent-Downloads werden per SHA-256 geprüft.
 - Secrets (Proxmox-Token, SNMP-Community und -Passwörter, NUT-Passwort, Benachrichtigungs-Token) werden nie an den Browser

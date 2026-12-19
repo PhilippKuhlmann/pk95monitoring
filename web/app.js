@@ -32,6 +32,7 @@ const ICONS = {
 "back": "M15 19l-7-7 7-7",
 "lock": "M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z",
 "logout": "M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15M12 9l-3 3m0 0l3 3m-3-3h12.75",
+"users": "M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z",
 "user": "M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.5 20.25a7.5 7.5 0 0115 0",
 "sparkles": "M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z",
 "list": "M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zM3.75 12h.007v.008H3.75V12zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm-.375 5.25h.007v.008H3.75v-.008zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z",
@@ -377,8 +378,8 @@ function sessionEnded() {
   qsa("dialog[open]").forEach((d) => d.close());
   render();
 }
-function signedIn(user) {
-  state.user = user; state.expired = maxWarned = false;
+function signedIn(r, name) {
+  state.user = r.user || name; state.role = r.role; state.expired = maxWarned = false;
   app.innerHTML = "";
   render();
 }
@@ -596,11 +597,25 @@ function bindCopy(root) {
 const loadingPanel = () => `<div class="panel flex"><span class="spinner"></span> Lade …</div>`;
 
 // ---------- state, router ----------
-const state = { user: null, setup: false, version: "", instance: "", ov: null, ovAt: 0, groups: [] };
+const state = { user: null, role: "", setup: false, version: "", instance: "", ov: null, ovAt: 0, groups: [] };
 let pageTimer = null;
 let pageToken = 0;
 let onResize = null; // set by pages that draw size-dependent content (charts)
 let onPolled = null; // set by pages that show devices: (id, fresh device data) after "Jetzt prüfen"; may return the text of the toast
+
+// ---------- roles ----------
+// The server decides what an account may do (routeRole in internal/api/users.go). Here the UI only
+// leaves out what would be refused: pages by "role" in NAV, buttons by their selectors in
+// style.css ("roles"), which go by the role on <body>.
+const ROLE_NAMES = { admin: "Administrator", operator: "Bediener", viewer: "Nur lesen" };
+const ROLE_RANK = { viewer: 1, operator: 2, admin: 3 };
+const ROLE_HELP = {
+  admin: "Darf alles: Geräte, Schwellwerte, Agents, Einstellungen und Benutzer.",
+  operator: "Für den Alltag: Alarme quittieren, Wartung setzen, jetzt prüfen und Dashboards bauen. Keine Geräte, keine Einstellungen.",
+  viewer: "Sieht Geräte, Alarme, Dashboards und Berichte, ändert nichts.",
+};
+const can = (role) => (ROLE_RANK[state.role] || 0) >= ROLE_RANK[role];
+const roleOptions = () => Object.keys(ROLE_HELP).map((k) => [k, ROLE_NAMES[k], ROLE_HELP[k]]);
 
 const NAV = [
   { path: "/", label: "Übersicht", icon: "home" },
@@ -615,11 +630,11 @@ const NAV = [
   { path: "/expiry", label: "Ablaufdaten", icon: "calendar" },
   { path: "/reports", label: "Berichte", icon: "chart" },
   { head: "Einrichtung" },
-  { path: "/discover", label: "Netzwerk-Scan", icon: "search" },
-  { path: "/thresholds", label: "Schwellwerte", icon: "pulse" },
+  { path: "/discover", label: "Netzwerk-Scan", icon: "search", role: "admin" },
+  { path: "/thresholds", label: "Schwellwerte", icon: "pulse", role: "admin" },
   { path: "/maintenance", label: "Wartungsfenster", icon: "wrench" },
-  { path: "/statuspage", label: "Statusseiten", icon: "globe" },
-  { path: "/agents", label: "Agents", icon: "download" },
+  { path: "/statuspage", label: "Statusseiten", icon: "globe", role: "admin" },
+  { path: "/agents", label: "Agents", icon: "download", role: "admin" },
   { path: "/settings", label: "Einstellungen", icon: "cog" },
 ];
 
@@ -654,6 +669,8 @@ function themeIcon() {
 function shell() {
   const cur = navPath(location.pathname);
   const collapsed = lsGet("pk95mon-menu") === "collapsed";
+  const nav = NAV.filter((n) => !n.role || can(n.role)).map((n) => (n.path === "/settings" && !can("admin") ? { ...n, label: "Mein Konto", icon: "user" } : n));
+  document.body.dataset.role = state.role;
   document.body.classList.toggle("collapsed", collapsed);
   app.innerHTML = `
     <nav class="topbar">
@@ -666,17 +683,17 @@ function shell() {
       <div class="right">
         <a class="bar-btn alert-ind" href="/alerts" data-go data-alert-ind title="Aktive Alarme" aria-label="Aktive Alarme">${icon("bell")}<span class="alert-count" hidden></span></a>
         <button class="bar-btn" type="button" data-theme-icon title="Zwischen hellem und dunklem Erscheinungsbild wechseln" aria-label="Erscheinungsbild wechseln">${themeIcon()}</button>
-        <span class="user-chip"><span class="avatar">${esc((state.user || "?").slice(0, 2))}</span><span class="uname">${esc(state.user)}</span></span>
+        <span class="user-chip"><span class="avatar">${esc((state.user || "?").slice(0, 2))}</span><span class="uname"${can("admin") ? "" : ` title="Rolle: ${esc(ROLE_NAMES[state.role] || state.role)}"`}>${esc(state.user)}</span></span>
         <button class="bar-btn" type="button" data-logout title="Abmelden" aria-label="Abmelden">${icon("logout")}</button>
       </div>
     </nav>
     <div class="scrim" data-scrim></div>
     <aside class="sidebar" aria-label="Seitenleiste">
       <ul class="nav-list">
-        ${NAV.map((n) => n.head ? `<li class="nav-head">${esc(n.head)}</li>` :
+        ${nav.map((n) => n.head ? `<li class="nav-head">${esc(n.head)}</li>` :
           `<li><a class="nav-link" href="${n.path}" data-go ${cur === n.path || (n.path !== "/" && cur.startsWith(n.path)) ? 'aria-current="page"' : ""}>${icon(n.icon)}<span>${esc(n.label)}</span></a></li>`).join("")}
       </ul>
-      <a href="/settings#update" data-go class="side-foot" style="text-decoration:none">PK95 Monitoring v${esc(state.version)}</a>
+      ${can("admin") ? `<a href="/settings#update" data-go class="side-foot" style="text-decoration:none">` : `<span class="side-foot">`}PK95 Monitoring v${esc(state.version)}${can("admin") ? "</a>" : "</span>"}
     </aside>
     <main>${demoBanner()}<div class="wrap" id="page"></div></main>`;
   qs("[data-menu]").onclick = () => document.body.classList.toggle("menu-open");
@@ -752,7 +769,7 @@ async function render() {
   if (!state.user) {
     try {
       const s = await GET("/api/session");
-      state.setup = s.setup; state.passkeys = !!s.passkeys; state.version = s.version || ""; state.user = s.user || null; state.demo = s.demo || null;
+      state.setup = s.setup; state.passkeys = !!s.passkeys; state.version = s.version || ""; state.user = s.user || null; state.role = s.role || ""; state.demo = s.demo || null;
       setInstance(s.instance);
     } catch (e) {
       app.innerHTML = `<div class="sheet-page"><div class="sheet"><div class="sheet-body">${esc(e.message)}</div></div></div>`;
@@ -772,6 +789,11 @@ async function render() {
   const page = route(location.pathname);
   const el = qs("#page");
   const token = pageToken;
+  const here = NAV.find((n) => n.role && navPath(location.pathname).startsWith(n.path));
+  if (here && !can(here.role)) {
+    el.innerHTML = pageHead(here.label) + empty("Dafür fehlen dir die Rechte", `Nötig ist die Rolle „${ROLE_NAMES[here.role]}“.`, `<a class="btn" href="/" data-go>Zur Übersicht</a>`, "shield");
+    return;
+  }
   try { await page(el, token); }
   catch (e) { if (token === pageToken) el.innerHTML = pageHead("Fehler") + callout("red", "Die Seite konnte nicht geladen werden", esc(e.message)); }
 }
@@ -919,7 +941,7 @@ function loginPage() {
   form.onsubmit = async (e) => {
     e.preventDefault();
     const v = formValues(form);
-    try { const r = await POST("/api/login", v); signedIn(r.user || v.username); }
+    try { const r = await POST("/api/login", v); signedIn(r, v.username); }
     catch (err) { showErrors(form, err); }
   };
   const pk = qs("[data-passkey]", form);
@@ -957,7 +979,7 @@ function setupPage() {
   form.onsubmit = async (e) => {
     e.preventDefault();
     const v = formValues(form);
-    try { const r = await POST("/api/setup", v); state.setup = false; history.replaceState({}, "", "/"); signedIn(r.user || v.username); }
+    try { const r = await POST("/api/setup", v); state.setup = false; history.replaceState({}, "", "/"); signedIn(r, v.username); }
     catch (err) { showErrors(form, err); }
   };
 }
@@ -1109,12 +1131,12 @@ PAGES["/"] = async (el, token) => {
     const r = fresh || Date.now() - state.ovAt > 5000 || !state.ov ? await loadOverview() : state.ov;
     if (token !== pageToken) return;
     const devs = r.devices || [], alerts = r.alerts || [];
-    const head = (sub) => pageHead("Übersicht", sub, `<button class="ib" type="button" data-refresh title="Aktualisieren" aria-label="Aktualisieren">${icon("refresh")}</button><button class="btn" type="button" data-add>${icon("plus")} Gerät hinzufügen</button>`);
+    const head = (sub) => pageHead("Übersicht", sub, `<button class="ib" type="button" data-refresh title="Aktualisieren" aria-label="Aktualisieren">${icon("refresh")}</button><button class="btn need-admin" type="button" data-add>${icon("plus")} Gerät hinzufügen</button>`);
     if (!devs.length) {
       el.innerHTML = `<div class="dash">` + head("Noch nichts eingerichtet.") +
         empty("Noch keine Geräte", "Proxmox VE (über die API), SNMP-Geräte wie Switches, USVs und Drucker sowie Netzwerk-Checks fügst du hier hinzu. Linux- und Windows-Server meldest du mit dem Agent an.",
-          `<div class="flex" style="justify-content:center;margin-top:8px"><button class="btn" type="button" data-add2>${icon("plus")} Gerät hinzufügen</button><a class="btn gray" href="/agents" data-go>${icon("download")} Agent installieren</a></div>`, "server") +
-        `<div class="panel"><div class="panel-head"><div class="panel-title">Erste Schritte</div></div><ol class="steps">
+          `<div class="flex" style="justify-content:center;margin-top:8px"><button class="btn need-admin" type="button" data-add2>${icon("plus")} Gerät hinzufügen</button><a class="btn gray" href="/agents" data-go>${icon("download")} Agent installieren</a></div>`, "server") +
+        `<div class="panel need-admin"><div class="panel-head"><div class="panel-title">Erste Schritte</div></div><ol class="steps">
           <li><span><b>Proxmox VE</b> – API-Token anlegen (nur Leserechte) und über „Gerät hinzufügen“ eintragen. Knoten, VMs, Container, Speicher, Platten, Updates und Sicherungen werden dann überwacht.</span></li>
           <li><span><b>Server mit dem Agent</b> – unter <a href="/agents" data-go>Agents</a> den Befehl für Linux oder Windows kopieren und auf dem Server ausführen.</span></li>
           <li><span><b>Netzwerk</b> – Switches, USV und Drucker per SNMP, Websites und Dienste per Ping, HTTP, TCP, DNS oder TLS.</span></li>
@@ -1322,7 +1344,7 @@ PAGES["/devices"] = async (el, token) => {
         <button class="btn sm" type="button" data-move>${icon("folder")} In Ordner verschieben …</button>
         <button class="btn ghost sm" type="button" data-sel-clear>Auswahl aufheben</button></div>` :
       (all.length ? empty("Nichts gefunden", "Kein Gerät passt zu den Filtern.", `<button class="btn gray" type="button" data-reset>Filter zurücksetzen</button>`, "search") :
-        empty("Noch keine Geräte", "Proxmox VE, SNMP-Geräte und Netzwerk-Checks fügst du hier hinzu, Linux- und Windows-Server mit dem Agent.", `<div class="flex" style="justify-content:center"><button class="btn" type="button" data-add2>${icon("plus")} Gerät hinzufügen</button><a class="btn gray" href="/agents" data-go>Agent installieren</a></div>`, "server"));
+        empty("Noch keine Geräte", "Proxmox VE, SNMP-Geräte und Netzwerk-Checks fügst du hier hinzu, Linux- und Windows-Server mit dem Agent.", `<div class="flex" style="justify-content:center"><button class="btn need-admin" type="button" data-add2>${icon("plus")} Gerät hinzufügen</button><a class="btn gray" href="/agents" data-go>Agent installieren</a></div>`, "server"));
     bindPoll(box);
     bindRowLinks(box);
     // folders: open/close, rename
@@ -1427,7 +1449,7 @@ PAGES["/devices"] = async (el, token) => {
     drawList();
   };
   el.innerHTML = pageHead("Geräte", "Alles, was überwacht wird: Proxmox VE, Server mit Agent, SNMP-Geräte und Netzwerk-Checks.",
-    `<button class="btn" type="button" data-add>${icon("plus")} Gerät hinzufügen</button>`) + `<div data-toolbar></div><div data-list>${loadingPanel()}</div>`;
+    `<button class="btn need-admin" type="button" data-add>${icon("plus")} Gerät hinzufügen</button>`) + `<div data-toolbar></div><div data-list>${loadingPanel()}</div>`;
   qs("[data-add]", el).onclick = () => addDevice(load);
   await load();
   if (token === pageToken) onPolled = () => { load().catch(() => {}); };
@@ -2064,9 +2086,10 @@ PAGES["/devices/:id"] = async (el, token) => {
   }
   if (token !== pageToken) return;
   const hash = location.hash.slice(1);
-  let tab = DTABS.some(([k]) => k === hash) ? hash : "overview";
+  const shown = DTABS.filter(([k]) => k !== "settings" || can("admin"));
+  let tab = shown.some(([k]) => k === hash) ? hash : "overview";
   let seq = 0;
-  el.innerHTML = `<div data-head></div><div class="tabs" role="tablist" aria-label="Ansicht">${DTABS.map(([k, l, ic]) => `<button type="button" role="tab" id="tab-${k}" aria-controls="tabpanel" data-tab="${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}">${icon(ic)}${l}</button>`).join("")}</div><div data-body id="tabpanel" role="tabpanel"></div>`;
+  el.innerHTML = `<div data-head></div><div class="tabs" role="tablist" aria-label="Ansicht">${shown.map(([k, l, ic]) => `<button type="button" role="tab" id="tab-${k}" aria-controls="tabpanel" data-tab="${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}">${icon(ic)}${l}</button>`).join("")}</div><div data-body id="tabpanel" role="tabpanel"></div>`;
   const head = qs("[data-head]", el), body = qs("[data-body]", el);
   const reload = async () => { const r = await GET(`/api/devices/${enc(id)}`); if (token !== pageToken) return; data = r; state.ovAt = 0; drawHead(); if (tab === "overview") drawTab(); };
   const ovAlive = () => token === pageToken && tab === "overview";
@@ -2159,7 +2182,7 @@ PAGES["/devices/:id"] = async (el, token) => {
         `<button class="btn sm" type="button" data-suggest="${i}">${icon("link")} Zuordnen</button>`);
     });
     if (mt) notes += callout("", `Wartung bis ${fmtTime(dv.maintenance.until, true)}`, (dv.maintenance.note ? esc(dv.maintenance.note) + " – " : "") + "Alarme und Benachrichtigungen sind bis dahin stumm, die Werte werden weiter aufgezeichnet.", `<button class="btn gray sm" type="button" data-maint-end>${icon("stop")} Wartung beenden</button>`);
-    if (dv.enabled === false) notes += callout("yellow", "Deaktiviert", "Dieses Gerät wird nicht abgefragt. Unter „Bearbeiten“ schaltest du es wieder ein.");
+    if (dv.enabled === false) notes += callout("yellow", "Deaktiviert", "Dieses Gerät wird nicht abgefragt." + (can("admin") ? " Unter „Bearbeiten“ schaltest du es wieder ein." : ""));
     if (st.error && dv.enabled !== false) notes += callout("red", "Nicht erreichbar", esc(st.error) + (st.last_ok ? ` · zuletzt erreichbar ${esc(fmtAgo(st.last_ok))} (${esc(fmtTime(st.last_ok, true))})` : ""));
     if (dv.no_alerts) notes += callout("", "Keine Alarme", "Für dieses Gerät gibt es keine Alarme und Benachrichtigungen – die Zustände werden nur angezeigt.");
     // problems that live on other pages (system logs, updates, backups) do not show below; the
@@ -2178,8 +2201,8 @@ PAGES["/devices/:id"] = async (el, token) => {
       `${pollBtn(dv)}
        ${dv.type !== "agent" && dv.type !== "m365" && !par ? `<button class="btn gray" type="button" data-attach>${icon("link")} Anhängen</button>` : ""}
        <button class="btn gray" type="button" data-maint>${icon("wrench")} Wartung</button>
-       <button class="btn gray" type="button" data-edit>${icon("pencil")} Bearbeiten</button>
-       <button class="ib red" type="button" data-del title="Löschen" aria-label="Gerät löschen">${icon("trash")}</button>`, par ? [`/devices/${enc(par.id)}`, par.name] : ["/devices", "Geräte"]) + notes;
+       <button class="btn gray need-admin" type="button" data-edit>${icon("pencil")} Bearbeiten</button>
+       <button class="ib red need-admin" type="button" data-del title="Löschen" aria-label="Gerät löschen">${icon("trash")}</button>`, par ? [`/devices/${enc(par.id)}`, par.name] : ["/devices", "Geräte"]) + notes;
     bindPoll(head);
     qs("[data-maint]", head).onclick = () => maintenanceDialog(data.device, reload);
     const me = qs("[data-maint-end]", head);
@@ -3317,7 +3340,7 @@ function portView(list, dv) {
       ${td("Empfangen", esc(isNum(rx) ? fmtVal(rx, "B/s") : "—"), "num small pt-meta" + (isNum(rx) ? "" : " pt-empty"))}
       ${td("Senden", esc(isNum(tx) ? fmtVal(tx, "B/s") : "—"), "num small pt-meta" + (isNum(tx) ? "" : " pt-empty"))}
       <td class="spark-cell pt-spark${hasTraffic ? "" : " pt-empty"}">${hasTraffic ? sparkBox(dv.id, c.key, { names: ["if.rx", "if.tx"], inst: instOf(c, "if.rx") ?? instOf(c, "if.tx") }, cardTone(c), "tspark") : ""}</td>
-      <td class="pt-alarm"><label class="check"><input type="checkbox" data-port-alarm="${esc(name)}" data-descr="${esc(fa.Beschreibung || "")}" data-fk="pa:${esc(name)}" ${on ? "checked" : ""} aria-label="Alarm bei Link-Ausfall für Port ${esc(name)}"><span class="pt-alarm-t" aria-hidden="true">Alarm bei Link-Ausfall</span></label></td>
+      <td class="pt-alarm"><label class="check"><input type="checkbox" ${can("admin") ? "" : "disabled"} data-port-alarm="${esc(name)}" data-descr="${esc(fa.Beschreibung || "")}" data-fk="pa:${esc(name)}" ${on ? "checked" : ""} aria-label="Alarm bei Link-Ausfall für Port ${esc(name)}"><span class="pt-alarm-t" aria-hidden="true">Alarm bei Link-Ausfall</span></label></td>
       <td class="act ck-act pt-mode">${modeBtn(c)}</td></tr>`;
   });
   const none = !list.some((c) => portShown(portState(c), f));
@@ -5997,7 +6020,7 @@ PAGES["/eventlog"] = async (el, token) => {
         <div class="rp-bar" style="padding:0 16px"><div class="seg" role="group" aria-label="System"><button type="button" data-osf="all" aria-pressed="${osf === "all"}">Alle</button><button type="button" data-osf="windows" aria-pressed="${osf === "windows"}">Windows</button><button type="button" data-osf="linux" aria-pressed="${osf === "linux"}">Linux</button></div></div>
         <div class="table-wrap"><table class="resp ev-rules"><thead><tr><th>Aktiv</th><th>Regel</th><th>Filter</th><th>Alarm</th><th><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
         ${listed.map((r) => `<tr class="${r.enabled ? "" : "ev-off"}">
-          <td data-l="Aktiv"><label class="check"><input type="checkbox" data-rule-on="${esc(r.id)}" ${r.enabled ? "checked" : ""} aria-label="${esc(r.name)} aktiv"><span></span></label></td>
+          <td data-l="Aktiv"><label class="check"><input type="checkbox" ${can("admin") ? "" : "disabled"} data-rule-on="${esc(r.id)}" ${r.enabled ? "checked" : ""} aria-label="${esc(r.name)} aktiv"><span></span></label></td>
           <td data-l="Regel"><b>${esc(r.name)}</b> ${pill(OS_NAMES[ruleOS(r)])} ${ruleTag(r)}${r.off ? `<div class="t-sub">auf ${int(r.off)} ${r.off === 1 ? "Gerät" : "Geräten"} abgeschaltet</div>` : ""}</td>
           <td data-l="Filter" class="small">${esc(r.filter)}</td>
           <td data-l="Alarm" class="small">${esc(r.trigger)}</td>
@@ -6927,7 +6950,7 @@ PAGES["/maintenance"] = async (el, token) => {
     const names = Object.fromEntries(devices.map((d) => [d.id, d.name]));
     const list = mw.windows || [];
     el.innerHTML = pageHead("Wartungsfenster", "Geplante Wartung für Geräte und Ordner – einmalig oder wiederkehrend, z. B. für Updates und Neustarts.",
-      `<button class="btn" type="button" data-new>${icon("plus")} Wartungsfenster</button>`) +
+      `<button class="btn need-op" type="button" data-new>${icon("plus")} Wartungsfenster</button>`) +
       (list.length ? `<div class="panel flush"><div class="table-wrap"><table class="resp mw-table"><thead><tr><th>Name</th><th>Zeitplan</th><th>Gilt für</th><th>Status</th><th>Nächstes Mal</th><th><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
         ${list.map((w) => `<tr>
           <td data-l="Name"><b>${esc(w.name)}</b>${w.public ? ` ${pill("Statusseite", "blue")}` : ""}${w.note ? `<div class="muted small">${esc(w.note)}</div>` : ""}</td>
@@ -6935,10 +6958,10 @@ PAGES["/maintenance"] = async (el, token) => {
           <td data-l="Gilt für">${windowTargets(w, names) || "—"}<div class="muted small">${w.matches} ${w.matches === 1 ? "Gerät" : "Geräte"}</div></td>
           <td data-l="Status">${windowState(w)}</td>
           <td data-l="Nächstes Mal" class="nowrap">${w.enabled && w.next ? esc(fmtTime(w.next, true)) : "—"}</td>
-          <td class="actions-cell"><div class="flex nowrap"><button class="ib" type="button" data-edit="${esc(w.id)}" title="Bearbeiten" aria-label="${esc(w.name)} bearbeiten">${icon("pencil")}</button><button class="ib" type="button" data-del="${esc(w.id)}" title="Löschen" aria-label="${esc(w.name)} löschen">${icon("trash")}</button></div></td>
+          <td class="actions-cell"><div class="flex nowrap need-op"><button class="ib" type="button" data-edit="${esc(w.id)}" title="Bearbeiten" aria-label="${esc(w.name)} bearbeiten">${icon("pencil")}</button><button class="ib" type="button" data-del="${esc(w.id)}" title="Löschen" aria-label="${esc(w.name)} löschen">${icon("trash")}</button></div></td>
         </tr>`).join("")}
         </tbody></table></div></div>`
-        : `<div class="panel">${empty("Noch keine Wartungsfenster", "Lege z. B. ein Fenster für den Microsoft-Patchday an: monatlich am 2. Dienstag, 2 Tage Versatz, 22:00 Uhr, 4 Stunden – für den Ordner deiner Windows-Server.", `<button class="btn" type="button" data-new2>${icon("plus")} Wartungsfenster anlegen</button>`, "wrench")}</div>`);
+        : `<div class="panel">${empty("Noch keine Wartungsfenster", "Lege z. B. ein Fenster für den Microsoft-Patchday an: monatlich am 2. Dienstag, 2 Tage Versatz, 22:00 Uhr, 4 Stunden – für den Ordner deiner Windows-Server.", `<button class="btn need-op" type="button" data-new2>${icon("plus")} Wartungsfenster anlegen</button>`, "wrench")}</div>`);
     const reload = async () => { [mw, dv] = await load(); if (token === pageToken) draw(); };
     qsa("[data-new], [data-new2]", el).forEach((b) => b.onclick = () => windowDialog(null, devices, dv.groups, reload));
     qsa("[data-edit]", el).forEach((b) => b.onclick = () => windowDialog(list.find((w) => w.id === b.dataset.edit), devices, dv.groups, reload));
@@ -7733,12 +7756,116 @@ PAGES["/thresholds"] = async (el, token) => {
   drawOwn();
 };
 
+// accountPane is the own account (all roles): password and passkeys.
+function accountPane(pks) {
+  const pkProblem = passkeyProblem();
+  return `
+      <div class="panel"><div class="panel-head"><div class="panel-title">Konto</div></div>
+        <table class="kv"><tr><td>Angemeldet als</td><td><b>${esc(state.user)}</b></td></tr></table></div>
+      <div class="panel flush"><div class="panel-head"><div class="panel-title">Passkeys</div>${pkProblem ? "" : `<div class="actions"><button class="btn" type="button" data-pk-add>${icon("plus")} Passkey hinzufügen</button></div>`}</div>
+        <p class="panel-intro">Ohne Benutzername und Passwort anmelden: mit Fingerabdruck, Gesicht, Geräte-PIN oder Sicherheitsschlüssel. Das Passwort funktioniert weiterhin.</p>
+        ${pkProblem ? `<div class="pk-note">${callout("yellow", "Hier nicht möglich", esc(pkProblem))}</div>`
+      : pks.self_signed ? `<div class="pk-note">${callout("yellow", "Selbst signiertes Zertifikat", "Browser lassen Passkeys nur zu, wenn sie dem Zertifikat der Seite vertrauen. Eine bestätigte Zertifikatswarnung reicht nicht: Es braucht ein gültiges Zertifikat, z. B. über einen Reverse Proxy.")}</div>` : ""}
+        <div data-passkeys></div></div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">Passwort ändern</div></div>
+        <form class="form" data-pw novalidate><div class="form-error" hidden></div><div class="form-grid">
+          ${field({ name: "old", label: "Aktuelles Passwort", type: "password", autocomplete: "current-password" })}
+          ${field({ name: "new", label: "Neues Passwort", type: "password", hint: "Mindestens 10 Zeichen. Andere Sitzungen werden abgemeldet, Passkeys bleiben gültig.", autocomplete: "new-password" })}
+        </div><div><button class="btn" type="submit">Passwort ändern</button></div></form></div>`;
+}
+function bindAccount(el, pks) {
+  const drawPasskeys = (list) => {
+    qs("[data-passkeys]", el).innerHTML = list.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>Name</th><th>Gilt für</th><th>Erstellt</th><th>Zuletzt benutzt</th><th></th></tr></thead><tbody>
+      ${list.map((p) => `<tr><td data-l="Name" class="t-main">${esc(p.name)}</td><td data-l="Gilt für" class="mono small">${esc(p.rp_id)}</td>
+        <td data-l="Erstellt" class="small nowrap">${esc(fmtTime(p.created, true))}</td><td data-l="Zuletzt benutzt" class="small nowrap">${p.last_used ? esc(fmtAgo(p.last_used)) : '<span class="muted">nie</span>'}</td>
+        <td class="act"><button class="ib red" type="button" title="Entfernen" aria-label="Passkey ${esc(p.name)} entfernen" data-pk-del="${esc(p.id)}">${icon("trash")}</button></td></tr>`).join("")}
+      </tbody></table></div>` : `<div style="padding:0 16px 16px" class="muted small">Noch kein Passkey.</div>`;
+    qsa("[data-pk-del]", el).forEach((b) => b.onclick = async () => {
+      const p = list.find((x) => String(x.id) === b.dataset.pkDel);
+      if (await confirmDialog({ title: `Passkey „${p ? p.name : ""}“ entfernen?`, text: "Anmelden ist damit nicht mehr möglich, und andere Sitzungen, die damit gestartet wurden, enden. Auf dem Gerät oder im Passwortmanager löschst du ihn bei Bedarf selbst.", button: "Entfernen" }))
+        run(b, async () => { await DEL(`/api/passkeys/${enc(b.dataset.pkDel)}`); drawPasskeys((await GET("/api/passkeys")).passkeys || []); }, "Passkey entfernt.");
+    });
+  };
+  drawPasskeys(pks.passkeys || []);
+  const pkAdd = qs("[data-pk-add]", el);
+  if (pkAdd) pkAdd.onclick = () => formDialog({
+    title: "Passkey hinzufügen", ic: "key", button: "Weiter", cls: "",
+    text: `Danach fragt der Browser, wo der Passkey gespeichert werden soll. Er gilt für <b>${esc(location.hostname)}</b>.`,
+    fields: [{ name: "name", label: "Name", required: true, value: deviceName(), placeholder: "z. B. Laptop", hint: "Damit du ihn in der Liste wiedererkennst.", wide: true },
+      { name: "password", label: "Aktuelles Passwort", type: "password", required: true, autocomplete: "current-password", wide: true }],
+    submit: async (v) => {
+      const b = await POST("/api/passkeys/begin", { name: v.name.trim(), password: v.password });
+      await POST("/api/passkeys", { id: b.id, credential: await passkeyCreate(b.options) });
+      drawPasskeys((await GET("/api/passkeys")).passkeys || []);
+      toast("Passkey eingerichtet.");
+    },
+  });
+  const pf = qs("[data-pw]", el);
+  formSubmit(pf, async (v) => { await POST("/api/account/password", { old: v.old, new: v.new }); pf.reset(); toast("Passwort geändert. Andere Sitzungen wurden abgemeldet."); });
+}
+
+// usersPanel: accounts and their roles (administrators only).
+async function usersPanel(box) {
+  if (state.demo) { box.innerHTML = `<div class="panel">${empty("In der Demo nicht zu sehen", "Hier legst du Benutzer an und vergibst Rollen.", "", "users")}</div>`; return; }
+  const draw = (users) => {
+    box.innerHTML = `<div class="panel flush"><div class="panel-head"><div class="panel-title">Benutzer</div><div class="actions"><button class="btn" type="button" data-u-add>${icon("plus")} Benutzer anlegen</button></div></div>
+      <p class="panel-intro">Wer sich hier anmeldet und was er darf. Änderungen stehen unter „Ereignisse“.</p>
+      <div class="table-wrap"><table class="resp"><thead><tr><th>Benutzer</th><th>Rolle</th><th>Passkeys</th><th>Zuletzt angemeldet</th><th><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
+      ${users.map((u) => {
+    const ib = (act, ic, l, red) => `<button class="ib${red ? " red" : ""}" type="button" data-u-${act}="${esc(u.id)}" title="${l}" aria-label="${esc(`${u.username}: ${l}`)}">${icon(ic)}</button>`;
+    return `<tr><td data-l="Benutzer"><div class="t-main">${esc(u.username)} ${u.me ? pill("du", "blue") : ""}</div><div class="t-sub">angelegt ${esc(fmtTime(u.created, true))}</div></td>
+        <td data-l="Rolle">${esc(ROLE_NAMES[u.role] || u.role)}</td>
+        <td data-l="Passkeys">${u.passkeys ? int(u.passkeys) : '<span class="muted">keine</span>'}</td>
+        <td data-l="Zuletzt angemeldet" class="small nowrap">${u.last_login ? `<span title="${esc(fmtTime(u.last_login, true))}">${esc(fmtAgo(u.last_login))}</span>` : '<span class="muted">—</span>'}</td>
+        <td class="actions-cell">${u.me ? `<span class="muted small">siehe „Konto“</span>` : `<div class="flex nowrap">${ib("role", "pencil", "Rolle ändern")}${ib("pw", "key", "Neues Passwort")}${u.passkeys ? ib("pk", "lock", "Passkeys entfernen") : ""}${ib("del", "trash", "Löschen", true)}</div>`}</td></tr>`;
+  }).join("")}
+      </tbody></table></div></div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">Was die Rollen dürfen</div></div>
+        <table class="kv">${Object.keys(ROLE_HELP).map((k) => `<tr><td>${esc(ROLE_NAMES[k])}</td><td>${esc(ROLE_HELP[k])}</td></tr>`).join("")}</table></div>`;
+    const on = (act, fn) => qsa(`[data-u-${act}]`, box).forEach((b) => b.onclick = () => fn(users.find((u) => String(u.id) === b.getAttribute(`data-u-${act}`)), b));
+    const ends = "Das Konto wird überall abgemeldet.";
+    qs("[data-u-add]", box).onclick = () => formDialog({
+      title: "Benutzer anlegen", ic: "user", button: "Anlegen", cls: "",
+      fields: [{ name: "username", label: "Benutzername", required: true, wide: true, autocomplete: "off", placeholder: "z. B. m.muster" },
+        { name: "password", label: "Erstes Passwort", type: "password", required: true, wide: true, autocomplete: "new-password", hint: "Mindestens 10 Zeichen. Der Benutzer ändert es unter „Mein Konto“." },
+        { name: "role", label: "Rolle", type: "radio", value: "viewer", wide: true, options: roleOptions() }],
+      submit: async (v) => { draw((await POST("/api/users", v)).users); toast("Benutzer angelegt."); },
+    });
+    on("role", (u) => formDialog({
+      title: `Rolle von ${u.username}`, ic: "user", cls: "", text: ends,
+      fields: [{ name: "role", label: "Rolle", type: "radio", value: u.role, wide: true, options: roleOptions() }],
+      submit: async (v) => { draw((await PUT(`/api/users/${enc(u.id)}`, v)).users); toast("Gespeichert."); },
+    }));
+    on("pw", (u) => formDialog({
+      title: `Neues Passwort für ${u.username}`, ic: "key", cls: "", button: "Setzen", text: ends + (u.passkeys ? " Die Passkeys gelten weiter." : ""),
+      fields: [{ name: "password", label: "Neues Passwort", type: "password", required: true, wide: true, autocomplete: "new-password", hint: "Mindestens 10 Zeichen." }],
+      submit: async (v) => { draw((await POST(`/api/users/${enc(u.id)}/password`, v)).users); toast("Passwort gesetzt."); },
+    }));
+    on("pk", async (u, b) => {
+      if (await confirmDialog({ title: `Passkeys von ${u.username} entfernen?`, text: `Anmelden geht dann nur noch mit dem Passwort. ${ends}`, button: "Entfernen" }))
+        run(b, async () => draw((await DEL(`/api/users/${enc(u.id)}/passkeys`)).users), "Passkeys entfernt.");
+    });
+    on("del", async (u, b) => {
+      if (await confirmDialog({ title: `${u.username} löschen?`, text: "Das Konto wird überall abgemeldet und entfernt. Was es quittiert hat, bleibt mit dem Namen stehen." }))
+        run(b, async () => draw((await DEL(`/api/users/${enc(u.id)}`)).users), "Benutzer gelöscht.");
+    });
+  };
+  draw((await GET("/api/users")).users);
+}
+
 // Settings tabs: key (URL hash), label, icon.
 const STABS = [["general", "Allgemein", "cog"], ["notify", "Benachrichtigungen", "bell"],
-  ["agents", "Agents", "desktop"], ["api", "Schnittstellen", "link"], ["update", "Aktualisierung", "download"], ["account", "Konto", "user"]];
+  ["agents", "Agents", "desktop"], ["api", "Schnittstellen", "link"], ["update", "Aktualisierung", "download"], ["users", "Benutzer", "users"], ["account", "Konto", "user"]];
 
 PAGES["/settings"] = async (el, token) => {
   if (location.hash === "#thresholds") { history.replaceState({}, "", "/thresholds"); render(); return; } // moved to its own page
+  if (!can("admin")) {
+    const pks = await GET("/api/passkeys");
+    if (token !== pageToken) return;
+    el.innerHTML = pageHead("Mein Konto", "Passwort und Passkeys deines Kontos.") + `<div class="set-pane">${accountPane(pks)}</div>`;
+    bindAccount(el, pks);
+    return;
+  }
   const [sys, set, tok, pks] = await Promise.all([GET("/api/system"), GET("/api/settings"), state.demo ? {} : GET("/api/tokens").catch(() => ({})), state.demo ? {} : GET("/api/passkeys").catch(() => ({}))]);
   if (token !== pageToken) return;
   const g = set.general || {}, n = set.notify || {}, cen = set.central || {}, agc = set.agent || {}, rpt = set.report || {};
@@ -7747,7 +7874,6 @@ PAGES["/settings"] = async (el, token) => {
   const times = (list, cur, unit) => [...[...new Set([...list, cur])].filter(Boolean).sort((a, b) => a - b).map((x) => [x, sessionTime(x * unit)]), [0, "Nie"]];
   const has = (k) => !!(n["has_" + k] || set["has_" + k]);
   const origin = location.origin;
-  const pkProblem = passkeyProblem();
   el.innerHTML = pageHead("Einstellungen", "Für diese Instanz – Geräte stellst du am jeweiligen Gerät ein.") +
     `<div class="tabs set-tabs" role="tablist" aria-label="Bereiche">${STABS.map(([k, l, ic]) => `<button type="button" role="tab" id="stab-${k}" aria-controls="spane-${k}" data-stab="${k}" aria-selected="false" tabindex="-1">${icon(ic)}${l}</button>`).join("")}</div>
     <div class="set-pane" role="tabpanel" id="spane-general" aria-labelledby="stab-general" data-spane="general" hidden><div class="grid set-grid">
@@ -7857,20 +7983,8 @@ PAGES["/settings"] = async (el, token) => {
           ${field({ name: "interval", label: "Alle (Minuten)", type: "number", min: 1, value: cen.interval || 5 })}
         </div><div><button class="btn" type="submit">Speichern</button></div></form></div>
     </div></div>
-    <div class="set-pane" role="tabpanel" id="spane-account" aria-labelledby="stab-account" data-spane="account" hidden>
-      <div class="panel"><div class="panel-head"><div class="panel-title">Konto</div></div>
-        <table class="kv"><tr><td>Angemeldet als</td><td><b>${esc(state.user)}</b></td></tr></table></div>
-      <div class="panel flush"><div class="panel-head"><div class="panel-title">Passkeys</div>${pkProblem ? "" : `<div class="actions"><button class="btn" type="button" data-pk-add>${icon("plus")} Passkey hinzufügen</button></div>`}</div>
-        <p class="panel-intro">Ohne Benutzername und Passwort anmelden: mit Fingerabdruck, Gesicht, Geräte-PIN oder Sicherheitsschlüssel. Das Passwort funktioniert weiterhin.</p>
-        ${pkProblem ? `<div class="pk-note">${callout("yellow", "Hier nicht möglich", esc(pkProblem))}</div>`
-      : pks.self_signed ? `<div class="pk-note">${callout("yellow", "Selbst signiertes Zertifikat", "Browser lassen Passkeys nur zu, wenn sie dem Zertifikat der Seite vertrauen. Eine bestätigte Zertifikatswarnung reicht nicht: Es braucht ein gültiges Zertifikat, z. B. über einen Reverse Proxy.")}</div>` : ""}
-        <div data-passkeys></div></div>
-      <div class="panel"><div class="panel-head"><div class="panel-title">Passwort ändern</div></div>
-        <form class="form" data-pw novalidate><div class="form-error" hidden></div><div class="form-grid">
-          ${field({ name: "old", label: "Aktuelles Passwort", type: "password", autocomplete: "current-password" })}
-          ${field({ name: "new", label: "Neues Passwort", type: "password", hint: "Mindestens 10 Zeichen. Andere Sitzungen werden abgemeldet, Passkeys bleiben gültig.", autocomplete: "new-password" })}
-        </div><div><button class="btn" type="submit">Passwort ändern</button></div></form></div>
-    </div>`;
+    <div class="set-pane" role="tabpanel" id="spane-users" aria-labelledby="stab-users" data-spane="users" hidden>${loadingPanel()}</div>
+    <div class="set-pane" role="tabpanel" id="spane-account" aria-labelledby="stab-account" data-spane="account" hidden>${accountPane(pks)}</div>`;
   // tabs: #notify, #thresholds … in the address (shareable, survives a reload)
   const stabs = qsa("[data-stab]", el);
   const showTab = (k, focus) => {
@@ -8004,35 +8118,9 @@ PAGES["/settings"] = async (el, token) => {
     toast("Gespeichert – gilt ab dem nächsten Bericht der Agents.");
   }, "agent");
 
-  // Konto
-  const drawPasskeys = (list) => {
-    qs("[data-passkeys]", el).innerHTML = list.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>Name</th><th>Gilt für</th><th>Erstellt</th><th>Zuletzt benutzt</th><th></th></tr></thead><tbody>
-      ${list.map((p) => `<tr><td data-l="Name" class="t-main">${esc(p.name)}</td><td data-l="Gilt für" class="mono small">${esc(p.rp_id)}</td>
-        <td data-l="Erstellt" class="small nowrap">${esc(fmtTime(p.created, true))}</td><td data-l="Zuletzt benutzt" class="small nowrap">${p.last_used ? esc(fmtAgo(p.last_used)) : '<span class="muted">nie</span>'}</td>
-        <td class="act"><button class="ib red" type="button" title="Entfernen" aria-label="Passkey ${esc(p.name)} entfernen" data-pk-del="${esc(p.id)}">${icon("trash")}</button></td></tr>`).join("")}
-      </tbody></table></div>` : `<div style="padding:0 16px 16px" class="muted small">Noch kein Passkey.</div>`;
-    qsa("[data-pk-del]", el).forEach((b) => b.onclick = async () => {
-      const p = list.find((x) => String(x.id) === b.dataset.pkDel);
-      if (await confirmDialog({ title: `Passkey „${p ? p.name : ""}“ entfernen?`, text: "Anmelden ist damit nicht mehr möglich, und andere Sitzungen, die damit gestartet wurden, enden. Auf dem Gerät oder im Passwortmanager löschst du ihn bei Bedarf selbst.", button: "Entfernen" }))
-        run(b, async () => { await DEL(`/api/passkeys/${enc(b.dataset.pkDel)}`); drawPasskeys((await GET("/api/passkeys")).passkeys || []); }, "Passkey entfernt.");
-    });
-  };
-  drawPasskeys(pks.passkeys || []);
-  const pkAdd = qs("[data-pk-add]", el);
-  if (pkAdd) pkAdd.onclick = () => formDialog({
-    title: "Passkey hinzufügen", ic: "key", button: "Weiter", cls: "",
-    text: `Danach fragt der Browser, wo der Passkey gespeichert werden soll. Er gilt für <b>${esc(location.hostname)}</b>.`,
-    fields: [{ name: "name", label: "Name", required: true, value: deviceName(), placeholder: "z. B. Laptop", hint: "Damit du ihn in der Liste wiedererkennst.", wide: true },
-      { name: "password", label: "Aktuelles Passwort", type: "password", required: true, autocomplete: "current-password", wide: true }],
-    submit: async (v) => {
-      const b = await POST("/api/passkeys/begin", { name: v.name.trim(), password: v.password });
-      await POST("/api/passkeys", { id: b.id, credential: await passkeyCreate(b.options) });
-      drawPasskeys((await GET("/api/passkeys")).passkeys || []);
-      toast("Passkey eingerichtet.");
-    },
-  });
-  const pf = qs("[data-pw]", el);
-  formSubmit(pf, async (v) => { await POST("/api/account/password", { old: v.old, new: v.new }); pf.reset(); toast("Passwort geändert. Andere Sitzungen wurden abgemeldet."); });
+  // Benutzer, Konto
+  usersPanel(qs('[data-spane="users"]', el)).catch((e) => { qs('[data-spane="users"]', el).innerHTML = callout("red", "Die Benutzer konnten nicht geladen werden", esc(e.message)); });
+  bindAccount(el, pks);
 };
 
 render();

@@ -162,6 +162,12 @@ ALTER TABLE alerts ADD COLUMN counters TEXT NOT NULL DEFAULT '';
 ALTER TABLE sessions ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0;
 UPDATE sessions SET last_seen = created_at;
 `,
+	// roles; the account of an existing installation is an administrator
+	`
+ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'viewer';
+ALTER TABLE users ADD COLUMN last_login INTEGER NOT NULL DEFAULT 0;
+UPDATE users SET role = 'admin';
+`,
 }
 
 // ErrNotFound is returned when an object does not exist.
@@ -335,9 +341,12 @@ func List[T any](s *Store, kind string) ([]T, error) {
 
 // User is an account of the web UI.
 type User struct {
-	ID       int64
-	Username string
-	Hash     string
+	ID        int64
+	Username  string
+	Hash      string
+	Role      string // RoleViewer, RoleOperator, RoleAdmin
+	Created   int64
+	LastLogin int64
 }
 
 // UserCount returns the number of accounts.
@@ -347,9 +356,14 @@ func (s *Store) UserCount() (int, error) {
 	return n, err
 }
 
-// CreateUser adds an account.
+// CreateUser adds an administrator (the first account).
 func (s *Store) CreateUser(username, hash string) (int64, error) {
-	res, err := s.db.Exec("INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)", username, hash, time.Now().Unix())
+	return s.CreateUserRole(username, hash, RoleAdmin)
+}
+
+// CreateUserRole adds an account.
+func (s *Store) CreateUserRole(username, hash, role string) (int64, error) {
+	res, err := s.db.Exec("INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)", username, hash, role, time.Now().Unix())
 	if err != nil {
 		return 0, err
 	}
@@ -358,22 +372,12 @@ func (s *Store) CreateUser(username, hash string) (int64, error) {
 
 // UserByName finds an account by name.
 func (s *Store) UserByName(username string) (User, error) {
-	var u User
-	err := s.db.QueryRow("SELECT id, username, password_hash FROM users WHERE username = ?", username).Scan(&u.ID, &u.Username, &u.Hash)
-	if errors.Is(err, sql.ErrNoRows) {
-		return u, ErrNotFound
-	}
-	return u, err
+	return scanUser(s.db.QueryRow("SELECT "+userColumns+" FROM users WHERE username = ?", username))
 }
 
 // UserByID finds an account by id.
 func (s *Store) UserByID(id int64) (User, error) {
-	var u User
-	err := s.db.QueryRow("SELECT id, username, password_hash FROM users WHERE id = ?", id).Scan(&u.ID, &u.Username, &u.Hash)
-	if errors.Is(err, sql.ErrNoRows) {
-		return u, ErrNotFound
-	}
-	return u, err
+	return scanUser(s.db.QueryRow("SELECT "+userColumns+" FROM users WHERE id = ?", id))
 }
 
 // SetPassword replaces the password hash and ends all other sessions of the user.

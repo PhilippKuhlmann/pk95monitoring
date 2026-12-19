@@ -98,6 +98,26 @@ the last `X-Forwarded-For` entry, and the session cookie is `Secure` when
 count, on both listeners, and the client is the first entry from the right that is no trusted proxy;
 without such an entry (or with an invalid one on the way) it is the peer.
 
+## Accounts and roles
+
+`internal/api/users.go`, `internal/store/users.go`. Roles: `viewer` „Nur lesen“ (sees devices, alerts, dashboards,
+reports), `operator` „Bediener“ (also acknowledges alerts, sets maintenance, polls now, edits dashboards), `admin`
+„Administrator“ (everything). The operator exists because acknowledging and maintenance are daily work that should not
+need access to settings and secrets; names as in ProxBackup.
+
+- **Deny by default:** `Server.auth(pattern, …)` asks `allowed` on every request. `routeRole` lists the routes open to
+  viewers and operators; a route missing there is for administrators only, also when it only reads (403 with the role
+  that is needed). `TestRouteRoles` goes through `routeList` and fails for an unknown entry or a change open to viewers.
+- Data for others than administrators: `GET /api/settings` only has `thresholds`, `threshold_profiles`, `defaults` and
+  `updates`; `GET /api/devices/{id}` comes without access data (`deviceOut.withoutAccess`) and without `suggest`.
+- Role, password reset, removed passkeys and deletion end the sessions of the account. Nobody changes their own account
+  there (409), and the last administrator cannot be removed: the condition is part of the SQL statement, so two
+  administrators removing each other at the same time leave one (`store.ErrLastAdmin`).
+- Every change is an event with the name of the administrator. Alerts store who acknowledged them (`acked_by`).
+- UI: `can(role)` in `web/app.js` leaves out pages (`role` in `NAV`) and the settings tab of devices; buttons are hidden
+  in `web/style.css` ("roles") by the role on `<body>`. A new button that changes something needs its selector there or
+  the class `need-op` / `need-admin`. This is only for the eye, the server decides.
+
 ## Passkeys (WebAuthn)
 
 `internal/api/passkeys.go`, library `github.com/go-webauthn/webauthn` (server only, CGO-free; the agent does not
@@ -822,6 +842,7 @@ File `<data dir>/pk95monitoring.db`. Base taken from `~/code/pk95proxbackup/inte
 (settings, objects, users, sessions, events incl. `details`, migrations via `PRAGMA user_version`,
 run automatically on start), plus:
 
+- `users`: `role`, `last_login` (migration 9; accounts from before became administrators)
 - `series(id INTEGER PK, device_id, name, instance, unit, check_key, last_ts, last_value, UNIQUE(device_id,name,instance))`;
   network checks report their metrics without an instance, so their series are stored under the
   check ID (`net:a1b2c3` → instance `a1b2c3`): several ping or HTTP checks of one device keep
@@ -864,11 +885,11 @@ entered again. CSP: `default-src 'self'; img-src 'self' data:; style-src 'self' 
 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`.
 
 Public:
-- `GET /api/session` → `{setup, version, instance, passkeys, user?, session?: {left, max, idle_minutes}, demo?: {username, password}}` (`demo` only in the public demo; `passkeys`: there is at least one; `user` and `session` only with a valid session; `left`: seconds until it ends unless it is used, `max`: use does not renew it)
+- `GET /api/session` → `{setup, version, instance, passkeys, user?, role?, session?: {left, max, idle_minutes}, demo?: {username, password}}` (`demo` only in the public demo; `passkeys`: there is at least one; `user` and `session` only with a valid session; `left`: seconds until it ends unless it is used, `max`: use does not renew it)
 - A request counts as use of the session when it changes something or carries `X-PK95-Active: 1`. `web/app.js` sends
   that header within a minute after a click, key or scroll, so pages refreshing themselves do not keep a session
   alive. It asks `/api/session` every 30 s, warns 2 minutes before the end and then shows the login page in place.
-- `POST /api/login {username, password}` → `{user}` (rate limited: 10 failures / 15 min per client and per
+- `POST /api/login {username, password}` → `{user, role}` (rate limited: 10 failures / 15 min per client and per
   account + client, a try counts before the password is checked; failures of an account from all addresses only
   slow its sign-ins down by 2 s, so nobody can lock the owner out; clients are IPv4 addresses or IPv6 /64 networks,
   `X-Forwarded-For` only from a private or loopback peer and not on the TLS listener, or as `PK95_TRUSTED_PROXIES` says); `POST /api/logout` → `{ok}`;
@@ -1080,7 +1101,11 @@ Authenticated:
   lose it (`threshold_profile` cleared). A device saved with an unknown profile → 422 `threshold_profile`.
 - `POST /api/settings/test {notify?}` → `{ok}` (unsaved form values; missing secrets from the store); `POST /api/settings/telegram/chats {token?}` → `{chats}`
 - `GET /api/tokens` → `{tokens:[{id, name, prefix, created, last_used}]}`; `POST /api/tokens {name}` → `{token, …}` (plain token only once); `DELETE /api/tokens/{id}`
-- `POST /api/account/password {old, new}` → `{ok}`
+- `GET /api/users` → `{users:[{id, username, role, created, last_login, passkeys, me}]}` (administrators only, as all of
+  these); `POST /api/users {username, password, role}`, `PUT /api/users/{id} {role}`, `POST /api/users/{id}/password
+  {password}`, `DELETE /api/users/{id}/passkeys`, `DELETE /api/users/{id}` → the new list (409 for the own account and the last
+  administrator)
+- `POST /api/account/password {old, new}` → `{ok}` (own account, every role)
 - `GET /api/passkeys` → `{passkeys:[{id, name, rp_id, created, last_used}], self_signed}` (own account only); `POST
   /api/passkeys/begin {name, password}` → `{id, options}` (`PublicKeyCredentialCreationOptions`; 422 `name`/`password`, 409
   as above); `POST /api/passkeys {id, credential}` → the passkey; `DELETE /api/passkeys/{id}` → `{ok}`
@@ -1251,7 +1276,7 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   clock of the engine is set back for the first look at a device), an acknowledged alert, a finished network scan, the
   new VM and the vanished container. Start: about 12 s on a laptop, 110 MiB.
 - Lock: `Server.ServeHTTP` asks `demoAllows` before any route; what is not in `demoOpen` (`internal/api/demo.go`) gets
-  `403 {"error": "In der Demo nicht möglich."}`. Also locked are reading routes: API tokens, passkeys, `/agent/*`,
+  `403 {"error": "In der Demo nicht möglich."}`. Also locked are reading routes: API tokens, passkeys, accounts, `/agent/*`,
   `/api/v1/*`. `GET /api/agents` shows a placeholder for the enrollment key. The simulated agents call
   `core.IngestReport` directly. The UI shows the refusal as a toast in `api()`.
 - Nothing leaves the server: `netguard.Lock()`. Devices have addresses of the sample network that `netguard.Route` leads
@@ -1393,8 +1418,8 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   reload. Both limits empty: the fallback (placeholders) is drawn and named.
 - Settings page `/settings`: one tab per area (`STABS`), the tab in the URL hash – Allgemein (instance, data
   retention; system info), `#notify` Benachrichtigungen, `#agents` Agents
-  (auto-update, central service lists), `#api` Schnittstellen (API tokens, central push), `#account` Konto
-  (passkeys, password). All panes are rendered at once and toggled, so every form keeps its own save button.
+  (auto-update, central service lists), `#api` Schnittstellen (API tokens, central push), `#users` Benutzer
+  (accounts and roles), `#account` Konto (passkeys, password). Other roles only see their account there („Mein Konto“). All panes are rendered at once and toggled, so every form keeps its own save button.
 - Device page, tab "Übersicht", view "Kacheln": every check as a card (name, primary value, second line, usage bar, 6 h
   sparkline from `GET /api/devices/{id}/sparks`, reason), grouped as before; attached agents get their own
   card section (sparks requested with the agent's id). Proxmox nodes, guests and storage, switch ports and

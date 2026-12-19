@@ -245,8 +245,11 @@ func TestServerURL(t *testing.T) {
 type stubAuth struct{}
 
 func (stubAuth) Session(token string, _ store.SessionLimits) (store.Session, error) {
+	if roleRank[token] > 0 {
+		return store.Session{User: store.User{ID: 2, Username: token, Role: token}}, nil
+	}
 	if token == "good" {
-		return store.Session{User: store.User{ID: 1, Username: "admin"}}, nil
+		return store.Session{User: store.User{ID: 1, Username: "admin", Role: store.RoleAdmin}}, nil
 	}
 	return store.Session{}, store.ErrNotFound
 }
@@ -285,7 +288,7 @@ func errorOf(t *testing.T, rec *httptest.ResponseRecorder) string {
 func TestAuthAndCSRF(t *testing.T) {
 	s := testServer()
 	var gotUser string
-	h := s.auth(func(w http.ResponseWriter, r *http.Request) {
+	h := s.auth("GET /x", func(w http.ResponseWriter, r *http.Request) {
 		gotUser = currentUser(r).Username
 		ok(w)
 	})

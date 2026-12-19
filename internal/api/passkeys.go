@@ -321,7 +321,7 @@ func (s *Server) loginPasskey(w http.ResponseWriter, r *http.Request) {
 		internalErr(w, "passkey login", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"user": u.Username})
+	writeJSON(w, http.StatusOK, sessionUser(u))
 }
 
 // passkeyOwner loads the account of a passkey, with this passkey as its only credential.
