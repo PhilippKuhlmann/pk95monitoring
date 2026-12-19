@@ -8373,12 +8373,7 @@ PAGES["/settings"] = async (el, token) => {
     stabs.forEach((b) => {
       const on = b.dataset.stab === k;
       b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1;
-      if (!on) return;
-      if (focus) b.focus();
-      // narrow screens: keep the chosen tab visible in the scrolling bar
-      const bar = b.parentElement;
-      const d = b.getBoundingClientRect().left - bar.getBoundingClientRect().left;
-      if (d < 0 || d + b.offsetWidth > bar.clientWidth) bar.scrollLeft += d - 16;
+      if (on && focus) b.focus();
     });
     qsa("[data-spane]", el).forEach((p) => { p.hidden = p.dataset.spane !== k; });
     history.replaceState({}, "", location.pathname + (k === "general" ? "" : "#" + k));
