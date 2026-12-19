@@ -52,6 +52,7 @@ type authStore interface {
 	Session(token string, lim store.SessionLimits) (store.Session, error)
 	TouchSession(token string, lim store.SessionLimits) error
 	CheckAPIToken(plain string) (store.APIToken, error)
+	CheckScreen(token string) (store.Screen, error)
 	AgentDevice(token string) (string, error)
 }
 
@@ -136,7 +137,7 @@ func (s *Server) routes() {
 
 	a := func(pattern string, h http.HandlerFunc) {
 		s.routeList = append(s.routeList, route{pattern, "session"})
-		m.Handle(pattern, s.auth(h))
+		m.Handle(pattern, s.auth(pattern, h))
 	}
 	a("GET /api/overview", s.overview)
 	a("GET /api/devices", s.listDevices)
@@ -230,6 +231,17 @@ func (s *Server) routes() {
 	a("POST /api/passkeys", s.addPasskey)
 	a("DELETE /api/passkeys/{id}", s.deletePasskey)
 	a("GET /api/system", s.system)
+	a("GET /api/screens", s.listScreens)
+	a("POST /api/screens", s.saveScreen)
+	a("PUT /api/screens/{id}", s.saveScreen)
+	a("POST /api/screens/{id}/link", s.rotateScreen)
+	a("DELETE /api/screens/{id}", s.deleteScreen)
+	a("GET /api/users", s.listUsers)
+	a("POST /api/users", s.createUser)
+	a("PUT /api/users/{id}", s.setUserRole)
+	a("DELETE /api/users/{id}", s.deleteUser)
+	a("POST /api/users/{id}/password", s.resetUserPassword)
+	a("DELETE /api/users/{id}/passkeys", s.deleteUserPasskeys)
 
 	// agents (no session): scripts and binaries are public, registration needs the enrollment
 	// key, the report the agent token.
@@ -251,6 +263,14 @@ func (s *Server) routes() {
 	x("GET /api/v1/devices/{id}", s.v1Device)
 	x("GET /api/v1/alerts", s.v1Alerts)
 	x("GET /api/v1/report", s.availability)
+
+	// dashboards on a TV (secret of the screen's link, read-only)
+	tv := func(pattern string, h func(http.ResponseWriter, *http.Request, store.Screen)) {
+		s.routeList = append(s.routeList, route{pattern, "screen"})
+		m.Handle(pattern, s.screen(h))
+	}
+	tv("GET /api/screen", s.screenConfig)
+	tv("GET /api/screen/boards/{id}", s.screenData)
 
 	m.Handle("/", s.static())
 }
@@ -390,9 +410,9 @@ func ipKey(ip string) string {
 
 type ctxKey struct{}
 
-// auth requires a session; mutating requests also need the header X-PK95: 1 (a custom header
+// auth requires a session with the role the route needs (see routeRole); mutating requests also need the header X-PK95: 1 (a custom header
 // forces a CORS preflight, so other sites cannot send them).
-func (s *Server) auth(next http.HandlerFunc) http.Handler {
+func (s *Server) auth(pattern string, next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(cookieName)
 		if err != nil {
@@ -411,6 +431,10 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 		}
 		if userActive(r) {
 			_ = s.auths.TouchSession(c.Value, lim)
+		}
+		if !allowed(ss.User, pattern) {
+			writeErr(w, http.StatusForbidden, "Dafür fehlen die Rechte: Nötig ist die Rolle „"+roleNames[requiredRole(pattern)]+"“.")
+			return
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, ss.User)))
 	})
@@ -456,7 +480,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 			_ = s.auths.TouchSession(c.Value, lim) // leaves a session alone that has ended
 		}
 		if ss, err := s.auths.Session(c.Value, lim); err == nil {
-			resp["user"] = ss.User.Username
+			resp["user"], resp["role"] = ss.User.Username, ss.User.Role
 			resp["session"] = map[string]any{"left": ss.Left, "max": ss.Max, "idle_minutes": s.C.Sessions().IdleMinutes}
 		}
 	}
@@ -584,6 +608,9 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID, pa
 	if err := s.C.St.CreateSession(tok, userID, passkeyID, sessionTTL); err != nil {
 		return err
 	}
+	if err := s.C.St.NoteLogin(userID); err != nil {
+		log.Printf("note login: %v", err)
+	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", HttpOnly: true, Secure: s.secureCookie(r),
 		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
 	return nil
@@ -622,7 +649,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"user": u.Username})
+	writeJSON(w, http.StatusOK, sessionUser(u))
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
@@ -696,7 +723,7 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 	_ = os.Remove(SetupCodePath(s.C.Opt.DataDir))
 	_ = s.startSession(w, r, id, 0)
 	s.C.Event("info", "System", "Einrichtung abgeschlossen", "Konto „"+req.Username+"“ angelegt.", nil, false)
-	writeJSON(w, http.StatusOK, map[string]any{"user": req.Username})
+	writeJSON(w, http.StatusOK, sessionUser(store.User{Username: req.Username, Role: store.RoleAdmin}))
 }
 
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {

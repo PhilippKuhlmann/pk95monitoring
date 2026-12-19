@@ -1598,3 +1598,62 @@ details.prof[open] .prof-chev { transform: rotate(90deg); }
 .chip { display: inline-flex; align-items: center; padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 12.5px; color: var(--ink-2); background: var(--panel); text-decoration: none; }
 a.chip:hover { border-color: var(--c500); color: var(--accent-ink); }
 .own-thr td { vertical-align: top; }
+
+/* ---------- roles ---------- */
+/* What an account may not do is left out (role on <body>, see "roles" in app.js). The server
+   refuses it in any case. */
+body[data-role="viewer"] :is(.need-op, [data-poll], [data-vbr-poll], [data-ack], [data-unack], [data-ack-alert], [data-bulk-ack],
+  [data-maint], [data-maint-end], .sv-sel, [data-b-new], [data-b-edit], [data-b-tile]),
+body:not([data-role="admin"]) :is(.need-admin, .dt-sel, [data-move], [data-frename], [data-attach], [data-detach], [data-mode-key],
+  [data-mode-group], [data-ck-mode], [data-ck-removable], [data-removable], [data-unhide], [data-unhide-group], [data-accept-all],
+  [data-remove-all], [data-bulk], [data-ev-ign], [data-rule-new], [data-rule-edit], [data-rule-del], [data-ign-new], [data-ign-del],
+  [data-upd-set], [data-bs-add], [data-vbr-edit], [data-vbr-del]),
+body:not([data-role="admin"]) #page a.btn:is([href^="/settings"], [href^="/agents"], [href^="/thresholds"], [href^="/discover"],
+  [href^="/statuspage"], [href$="#settings"]) { display: none !important; }
+/* in a sentence such a link stays as text */
+body:not([data-role="admin"]) #page a:not(.btn):is([href^="/settings"], [href^="/agents"], [href^="/thresholds"], [href^="/discover"],
+  [href^="/statuspage"]) { color: inherit; text-decoration: none; pointer-events: none; }
+
+/* ---------- dashboards on a TV (/screen) ---------- */
+/* Read from a distance: the bar grows with the screen, the dashboard is scaled to fit (screenPage). */
+body.screen { overflow: hidden; } body.screen.idle { cursor: none; }
+.screen #app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+.scr-bar { --fs: clamp(13px, 1.15vw, 44px); flex: none; display: flex; align-items: center; gap: 1em; padding: 0.6em 1.2em; font-size: var(--fs); color: var(--ink); background: var(--panel); border-bottom: 1px solid var(--line); white-space: nowrap; }
+.scr-bar img { width: 1.8em; height: 1.8em; } .scr-bar b { font-weight: 600; }
+.scr-bar [data-s-inst], .scr-bar [data-s-name] { overflow: hidden; text-overflow: ellipsis; } .scr-bar [data-s-name] { color: var(--muted); }
+.scr-bar time { font-size: 1.5em; font-weight: 600; font-variant-numeric: tabular-nums; }
+.scr-dots { display: flex; gap: 0.4em; } .scr-dots i { width: 0.5em; height: 0.5em; border-radius: 50%; background: var(--control); } .scr-dots i.on { background: var(--accent); }
+.scr-state { display: flex; gap: 0.6em; margin-left: auto; } .scr-state .pill { font-size: 0.85em; padding: 0.3em 0.7em; line-height: 1.3; }
+.scr-view { flex: 1; min-height: 0; position: relative; overflow: hidden; margin: 0; padding: 0; }
+.scr-view .board { transform-origin: 0 0; } .scr-view a { pointer-events: none; text-decoration: none; }
+.scr-view .tile-body { overflow: hidden; }
+.scr-msg { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.6em; padding: 1em; font-size: clamp(16px, 1.6vw, 52px); text-align: center; color: var(--muted); }
+.scr-msg b { color: var(--ink); } .scr-msg .icon { width: 3em; height: 3em; }
+.scr-msg .spinner { width: 2em; height: 2em; }
+
+/* tiles with parts of the overview: counters, hints, lists (drawInfo) */
+.tile.bare { padding: 0; border-color: transparent; background: none; box-shadow: none; }
+.tv-status { display: grid; gap: 12px; height: 100%; font-size: 10px; }
+.tv-status .sbadge { flex-direction: row; align-items: center; gap: 1em; padding: 0.4em 1.4em; text-decoration: none; }
+.tv-status .sb-ic { display: grid; } .tv-status .sb-ic .icon { width: 2.4em; height: 2.4em; }
+.tv-status .sb-n { font-size: 3.1em; } .tv-status .sb-w { min-width: 0; font-size: 1.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile .outlook { margin: 0; } .board.free .tile .outlook { height: 100%; } .tile .otile { color: var(--ink); }
+.tv-line { display: grid; grid-template-columns: 104px minmax(0, 2fr) minmax(0, 2.4fr) minmax(0, 4fr) 104px; align-items: center; gap: 0 12px; height: 38px; padding: 0 10px; border-bottom: 1px solid var(--line-soft); line-height: 1.3; }
+.tv-line > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-line.crit { box-shadow: inset 3px 0 0 var(--rose-dot); } .tv-line.warn { box-shadow: inset 3px 0 0 var(--amber-dot); }
+.tv-line.done .tl-dev, .tv-line.done .tl-name { color: var(--muted); }
+.tv-line b { font-weight: 600; } .tl-msg { font-size: 13px; color: var(--ink-2); } .tl-when { font-size: 13px; text-align: right; color: var(--muted); }
+.tv-line { position: relative; } .tl-name { color: var(--ink); } .tl-name::after { content: ""; position: absolute; inset: 0; }
+.tv-line:hover .tl-name { text-decoration: underline; text-underline-offset: 2px; }
+.tl-act { position: relative; z-index: 1; display: grid; place-items: center; }
+.tv-list.ack .tv-line { grid-template-columns: 104px minmax(0, 2fr) minmax(0, 2.4fr) minmax(0, 4fr) 104px 32px; }
+.tv-list.narrow .tv-line { grid-template-columns: 96px minmax(0, 1fr) auto; grid-template-rows: auto auto; align-content: center; height: 58px; gap: 2px 10px; }
+.tv-list.narrow .tl-dev { grid-area: 1 / 2; } .tv-list.narrow .tl-when { grid-area: 1 / 3; } .tv-list.narrow .tl-st { grid-area: 1 / 1 / 3; }
+.tv-list.narrow.ack .tv-line { grid-template-columns: 96px minmax(0, 1fr) auto 32px; } .tv-list.narrow .tl-act { grid-area: 1 / 4 / 3; }
+.tv-list.narrow .tl-name { grid-area: 2 / 2 / 3 / 4; } .tv-list.narrow .tl-msg { display: none; }
+.tv-list.mid .tv-line { grid-template-columns: 96px fit-content(45%) minmax(0, 1fr) auto; } .tv-list.mid.ack .tv-line { grid-template-columns: 96px fit-content(45%) minmax(0, 1fr) auto 32px; }
+.tv-list.mid .tl-dev { grid-area: 1 / 2 / 2 / 4; } .tv-list.mid .tl-when { grid-area: 1 / 4; } .tv-list.mid .tl-act { grid-area: 1 / 5 / 3; }
+.tv-list.mid .tl-name { grid-area: 2 / 2; } .tv-list.mid .tl-msg { display: block; grid-area: 2 / 3 / 3 / 5; }
+.tv-foot { padding: 5px 10px 0; font-size: 12px; line-height: 1.3; color: var(--muted); }
+.tile .dash-ok { height: 100%; justify-content: center; padding: 8px; }
+[data-show]:not([hidden]) { display: grid; gap: 6px; }

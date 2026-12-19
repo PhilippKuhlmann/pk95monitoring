@@ -32,6 +32,7 @@ const ICONS = {
 "back": "M15 19l-7-7 7-7",
 "lock": "M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z",
 "logout": "M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15M12 9l-3 3m0 0l3 3m-3-3h12.75",
+"users": "M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z",
 "user": "M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.5 20.25a7.5 7.5 0 0115 0",
 "sparkles": "M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z",
 "list": "M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zM3.75 12h.007v.008H3.75V12zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm-.375 5.25h.007v.008H3.75v-.008zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z",
@@ -377,8 +378,8 @@ function sessionEnded() {
   qsa("dialog[open]").forEach((d) => d.close());
   render();
 }
-function signedIn(user) {
-  state.user = user; state.expired = maxWarned = false;
+function signedIn(r, name) {
+  state.user = r.user || name; state.role = r.role; state.expired = maxWarned = false;
   app.innerHTML = "";
   render();
 }
@@ -596,11 +597,25 @@ function bindCopy(root) {
 const loadingPanel = () => `<div class="panel flex"><span class="spinner"></span> Lade …</div>`;
 
 // ---------- state, router ----------
-const state = { user: null, setup: false, version: "", instance: "", ov: null, ovAt: 0, groups: [] };
+const state = { user: null, role: "", setup: false, version: "", instance: "", ov: null, ovAt: 0, groups: [] };
 let pageTimer = null;
 let pageToken = 0;
 let onResize = null; // set by pages that draw size-dependent content (charts)
 let onPolled = null; // set by pages that show devices: (id, fresh device data) after "Jetzt prüfen"; may return the text of the toast
+
+// ---------- roles ----------
+// The server decides what an account may do (routeRole in internal/api/users.go). Here the UI only
+// leaves out what would be refused: pages by "role" in NAV, buttons by their selectors in
+// style.css ("roles"), which go by the role on <body>.
+const ROLE_NAMES = { admin: "Administrator", operator: "Bediener", viewer: "Nur lesen" };
+const ROLE_RANK = { viewer: 1, operator: 2, admin: 3 };
+const ROLE_HELP = {
+  admin: "Darf alles: Geräte, Schwellwerte, Agents, Einstellungen und Benutzer.",
+  operator: "Für den Alltag: Alarme quittieren, Wartung setzen, jetzt prüfen und Dashboards bauen. Keine Geräte, keine Einstellungen.",
+  viewer: "Sieht Geräte, Alarme, Dashboards und Berichte, ändert nichts.",
+};
+const can = (role) => (ROLE_RANK[state.role] || 0) >= ROLE_RANK[role];
+const roleOptions = () => Object.keys(ROLE_HELP).map((k) => [k, ROLE_NAMES[k], ROLE_HELP[k]]);
 
 const NAV = [
   { path: "/", label: "Übersicht", icon: "home" },
@@ -615,11 +630,11 @@ const NAV = [
   { path: "/expiry", label: "Ablaufdaten", icon: "calendar" },
   { path: "/reports", label: "Berichte", icon: "chart" },
   { head: "Einrichtung" },
-  { path: "/discover", label: "Netzwerk-Scan", icon: "search" },
-  { path: "/thresholds", label: "Schwellwerte", icon: "pulse" },
+  { path: "/discover", label: "Netzwerk-Scan", icon: "search", role: "admin" },
+  { path: "/thresholds", label: "Schwellwerte", icon: "pulse", role: "admin" },
   { path: "/maintenance", label: "Wartungsfenster", icon: "wrench" },
-  { path: "/statuspage", label: "Statusseiten", icon: "globe" },
-  { path: "/agents", label: "Agents", icon: "download" },
+  { path: "/statuspage", label: "Statusseiten", icon: "globe", role: "admin" },
+  { path: "/agents", label: "Agents", icon: "download", role: "admin" },
   { path: "/settings", label: "Einstellungen", icon: "cog" },
 ];
 
@@ -654,6 +669,8 @@ function themeIcon() {
 function shell() {
   const cur = navPath(location.pathname);
   const collapsed = lsGet("pk95mon-menu") === "collapsed";
+  const nav = NAV.filter((n) => !n.role || can(n.role)).map((n) => (n.path === "/settings" && !can("admin") ? { ...n, label: "Mein Konto", icon: "user" } : n));
+  document.body.dataset.role = state.role;
   document.body.classList.toggle("collapsed", collapsed);
   app.innerHTML = `
     <nav class="topbar">
@@ -666,17 +683,17 @@ function shell() {
       <div class="right">
         <a class="bar-btn alert-ind" href="/alerts" data-go data-alert-ind title="Aktive Alarme" aria-label="Aktive Alarme">${icon("bell")}<span class="alert-count" hidden></span></a>
         <button class="bar-btn" type="button" data-theme-icon title="Zwischen hellem und dunklem Erscheinungsbild wechseln" aria-label="Erscheinungsbild wechseln">${themeIcon()}</button>
-        <span class="user-chip"><span class="avatar">${esc((state.user || "?").slice(0, 2))}</span><span class="uname">${esc(state.user)}</span></span>
+        <span class="user-chip"><span class="avatar">${esc((state.user || "?").slice(0, 2))}</span><span class="uname"${can("admin") ? "" : ` title="Rolle: ${esc(ROLE_NAMES[state.role] || state.role)}"`}>${esc(state.user)}</span></span>
         <button class="bar-btn" type="button" data-logout title="Abmelden" aria-label="Abmelden">${icon("logout")}</button>
       </div>
     </nav>
     <div class="scrim" data-scrim></div>
     <aside class="sidebar" aria-label="Seitenleiste">
       <ul class="nav-list">
-        ${NAV.map((n) => n.head ? `<li class="nav-head">${esc(n.head)}</li>` :
+        ${nav.map((n) => n.head ? `<li class="nav-head">${esc(n.head)}</li>` :
           `<li><a class="nav-link" href="${n.path}" data-go ${cur === n.path || (n.path !== "/" && cur.startsWith(n.path)) ? 'aria-current="page"' : ""}>${icon(n.icon)}<span>${esc(n.label)}</span></a></li>`).join("")}
       </ul>
-      <a href="/settings#update" data-go class="side-foot" style="text-decoration:none">PK95 Monitoring v${esc(state.version)}</a>
+      ${can("admin") ? `<a href="/settings#update" data-go class="side-foot" style="text-decoration:none">` : `<span class="side-foot">`}PK95 Monitoring v${esc(state.version)}${can("admin") ? "</a>" : "</span>"}
     </aside>
     <main>${demoBanner()}<div class="wrap" id="page"></div></main>`;
   qs("[data-menu]").onclick = () => document.body.classList.toggle("menu-open");
@@ -745,14 +762,19 @@ function route(p) {
   return PAGES["/"];
 }
 
+function noAccess(el, title, role) {
+  el.innerHTML = pageHead(title) + empty("Dafür fehlen dir die Rechte", `Nötig ist die Rolle „${ROLE_NAMES[role]}“.`, `<a class="btn" href="/" data-go>Zur Übersicht</a>`, "shield");
+}
+
 async function render() {
+  if (location.pathname === "/screen") return screenPage(); // a TV, without an account
   clearTimeout(pageTimer);
   pageToken++;
   onResize = onPolled = null;
   if (!state.user) {
     try {
       const s = await GET("/api/session");
-      state.setup = s.setup; state.passkeys = !!s.passkeys; state.version = s.version || ""; state.user = s.user || null; state.demo = s.demo || null;
+      state.setup = s.setup; state.passkeys = !!s.passkeys; state.version = s.version || ""; state.user = s.user || null; state.role = s.role || ""; state.demo = s.demo || null;
       setInstance(s.instance);
     } catch (e) {
       app.innerHTML = `<div class="sheet-page"><div class="sheet"><div class="sheet-body">${esc(e.message)}</div></div></div>`;
@@ -772,6 +794,8 @@ async function render() {
   const page = route(location.pathname);
   const el = qs("#page");
   const token = pageToken;
+  const here = NAV.find((n) => n.role && navPath(location.pathname).startsWith(n.path));
+  if (here && !can(here.role)) return noAccess(el, here.label, here.role);
   try { await page(el, token); }
   catch (e) { if (token === pageToken) el.innerHTML = pageHead("Fehler") + callout("red", "Die Seite konnte nicht geladen werden", esc(e.message)); }
 }
@@ -919,7 +943,7 @@ function loginPage() {
   form.onsubmit = async (e) => {
     e.preventDefault();
     const v = formValues(form);
-    try { const r = await POST("/api/login", v); signedIn(r.user || v.username); }
+    try { const r = await POST("/api/login", v); signedIn(r, v.username); }
     catch (err) { showErrors(form, err); }
   };
   const pk = qs("[data-passkey]", form);
@@ -957,7 +981,7 @@ function setupPage() {
   form.onsubmit = async (e) => {
     e.preventDefault();
     const v = formValues(form);
-    try { const r = await POST("/api/setup", v); state.setup = false; history.replaceState({}, "", "/"); signedIn(r.user || v.username); }
+    try { const r = await POST("/api/setup", v); state.setup = false; history.replaceState({}, "", "/"); signedIn(r, v.username); }
     catch (err) { showErrors(form, err); }
   };
 }
@@ -1031,7 +1055,7 @@ function navPath(path) {
     try { key = decodeURIComponent(key); } catch (e) { /* keep it */ }
     if (separateCheck(key)) return sectionHref(key);
   }
-  return path;
+  return path === "/screens" ? "/dashboards" : path;
 }
 
 // alertHref is where an alert leads: its check page; updates and system log rules have their
@@ -1102,19 +1126,57 @@ function outlookRow(o) {
   return tiles.length ? `<nav class="outlook" aria-label="Sicherungen, Speicher, Ablaufdaten und Updates">${tiles.join("")}</nav>` : "";
 }
 
+// ovFrame is what the overview says above its content: when it was checked last, that notifications
+// fail (the monitoring itself has a problem: everything may look green while no alert arrives) and
+// what is neither good nor bad.
+function ovFrame(r) {
+  const t = r.totals || {}, failed = r.notify_failed || [], lastPoll = (r.devices || []).reduce((a, d) => Math.max(a, d.last_poll || 0), 0);
+  const notice = failed.length ? callout("red", `Benachrichtigungen kommen nicht an: ${failed.map((f) => f.channel).join(", ")}`,
+    failed.map((f) => `${failed.length > 1 ? `<b>${esc(f.channel)}</b> ` : ""}Seit ${esc(fmtTime(f.since))}: ${esc(f.error)}`).join("<br>"), `<a class="btn gray sm" href="/settings#notify" data-go>Einstellungen prüfen</a>`) : "";
+  const noData = int(t.devices) - int(t.online) - int(t.devices_offline) - int(t.maintenance);
+  const more = [
+    noData > 0 ? `<span title="Noch nicht abgefragt oder noch keine Meldung seit dem Start">${plural(noData, "Gerät", "Geräte")} ohne Daten</span>` : "",
+    int(t.checks_unknown) ? `<span title="Dienste ohne aktuelle Werte">${plural(int(t.checks_unknown), "Dienst", "Dienste")} ohne Werte</span>` : "",
+    int(t.maintenance) ? `<a href="/devices?state=maintenance" data-go>${plural(int(t.maintenance), "Gerät", "Geräte")} in Wartung</a>` : "",
+    int(t.disabled) ? `<a href="/devices?state=disabled" data-go>${plural(int(t.disabled), "Gerät", "Geräte")} deaktiviert</a>` : "",
+  ].filter(Boolean);
+  return { notice, sub: `${state.instance ? esc(state.instance) + " · " : ""}<span title="${esc(fmtTime(lastPoll, true))}">Zuletzt geprüft ${esc(fmtAgo(lastPoll))}</span>`,
+    meta: more.length ? `<div class="dash-meta">${more.join('<span aria-hidden="true">·</span>')}</div>` : "" };
+}
+const ovActions = (custom) => `<button class="ib" type="button" data-refresh title="Aktualisieren" aria-label="Aktualisieren">${icon("refresh")}</button>${custom ? `<button class="btn gray" type="button" data-b-edit>${icon("pencil")} Anpassen</button>` : ""}<button class="btn need-admin" type="button" data-add>${icon("plus")} Gerät hinzufügen</button>`;
+
+// HOME is the dashboard shown as the overview once somebody has arranged it their own way
+// (internal/core/boards.go); until then, and without devices, it is the built-in page.
+const HOME = "home";
+let homeEdit = false; // open it in edit mode, once
+async function customizeHome() {
+  const tiles = await templateTiles(OVERVIEW_TILES, { devices: [], folders: [] });
+  try { await PUT("/api/dashboards/" + HOME, { name: "Übersicht", rev: 0, tiles }); }
+  catch (e) { if (e.status !== 409) throw e; } // somebody else was faster: go on with theirs
+  homeEdit = true;
+  await render();
+}
+
 PAGES["/"] = async (el, token) => {
+  el.innerHTML = pageHead("Übersicht", "Lade …");
+  const [bl, ov] = await Promise.all([GET("/api/dashboards"), Date.now() - state.ovAt > 5000 || !state.ov ? loadOverview() : state.ov]);
+  if (token !== pageToken) return;
+  if ((bl.dashboards || []).some((b) => b.id === HOME) && (ov.devices || []).length) {
+    boardEdit = homeEdit ? HOME : ""; homeEdit = false;
+    return boardPage(el, token, true);
+  }
   let evFilter = lsGet("pk95mon-dash-ev") === "warn" ? "warn" : "all";
   let only = "", ackedOpen = false; // filter ("offline", "warn", "crit"), acknowledged part
   const draw = async (fresh) => {
     const r = fresh || Date.now() - state.ovAt > 5000 || !state.ov ? await loadOverview() : state.ov;
     if (token !== pageToken) return;
     const devs = r.devices || [], alerts = r.alerts || [];
-    const head = (sub) => pageHead("Übersicht", sub, `<button class="ib" type="button" data-refresh title="Aktualisieren" aria-label="Aktualisieren">${icon("refresh")}</button><button class="btn" type="button" data-add>${icon("plus")} Gerät hinzufügen</button>`);
+    const head = (sub) => pageHead("Übersicht", sub, ovActions(devs.length));
     if (!devs.length) {
       el.innerHTML = `<div class="dash">` + head("Noch nichts eingerichtet.") +
         empty("Noch keine Geräte", "Proxmox VE (über die API), SNMP-Geräte wie Switches, USVs und Drucker sowie Netzwerk-Checks fügst du hier hinzu. Linux- und Windows-Server meldest du mit dem Agent an.",
-          `<div class="flex" style="justify-content:center;margin-top:8px"><button class="btn" type="button" data-add2>${icon("plus")} Gerät hinzufügen</button><a class="btn gray" href="/agents" data-go>${icon("download")} Agent installieren</a></div>`, "server") +
-        `<div class="panel"><div class="panel-head"><div class="panel-title">Erste Schritte</div></div><ol class="steps">
+          `<div class="flex" style="justify-content:center;margin-top:8px"><button class="btn need-admin" type="button" data-add2>${icon("plus")} Gerät hinzufügen</button><a class="btn gray" href="/agents" data-go>${icon("download")} Agent installieren</a></div>`, "server") +
+        `<div class="panel need-admin"><div class="panel-head"><div class="panel-title">Erste Schritte</div></div><ol class="steps">
           <li><span><b>Proxmox VE</b> – API-Token anlegen (nur Leserechte) und über „Gerät hinzufügen“ eintragen. Knoten, VMs, Container, Speicher, Platten, Updates und Sicherungen werden dann überwacht.</span></li>
           <li><span><b>Server mit dem Agent</b> – unter <a href="/agents" data-go>Agents</a> den Befehl für Linux oder Windows kopieren und auf dem Server ausführen.</span></li>
           <li><span><b>Netzwerk</b> – Switches, USV und Drucker per SNMP, Websites und Dienste per Ping, HTTP, TCP, DNS oder TLS.</span></li>
@@ -1129,7 +1191,6 @@ PAGES["/"] = async (el, token) => {
     const openOff = offline.filter((p) => !p.acked), ackedOff = offline.filter((p) => p.acked);
     const nCrit = open.filter((p) => p.state === "crit").length, nWarn = open.length - nCrit;
     if (only && !{ offline: offline.length, warn: nWarn, crit: nCrit }[only]) only = "";
-    const lastPoll = devs.reduce((a, d) => Math.max(a, d.last_poll || 0), 0);
     // the open alert of a line (device and check), to acknowledge it from here
     const alertOf = new Map(alerts.map((a) => [`${a.device_id}|${a.check_key}`, a]));
     const ackBtn = (p) => { const a = alertOf.get(`${p.device_id}|${p.key}`); return a && !a.acked_by ? `<button class="ib" type="button" title="Quittieren" aria-label="${esc(`${p.device} · ${p.key === "reach" ? "Erreichbarkeit" : p.name} quittieren`)}" data-ack="${esc(a.id)}" data-ack-label="${esc(`${p.device} · ${p.key === "reach" ? "Erreichbarkeit" : p.name}`)}">${icon("check")}</button>` : ""; };
@@ -1150,18 +1211,7 @@ PAGES["/"] = async (el, token) => {
         ${badge("", "ok", "check", int(t.checks_ok), "OK", "in Ordnung", !int(t.checks_ok))}
         ${badge("warn", "warn", "warn", nWarn, "Warnung", "beobachten", !nWarn)}
         ${badge("crit", "crit", "x", nCrit, "Kritisch", "mit Fehler", !nCrit)}</div></section></div>`;
-    // the monitoring itself has a problem: everything may look green while no alert arrives
-    const failed = r.notify_failed || [];
-    const notice = failed.length ? callout("red", `Benachrichtigungen kommen nicht an: ${failed.map((f) => f.channel).join(", ")}`,
-      failed.map((f) => `${failed.length > 1 ? `<b>${esc(f.channel)}</b> ` : ""}Seit ${esc(fmtTime(f.since))}: ${esc(f.error)}`).join("<br>"), `<a class="btn gray sm" href="/settings#notify" data-go>Einstellungen prüfen</a>`) : "";
-    const noData = int(t.devices) - int(t.online) - int(t.devices_offline) - int(t.maintenance);
-    // what is neither good nor bad: one quiet line, only what there is
-    const more = [
-      noData > 0 ? `<span title="Noch nicht abgefragt oder noch keine Meldung seit dem Start">${plural(noData, "Gerät", "Geräte")} ohne Daten</span>` : "",
-      int(t.checks_unknown) ? `<span title="Dienste ohne aktuelle Werte">${plural(int(t.checks_unknown), "Dienst", "Dienste")} ohne Werte</span>` : "",
-      int(t.maintenance) ? `<a href="/devices?state=maintenance" data-go>${plural(int(t.maintenance), "Gerät", "Geräte")} in Wartung</a>` : "",
-      int(t.disabled) ? `<a href="/devices?state=disabled" data-go>${plural(int(t.disabled), "Gerät", "Geräte")} deaktiviert</a>` : "",
-    ].filter(Boolean);
+    const frame = ovFrame(r);
 
     // a problem as a table line; an acknowledged one says who acknowledged it instead of the button
     const HEAD = (cols) => `<thead><tr>${cols.map((c) => `<th>${c}</th>`).join("")}<th><span class="sr-only">Aktion</span></th></tr></thead>`;
@@ -1203,8 +1253,7 @@ PAGES["/"] = async (el, token) => {
 
     // a refresh keeps the place in the list (and the keyboard focus on it); another filter starts at the top
     const was = qs(".dash-scroll", el), top = was && was.dataset.only === only ? was.scrollTop : 0, focused = !!was && document.activeElement === was;
-    el.innerHTML = `<div class="dash">` + head(`${state.instance ? esc(state.instance) + " · " : ""}<span title="${esc(fmtTime(lastPoll, true))}">Zuletzt geprüft ${esc(fmtAgo(lastPoll))}</span>`) + notice + badges +
-      (more.length ? `<div class="dash-meta">${more.join('<span aria-hidden="true">·</span>')}</div>` : "") + outlookRow(r.outlook || {}) + probPanel + evPanel + `</div>`;
+    el.innerHTML = `<div class="dash">` + head(frame.sub) + frame.notice + badges + frame.meta + outlookRow(r.outlook || {}) + probPanel + evPanel + `</div>`;
     const box = qs(".dash-scroll", el);
     if (box) { box.dataset.only = only; box.scrollTop = top; if (focused) box.focus({ preventScroll: true }); }
     // redraw after a click and keep the keyboard focus on the control (or on the first badge button)
@@ -1215,10 +1264,10 @@ PAGES["/"] = async (el, token) => {
     qsa("[data-evf]", el).forEach((b) => b.onclick = () => { evFilter = b.dataset.evf; lsSet("pk95mon-dash-ev", evFilter); redraw(`[data-evf="${evFilter}"]`); });
     qs("[data-refresh]", el).onclick = (e) => run(e.currentTarget, () => draw(true));
     qs("[data-add]", el).onclick = () => addDevice();
+    qs("[data-b-edit]", el).onclick = (e) => run(e.currentTarget, customizeHome);
     bindAck(el, () => draw(true));
     bindRowLinks(el);
   };
-  el.innerHTML = pageHead("Übersicht", "Lade …");
   await draw(false);
   every(15000, token, () => draw(false));
 };
@@ -1322,7 +1371,7 @@ PAGES["/devices"] = async (el, token) => {
         <button class="btn sm" type="button" data-move>${icon("folder")} In Ordner verschieben …</button>
         <button class="btn ghost sm" type="button" data-sel-clear>Auswahl aufheben</button></div>` :
       (all.length ? empty("Nichts gefunden", "Kein Gerät passt zu den Filtern.", `<button class="btn gray" type="button" data-reset>Filter zurücksetzen</button>`, "search") :
-        empty("Noch keine Geräte", "Proxmox VE, SNMP-Geräte und Netzwerk-Checks fügst du hier hinzu, Linux- und Windows-Server mit dem Agent.", `<div class="flex" style="justify-content:center"><button class="btn" type="button" data-add2>${icon("plus")} Gerät hinzufügen</button><a class="btn gray" href="/agents" data-go>Agent installieren</a></div>`, "server"));
+        empty("Noch keine Geräte", "Proxmox VE, SNMP-Geräte und Netzwerk-Checks fügst du hier hinzu, Linux- und Windows-Server mit dem Agent.", `<div class="flex" style="justify-content:center"><button class="btn need-admin" type="button" data-add2>${icon("plus")} Gerät hinzufügen</button><a class="btn gray" href="/agents" data-go>Agent installieren</a></div>`, "server"));
     bindPoll(box);
     bindRowLinks(box);
     // folders: open/close, rename
@@ -1427,7 +1476,7 @@ PAGES["/devices"] = async (el, token) => {
     drawList();
   };
   el.innerHTML = pageHead("Geräte", "Alles, was überwacht wird: Proxmox VE, Server mit Agent, SNMP-Geräte und Netzwerk-Checks.",
-    `<button class="btn" type="button" data-add>${icon("plus")} Gerät hinzufügen</button>`) + `<div data-toolbar></div><div data-list>${loadingPanel()}</div>`;
+    `<button class="btn need-admin" type="button" data-add>${icon("plus")} Gerät hinzufügen</button>`) + `<div data-toolbar></div><div data-list>${loadingPanel()}</div>`;
   qs("[data-add]", el).onclick = () => addDevice(load);
   await load();
   if (token === pageToken) onPolled = () => { load().catch(() => {}); };
@@ -2064,9 +2113,10 @@ PAGES["/devices/:id"] = async (el, token) => {
   }
   if (token !== pageToken) return;
   const hash = location.hash.slice(1);
-  let tab = DTABS.some(([k]) => k === hash) ? hash : "overview";
+  const shown = DTABS.filter(([k]) => k !== "settings" || can("admin"));
+  let tab = shown.some(([k]) => k === hash) ? hash : "overview";
   let seq = 0;
-  el.innerHTML = `<div data-head></div><div class="tabs" role="tablist" aria-label="Ansicht">${DTABS.map(([k, l, ic]) => `<button type="button" role="tab" id="tab-${k}" aria-controls="tabpanel" data-tab="${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}">${icon(ic)}${l}</button>`).join("")}</div><div data-body id="tabpanel" role="tabpanel"></div>`;
+  el.innerHTML = `<div data-head></div><div class="tabs" role="tablist" aria-label="Ansicht">${shown.map(([k, l, ic]) => `<button type="button" role="tab" id="tab-${k}" aria-controls="tabpanel" data-tab="${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}">${icon(ic)}${l}</button>`).join("")}</div><div data-body id="tabpanel" role="tabpanel"></div>`;
   const head = qs("[data-head]", el), body = qs("[data-body]", el);
   const reload = async () => { const r = await GET(`/api/devices/${enc(id)}`); if (token !== pageToken) return; data = r; state.ovAt = 0; drawHead(); if (tab === "overview") drawTab(); };
   const ovAlive = () => token === pageToken && tab === "overview";
@@ -2159,7 +2209,7 @@ PAGES["/devices/:id"] = async (el, token) => {
         `<button class="btn sm" type="button" data-suggest="${i}">${icon("link")} Zuordnen</button>`);
     });
     if (mt) notes += callout("", `Wartung bis ${fmtTime(dv.maintenance.until, true)}`, (dv.maintenance.note ? esc(dv.maintenance.note) + " – " : "") + "Alarme und Benachrichtigungen sind bis dahin stumm, die Werte werden weiter aufgezeichnet.", `<button class="btn gray sm" type="button" data-maint-end>${icon("stop")} Wartung beenden</button>`);
-    if (dv.enabled === false) notes += callout("yellow", "Deaktiviert", "Dieses Gerät wird nicht abgefragt. Unter „Bearbeiten“ schaltest du es wieder ein.");
+    if (dv.enabled === false) notes += callout("yellow", "Deaktiviert", "Dieses Gerät wird nicht abgefragt." + (can("admin") ? " Unter „Bearbeiten“ schaltest du es wieder ein." : ""));
     if (st.error && dv.enabled !== false) notes += callout("red", "Nicht erreichbar", esc(st.error) + (st.last_ok ? ` · zuletzt erreichbar ${esc(fmtAgo(st.last_ok))} (${esc(fmtTime(st.last_ok, true))})` : ""));
     if (dv.no_alerts) notes += callout("", "Keine Alarme", "Für dieses Gerät gibt es keine Alarme und Benachrichtigungen – die Zustände werden nur angezeigt.");
     // problems that live on other pages (system logs, updates, backups) do not show below; the
@@ -2178,8 +2228,8 @@ PAGES["/devices/:id"] = async (el, token) => {
       `${pollBtn(dv)}
        ${dv.type !== "agent" && dv.type !== "m365" && !par ? `<button class="btn gray" type="button" data-attach>${icon("link")} Anhängen</button>` : ""}
        <button class="btn gray" type="button" data-maint>${icon("wrench")} Wartung</button>
-       <button class="btn gray" type="button" data-edit>${icon("pencil")} Bearbeiten</button>
-       <button class="ib red" type="button" data-del title="Löschen" aria-label="Gerät löschen">${icon("trash")}</button>`, par ? [`/devices/${enc(par.id)}`, par.name] : ["/devices", "Geräte"]) + notes;
+       <button class="btn gray need-admin" type="button" data-edit>${icon("pencil")} Bearbeiten</button>
+       <button class="ib red need-admin" type="button" data-del title="Löschen" aria-label="Gerät löschen">${icon("trash")}</button>`, par ? [`/devices/${enc(par.id)}`, par.name] : ["/devices", "Geräte"]) + notes;
     bindPoll(head);
     qs("[data-maint]", head).onclick = () => maintenanceDialog(data.device, reload);
     const me = qs("[data-maint-end]", head);
@@ -3317,7 +3367,7 @@ function portView(list, dv) {
       ${td("Empfangen", esc(isNum(rx) ? fmtVal(rx, "B/s") : "—"), "num small pt-meta" + (isNum(rx) ? "" : " pt-empty"))}
       ${td("Senden", esc(isNum(tx) ? fmtVal(tx, "B/s") : "—"), "num small pt-meta" + (isNum(tx) ? "" : " pt-empty"))}
       <td class="spark-cell pt-spark${hasTraffic ? "" : " pt-empty"}">${hasTraffic ? sparkBox(dv.id, c.key, { names: ["if.rx", "if.tx"], inst: instOf(c, "if.rx") ?? instOf(c, "if.tx") }, cardTone(c), "tspark") : ""}</td>
-      <td class="pt-alarm"><label class="check"><input type="checkbox" data-port-alarm="${esc(name)}" data-descr="${esc(fa.Beschreibung || "")}" data-fk="pa:${esc(name)}" ${on ? "checked" : ""} aria-label="Alarm bei Link-Ausfall für Port ${esc(name)}"><span class="pt-alarm-t" aria-hidden="true">Alarm bei Link-Ausfall</span></label></td>
+      <td class="pt-alarm"><label class="check"><input type="checkbox" ${can("admin") ? "" : "disabled"} data-port-alarm="${esc(name)}" data-descr="${esc(fa.Beschreibung || "")}" data-fk="pa:${esc(name)}" ${on ? "checked" : ""} aria-label="Alarm bei Link-Ausfall für Port ${esc(name)}"><span class="pt-alarm-t" aria-hidden="true">Alarm bei Link-Ausfall</span></label></td>
       <td class="act ck-act pt-mode">${modeBtn(c)}</td></tr>`;
   });
   const none = !list.some((c) => portShown(portState(c), f));
@@ -5997,7 +6047,7 @@ PAGES["/eventlog"] = async (el, token) => {
         <div class="rp-bar" style="padding:0 16px"><div class="seg" role="group" aria-label="System"><button type="button" data-osf="all" aria-pressed="${osf === "all"}">Alle</button><button type="button" data-osf="windows" aria-pressed="${osf === "windows"}">Windows</button><button type="button" data-osf="linux" aria-pressed="${osf === "linux"}">Linux</button></div></div>
         <div class="table-wrap"><table class="resp ev-rules"><thead><tr><th>Aktiv</th><th>Regel</th><th>Filter</th><th>Alarm</th><th><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
         ${listed.map((r) => `<tr class="${r.enabled ? "" : "ev-off"}">
-          <td data-l="Aktiv"><label class="check"><input type="checkbox" data-rule-on="${esc(r.id)}" ${r.enabled ? "checked" : ""} aria-label="${esc(r.name)} aktiv"><span></span></label></td>
+          <td data-l="Aktiv"><label class="check"><input type="checkbox" ${can("admin") ? "" : "disabled"} data-rule-on="${esc(r.id)}" ${r.enabled ? "checked" : ""} aria-label="${esc(r.name)} aktiv"><span></span></label></td>
           <td data-l="Regel"><b>${esc(r.name)}</b> ${pill(OS_NAMES[ruleOS(r)])} ${ruleTag(r)}${r.off ? `<div class="t-sub">auf ${int(r.off)} ${r.off === 1 ? "Gerät" : "Geräten"} abgeschaltet</div>` : ""}</td>
           <td data-l="Filter" class="small">${esc(r.filter)}</td>
           <td data-l="Alarm" class="small">${esc(r.trigger)}</td>
@@ -6050,7 +6100,7 @@ PAGES["/eventlog"] = async (el, token) => {
 // internal/core/boards.go). Tiles lie where the user puts them; they never overlap.
 // Saving is immediate: every change in edit mode sends the whole dashboard; rev keeps two people
 // from overwriting each other.
-const TILE_KINDS = [["bar", "Balken"], ["column", "Säulen"], ["pie", "Torte"], ["donut", "Ring"], ["gauge", "Tacho"], ["line", "Verlauf"], ["number", "Zahl"], ["text", "Text"], ["clock", "Uhr"]];
+const TILE_KINDS = [["bar", "Balken"], ["column", "Säulen"], ["pie", "Torte"], ["donut", "Ring"], ["gauge", "Tacho"], ["line", "Verlauf"], ["number", "Zahl"], ["problems", "Probleme"], ["status", "Zustand"], ["outlook", "Hinweise"], ["events", "Ereignisse"], ["text", "Text"], ["clock", "Uhr"]];
 const TILE_KIND_ART = { // small pictures for the choice of the kind, 32 × 24
   bar: '<path d="M4 5h22M4 12h15M4 19h9" stroke-width="4"/>',
   column: '<path d="M7 21V11M16 21V4M25 21v-6" stroke-width="5"/>',
@@ -6059,18 +6109,39 @@ const TILE_KIND_ART = { // small pictures for the choice of the kind, 32 × 24
   gauge: '<path d="M6.5 19a11 11 0 1119 0" stroke-width="3"/><path d="M16 14.5l5-6" stroke-width="2"/><circle cx="16" cy="14.5" r="1.8" fill="currentColor" stroke="none"/>',
   line: '<path d="M3 18l7-7 6 4 12-11" stroke-width="2.5"/>',
   number: '<text x="16" y="18" text-anchor="middle" font-size="17" font-weight="700" fill="currentColor" stroke="none">42</text>',
+  problems: '<path d="M11 5h16M11 12h16M11 19h10" stroke-width="2"/><path d="M5 5h.01M5 12h.01M5 19h.01" stroke-width="4"/>',
+  status: '<rect x="3" y="6" width="11" height="12" rx="1.5" stroke-width="1.5"/><path d="M6 12l2 2 3-4" stroke-width="1.8"/><rect x="18" y="6" width="11" height="12" rx="1.5" stroke-width="1.5"/><path d="M21.5 10l4 4M25.5 10l-4 4" stroke-width="1.8"/>',
+  outlook: '<rect x="5" y="5" width="22" height="16" rx="1.5" stroke-width="1.5"/><path d="M5 10h22M11 2.5v5M21 2.5v5M16 13v3" stroke-width="1.8"/><path d="M16 18.6h.01" stroke-width="2.2"/>',
+  events: '<circle cx="10" cy="12" r="7" stroke-width="1.8"/><path d="M10 8v4l2.5 1.5M21 6h7M22 12h6M21 18h7" stroke-width="1.8"/>',
   text: '<path d="M5 5h22M5 10h22M5 15h22M5 20h12" stroke-width="2"/>',
   clock: '<circle cx="16" cy="12" r="9.5" stroke-width="2"/><path d="M16 6.5V12l4 2.5" stroke-width="2"/>',
 };
 const GRID = 24, GRID_ROW = 24; // columns, and height of a row in px (as in style.css)
 const GRID_MIN = 720; // px: below, the tiles stand one below the other
-const TILE_SIZE = { number: [6, 10], line: [24, 16], text: [12, 6], clock: [6, 6] }; // of a new tile, else 12 × 16
+const TILE_SIZE = { number: [6, 10], line: [24, 16], text: [12, 6], clock: [6, 6], problems: [24, 18], status: [24, 5], outlook: [24, 5], events: [24, 14] }; // of a new tile, else 12 × 16
 const tileSize = (kind) => TILE_SIZE[kind] || [12, 16];
-const isChart = (t) => t.kind !== "text" && t.kind !== "clock";
-const tileMin = (t) => (isChart(t) ? [4, 7] : [3, 3]);
+// INFO_TILES show parts of the overview instead of a metric (internal/core/infotile.go): title, what is said about them.
+const INFO_TILES = {
+  problems: ["Offene Probleme", "Was gerade nicht in Ordnung ist: nicht erreichbare Geräte, Fehler und Warnungen, wie auf der Übersicht."],
+  status: ["Zustand", "Wie viele Geräte und Dienste in Ordnung sind und wie viele nicht. Quittierte Probleme zählen nicht mit."],
+  outlook: ["Hinweise", "Ob die Sicherungen gelaufen sind und was als Nächstes voll wird, abläuft oder Updates braucht."],
+  events: ["Letzte 12 Stunden", "Was bei deinen Geräten zuletzt passiert ist. Anmeldungen und geänderte Einstellungen stehen nicht darin."],
+};
+const isInfo = (t) => !!INFO_TILES[t.kind], isList = (t) => t.kind === "problems" || t.kind === "events";
+const isChart = (t) => !isInfo(t) && t.kind !== "text" && t.kind !== "clock";
+const hasHead = (t) => isChart(t) || isList(t) || !!t.title;
+const tileMin = (t) => (isChart(t) ? [4, 7] : isList(t) ? [6, 6] : isInfo(t) ? [4, 4] : [3, 3]);
 const TEXT_SIZES = [["s", "Klein"], ["m", "Normal"], ["l", "Groß"], ["xl", "Sehr groß"]];
 const TEXT_ALIGNS = [["left", "Links"], ["center", "Mittig"], ["right", "Rechts"]];
-const CLOCK_SHOW = [["seconds", "Sekunden"], ["date", "Wochentag und Datum"], ["live", "Anzeigen, ob das Dashboard live ist"]];
+// what can be switched on and off in a tile: name, label, whether a new tile has it
+const TILE_SHOW = {
+  clock: [["seconds", "Sekunden", 1], ["date", "Wochentag und Datum", 1], ["live", "Anzeigen, ob das Dashboard live ist", 1]],
+  problems: [["offline", "Nicht erreichbare Geräte", 1], ["crit", "Kritisch", 1], ["warn", "Warnungen", 1], ["acked", "Auch quittierte, am Ende der Liste"]],
+  status: [["online", "Geräte online", 1], ["offline", "Geräte offline", 1], ["ok", "Dienste OK", 1], ["warn", "Warnungen", 1], ["crit", "Kritisch", 1]],
+  outlook: [["backups", "Sicherungen", 1], ["storage", "Speicher, der voll wird", 1], ["expiry", "Ablaufdaten (Zertifikate, Domains, Lizenzen)", 1], ["updates", "Updates", 1]],
+  events: [["info", "Auch Hinweise und „Wieder OK“, nicht nur Warnungen und Fehler", 1]],
+};
+const newShow = (kind) => (TILE_SHOW[kind] || []).filter((x) => x[2]).map((x) => x[0]);
 const TILE_COLORS = [["state", "Nach Zustand (grün, gelb, rot)"], ["multi", "Verschiedene Farben"], ["c0", "Blau"], ["c1", "Orange"], ["c2", "Türkis"], ["c3", "Gelb"], ["c4", "Pink"], ["c5", "Grün"]];
 const TILE_RANGES = [["5m", "5 Min."], ["15m", "15 Min."], ["30m", "30 Min."], ...RANGES];
 const TILE_STATS = [["last", "Aktuell (letzte Messung)"], ["avg", "Durchschnitt"], ["max", "Höchster Wert"], ["min", "Niedrigster Wert"]];
@@ -6080,7 +6151,7 @@ const N_TILE_COLORS = 8; // .q0 … .q7 in style.css; further slices of a pie ar
 const isPie = (t) => t.kind === "pie" || t.kind === "donut";
 // isShare: a pie of anything but percentages shows the parts of the sum
 const isShare = (t, unit) => isPie(t) && unit !== "%";
-const tileTitle = (t) => t.title || (t.kind === "text" ? "Text" : t.kind === "clock" ? "Uhr" : metricLabel(t.metric));
+const tileTitle = (t) => t.title || (isInfo(t) ? INFO_TILES[t.kind][0] : t.kind === "text" ? "Text" : t.kind === "clock" ? "Uhr" : metricLabel(t.metric));
 
 // Layouts are lists of {id, x, y, w, h} in grid units.
 const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -6127,6 +6198,11 @@ function tileClasses(t, d, items) {
 }
 
 function tileSub(t, d) {
+  if (t.kind === "problems" && d) {
+    const open = (d.problems || []).filter((p) => !p.acked), n = (f) => open.filter(f).length, off = n((p) => p.key === "reach"), crit = n((p) => p.key !== "reach" && p.state === "crit"), warn = open.length - off - crit;
+    if (d.total > (d.problems || []).length) return `${d.problems.length} von ${d.total}`;
+    return [off && `${off} offline`, crit && `${crit} kritisch`, warn && plural(warn, "Warnung", "Warnungen")].filter(Boolean).join(" · ");
+  }
   if (!isChart(t)) return "";
   const parts = [];
   if (t.title && t.title !== metricLabel(t.metric)) parts.push(metricLabel(t.metric));
@@ -6150,10 +6226,12 @@ const stateMark = (st) => (st === "warn" || st === "crit" ? `<span class="tone-$
 // drawTile draws the data d of tile t into box (which must be in the page: the charts follow its size).
 function drawTile(box, t, d) {
   const free = !!box.closest(".board.free"); // there the tile has a fixed height, else the content may be higher
-  const tall = Math.max(isChart(t) ? 110 : 40, t.h * GRID_ROW - (isChart(t) || t.title ? 108 : 58));
+  const tall = Math.max(isChart(t) || isList(t) ? 110 : 40, t.h * GRID_ROW - (hasHead(t) ? 108 : 58));
   box.style.height = free ? "" : t.kind === "text" ? "auto" : tall + "px";
   const H = free ? box.clientHeight : tall;
   box.onpointermove = box.onpointerleave = null;
+  delete box.dataset.pages;
+  if (isInfo(t)) { drawInfo(box, t, d, H, free); return; }
   if (t.kind === "text") { drawText(box, t); return; }
   if (t.kind === "clock") { drawClock(box, t, H); return; }
   const items = d ? d.items.filter((x) => !x.off) : [];
@@ -6192,6 +6270,66 @@ function drawTile(box, t, d) {
     }).join("")}</div>`;
   }
   bindTileTip(box, items, d, label);
+}
+
+const INFO_ZOOM = { s: 0.85, m: 1, l: 1.25, xl: 1.6 }; // size of the letters in lists
+
+// drawInfo draws a tile that shows a part of the overview.
+function drawInfo(box, t, d, H, free) {
+  if (!d) { box.innerHTML = `<div class="tile-empty"><span class="spinner"></span></div>`; return; }
+  const W = box.clientWidth || 400, z = INFO_ZOOM[t.size] || 1;
+  if (!free && !isList(t)) box.style.height = "auto";
+  if (t.kind === "status") {
+    const s = d.status || {}, all = [["online", "ok", "check", "Online", "/devices"], ["offline", "crit", "power", "Offline", "/devices"], ["ok", "ok", "check", "OK", "/devices"], ["warn", "warn", "warn", "Warnung", "/alerts"], ["crit", "crit", "x", "Kritisch", "/alerts"]].filter(([k]) => isNum(s[k]));
+    // as many beside each other as makes them largest
+    let k = 0, cols = 1;
+    for (let c = 1; c <= all.length; c++) {
+      const r = Math.ceil(all.length / c), x = Math.min((W - 12 * (c - 1)) / c / 195, (H - 12 * (r - 1)) / r / 66);
+      if (x > k) { k = x; cols = c; }
+    }
+    if (!free) { cols = Math.max(1, Math.min(all.length, Math.floor(W / 165))); k = Math.min(1, (W - 12 * (cols - 1)) / cols / 195); }
+    box.innerHTML = `<div class="tv-status" style="grid-template-columns:repeat(${cols},minmax(0,1fr));font-size:${(10 * Math.max(0.7, Math.min(3, k))).toFixed(1)}px">${all.map(([key, tone, ic, word, href]) =>
+      `<a class="sbadge ${tone} ${(key === "offline" ? s.offline_open : s[key]) ? "" : "zero"}" href="${href}" data-go><span class="sb-ic">${icon(ic)}</span><span class="sb-n">${s[key]}</span><span class="sb-w">${word}</span></a>`).join("")}</div>`;
+    return;
+  }
+  if (t.kind === "outlook") {
+    box.innerHTML = outlookRow(d.outlook || {}) || `<div class="tile-empty">${icon("chart")}<span>Keine Werte für diese Auswahl</span></div>`;
+    const nav = qs(".outlook", box), n = nav ? nav.children.length : 0;
+    if (n && free) {
+      // as many beside each other as makes them largest; they grow with the tile
+      let k = 0, cols = 1;
+      for (let c = 1; c <= n; c++) {
+        const r = Math.ceil(n / c), x = Math.min(W / (c * 240 + 12 * (c - 1)), H / (r * 78 + 12 * (r - 1)));
+        if (x > k) { k = x; cols = c; }
+      }
+      nav.style.zoom = Math.max(0.8, Math.min(2.5, k)).toFixed(2);
+      nav.style.gridTemplateColumns = `repeat(${cols},minmax(0,1fr))`;
+    }
+    return;
+  }
+  // open alerts can be acknowledged from here, but not on a TV, while editing or in the preview
+  const ack = t.kind === "problems" && !screenOn && can("operator") && !!box.closest(".board:not(.edit)");
+  const alertOf = new Map(ack ? ((state.ov && state.ov.alerts) || []).map((a) => [`${a.device_id}|${a.check_key}`, a]) : []);
+  const ackBtn = (p) => { const a = alertOf.get(`${p.device_id}|${p.key}`), what = `${p.device} · ${p.key === "reach" ? "Erreichbarkeit" : p.name}`; return a && !a.acked_by ? `<button class="ib sm-ib" type="button" title="Quittieren" aria-label="${esc(what)} quittieren" data-ack="${esc(a.id)}" data-ack-label="${esc(what)}">${icon("check")}</button>` : ""; };
+  const row = (tone, st, href, dev, name, msg, when, title, btn = "") => `<div class="tv-line ${tone}"><span class="tl-st">${st}</span><b class="tl-dev">${esc(dev)}</b><a class="tl-name" href="${esc(href)}" data-go title="${esc(msg)}">${esc(name)}</a><span class="tl-msg">${esc(msg)}</span><span class="tl-when" title="${esc(title)}">${esc(when)}</span>${ack ? `<span class="tl-act">${btn}</span>` : ""}</div>`;
+  const rows = t.kind === "problems"
+    ? (d.problems || []).map((p) => { const off = p.key === "reach"; return row(p.acked ? "done" : p.state === "crit" ? "crit" : "warn", p.acked ? pill("Quittiert", "green") : off ? pill("Offline", "rose") : sevPill(p.state), off ? `/devices/${enc(p.device_id)}` : checkPath(p.device_id, p.key), p.device, off ? "Gerät nicht erreichbar" : p.name, p.message || "", fmtSince(p.since), "Seit " + fmtTime(p.since, true), ackBtn(p)); })
+    : (d.events || []).map((ev) => { const x = eventParts(ev); return row("", x.st, "/events", ev.source, x.title, ev.body || "", fmtAgo(ev.ts), fmtTime(ev.ts, true)); });
+  if (!rows.length) {
+    box.innerHTML = t.kind === "problems" ? `<div class="dash-ok">${icon("check")}<b>Alles in Ordnung</b><span>Es gibt keine offenen Probleme.</span></div>` : `<div class="tile-empty"><span>In den letzten 12 Stunden ist nichts passiert.</span></div>`;
+    return;
+  }
+  const narrow = W / z < 860, mid = W / z >= 480, rh = (narrow ? 58 : 38) * z;
+  let list = rows, foot = d.total > rows.length ? `${rows.length} von ${d.total}` : "";
+  // nobody scrolls on a TV: the problems that do not fit come page by page, of the events the last ones are enough
+  if (screenOn && rows.length * rh > H && t.kind === "events") { list = rows.slice(0, Math.max(1, Math.floor(H / rh))); foot = ""; }
+  else if (screenOn && rows.length * rh > H) {
+    const per = Math.max(1, Math.floor((H - 26 * z) / rh)), n = Math.ceil(rows.length / per), i = screenPage.no() % n;
+    box.dataset.pages = n;
+    list = rows.slice(i * per, (i + 1) * per);
+    foot = `Seite ${i + 1} von ${n}${foot ? " · " + foot : ""}`;
+  }
+  box.innerHTML = `<div class="tv-list${narrow ? " narrow" : ""}${narrow && mid ? " mid" : ""}${ack ? " ack" : ""}" style="zoom:${z}">${list.join("")}</div>${foot ? `<div class="tv-foot" style="zoom:${z}">${foot}</div>` : ""}`;
 }
 
 // drawText shows a text as it was typed; addresses become links.
@@ -6373,7 +6511,7 @@ const PVE_TILES = (cluster) => {
 // templateTiles keeps the tiles of a template that have something to show for the devices and places them.
 async function templateTiles(list, targets) {
   const all = list.map(({ at, ...t }) => ({ t: { ...t, ...targets }, at: at || tileSize(t.kind) }));
-  const has = await Promise.all(all.map(({ t }) => GET(tilePreviewURL(t)).then((d) => d.items.length > 0)));
+  const has = await Promise.all(all.map(({ t }) => isInfo(t) || GET(tilePreviewURL(t)).then((d) => d.items.length > 0)));
   const taken = [];
   const tiles = (has.some(Boolean) ? all.filter((_, i) => has[i]) : all).map(({ t, at }) => { const p = freeSpot(taken, ...at); taken.push(p); return { ...t, ...p }; });
   // where a tile is missing, the others of its row share the room
@@ -6386,7 +6524,11 @@ async function templateTiles(list, targets) {
   return tiles;
 }
 
+// OVERVIEW_TILES is the template "Übersicht": the built-in overview as tiles.
+const OVERVIEW_TILES = ["status", "outlook", "problems", "events"].map((kind) => ({ kind, show: newShow(kind), limit: 100 }));
+
 const BOARD_TEMPLATES = [
+  ["overview", "Übersicht", "Wie die Übersichtsseite: Zustand, Hinweise, offene Probleme und die letzten Ereignisse."],
   ["cluster", "Proxmox-Cluster", "Der ganze Cluster und jeder Knoten, Speicher, VMs und Container, Platten, Sicherungen und Replikation."],
   ["pve", "Proxmox-Server", "Ein einzelner Proxmox-Server (Standalone): Auslastung, Speicher, VMs und Container, Platten und Sicherungen."],
   ["server", "Hardware-Server", "CPU, Arbeitsspeicher, Festplatten, Temperaturen und Verlauf."],
@@ -6411,7 +6553,7 @@ async function newBoardDialog(devices, groups, done) {
   let touched = false;
   const sync = (dl) => {
     const k = chosen(dl), fit = fits(k);
-    part(dl, "targets").hidden = k !== "server";
+    part(dl, "targets").hidden = k !== "server" && k !== "overview";
     if (pve.length) {
       part(dl, "pve").hidden = !isPve(k);
       // the only server it can be is already chosen
@@ -6424,7 +6566,7 @@ async function newBoardDialog(devices, groups, done) {
     fields: [
       { name: "template", label: "Vorlage", type: "radio", value: first, options: BOARD_TEMPLATES.filter(([k]) => pve.length || !isPve(k)), hint: "Alles lässt sich danach ändern: Kacheln verschieben, anpassen, entfernen oder ergänzen." },
       ...(pve.length ? [{ type: "html", name: "pve", wide: true, html: targetPicker(pveList, [], new Set(), "Welcher Proxmox?", { hint: "Mehrere sind möglich." }) }] : []),
-      { type: "html", name: "targets", wide: true, html: targetPicker(devices, groups, new Set(), "Welche Server?", { optional: true, hint: "Ohne Auswahl gilt das Dashboard für alle Geräte." }) },
+      { type: "html", name: "targets", wide: true, html: targetPicker(devices, groups, new Set(), "Welche Geräte?", { optional: true, hint: "Ohne Auswahl gilt das Dashboard für alle Geräte." }) },
       { name: "name", label: "Name", wide: true },
     ],
     onMount: (dl) => {
@@ -6439,7 +6581,7 @@ async function newBoardDialog(devices, groups, done) {
     submit: async (v, dl) => {
       const k = v.template, targets = k === "empty" ? null : pickedTargets(part(dl, isPve(k) ? "pve" : "targets"));
       if (isPve(k) && !targets.devices.length) throw Object.assign(new Error("Server wählen."), { fields: { pve: "Mindestens einen Proxmox-Server oder Cluster auswählen." } });
-      const tiles = k === "empty" ? [] : await templateTiles(k === "server" ? SERVER_TILES : PVE_TILES(k === "cluster"), targets);
+      const tiles = k === "empty" ? [] : await templateTiles(k === "overview" ? OVERVIEW_TILES : k === "server" ? SERVER_TILES : PVE_TILES(k === "cluster"), targets);
       done(await POST("/api/dashboards", { name: v.name.trim() || autoName(dl), tiles }));
     },
   });
@@ -6449,23 +6591,23 @@ async function newBoardDialog(devices, groups, done) {
 function tileDialog(t, metrics, devices, groups, submit) {
   const isNew = !t;
   const metric0 = (metrics.find((m) => m.name === "cpu.usage") || metrics[0] || { name: "cpu.usage" }).name;
-  if (t && !isChart(t)) t = { id: t.id, title: t.title, kind: t.kind, x: t.x, y: t.y, w: t.w, h: t.h, text: t.text, size: t.size, align: t.align, show: t.show || (t.kind === "clock" ? [] : undefined) }; // the rest starts with the defaults
+  if (t && !isChart(t)) t = { id: t.id, title: t.title, kind: t.kind, x: t.x, y: t.y, w: t.w, h: t.h, text: t.text, size: t.size || "m", align: t.align || "left", show: t.show || [], ...(isInfo(t) ? { devices: t.devices, folders: t.folders } : {}), ...(isList(t) ? { limit: t.limit } : {}) }; // the rest starts with the defaults
   t = { title: "", kind: "bar", metric: metric0, devices: [], folders: [], exclude: [], group: "series", agg: "max", stat: "last", range: "24h", sort: "value", limit: 8, color: "state", w: 12, h: 16, min: null, max: null, warn: null, crit: null, text: "", size: "m", align: "left", ...t };
-  t.show = t.show || ["seconds", "date", "live"];
+  const showOf = (kind) => (kind === t.kind && t.show) || newShow(kind);
   let exclude = new Set(t.exclude), data = null, seq = 0, timer = null, offered = t.kind === "gauge";
   const unitOf = (n) => (metrics.find((m) => m.name === n) || { unit: metricUnitOf(n) }).unit;
   const opts = metrics.slice().sort((a, b) => metricLabel(a.name).localeCompare(metricLabel(b.name), "de"));
   if (!opts.some((m) => m.name === t.metric)) opts.unshift({ name: t.metric, series: 0, devices: 0 });
   const read = (dl) => {
     const v = formValues(qs("form", dl)), num = (n) => { const x = qs(`[name="${n}"]`, dl).value; return x === "" ? null : Number(x); };
-    return { ...t, min: num("min"), max: num("max"), warn: num("warn"), crit: num("crit"), title: v.title, kind: v.kind, metric: v.metric, group: v.group, agg: v.agg, stat: v.stat, range: v.range, sort: v.sort, limit: v.limit, color: v.color, own: !v.attached, text: v.text, size: v.size, align: v.align, show: CLOCK_SHOW.map(([k]) => k).filter((k) => v["show_" + k]), ...pickedTargets(dl), exclude: [...exclude] };
+    return { ...t, min: num("min"), max: num("max"), warn: num("warn"), crit: num("crit"), title: v.title, kind: v.kind, metric: v.metric, group: v.group, agg: v.agg, stat: v.stat, range: v.range, sort: v.sort, limit: v.limit, color: v.color, own: !v.attached, text: v.text, size: v.size, align: v.align, show: (TILE_SHOW[v.kind] || []).map(([k]) => k).filter((k) => v[`show_${v.kind}_${k}`]), ...pickedTargets(dl), exclude: [...exclude] };
   };
   const drawPreview = (dl) => {
     const c = read(dl), box = qs("[data-pv-body]", dl);
     qs("[data-pv-title]", dl).textContent = tileTitle(c);
     qs("[data-pv-sub]", dl).textContent = tileSub(c, data);
-    qs(".tile-head", dl).hidden = !isChart(c) && !c.title;
-    if (data || !isChart(c)) drawTile(box, c, data);
+    qs(".tile-head", dl).hidden = !hasHead(c);
+    if (data || !(isChart(c) || isInfo(c))) drawTile(box, c, data);
     if (!isChart(c)) { qs("[data-pv-note]", dl).textContent = ""; return; }
     qs("[data-pv-note]", dl).textContent = data ? tileNote(data) || (data.total > c.limit ? `${c.limit} von ${data.total} Einträgen` : "") : "";
   };
@@ -6477,10 +6619,12 @@ function tileDialog(t, metrics, devices, groups, submit) {
   };
   const load = async (dl) => {
     const my = ++seq, c = read(dl);
-    if (!isChart(c)) { data = null; showErrors(dl, null); drawPreview(dl); return; }
+    if (!isChart(c) && !isInfo(c)) { data = null; showErrors(dl, null); drawPreview(dl); return; }
+    if (data && !!data.info !== isInfo(c)) data = null; // of another kind
     try {
       const d = await GET(tilePreviewURL(c));
       if (my !== seq || !dl.open) return;
+      if (isInfo(c)) { data = { ...d, info: true }; showErrors(dl, null); drawPreview(dl); return; }
       const lim = d.items.find((x) => isNum(x.warn) || isNum(x.crit));
       if (c.kind === "gauge" && !offered) {
         offered = true; // temperatures have no threshold of their own by default: suggest limits to start with
@@ -6494,11 +6638,14 @@ function tileDialog(t, metrics, devices, groups, submit) {
   // sync shows only the fields that matter for the choice
   const sync = (dl) => {
     const c = read(dl), share = isShare(c, unitOf(c.metric)), show = (n, on) => { qs(`[data-field="${n}"]`, dl).hidden = !on; };
-    const chart = isChart(c);
-    for (const n of ["metric", "targets", "attached", "group", "sort", "limit", "exclude"]) show(n, chart);
-    for (const n of ["text", "size", "align"]) show(n, c.kind === "text");
-    show("show", c.kind === "clock");
-    qs('[name="title"]', dl).placeholder = chart ? "Leer = Name des Messwerts" : "Leer = ohne Überschrift";
+    const chart = isChart(c), info = isInfo(c);
+    for (const n of ["metric", "attached", "group", "sort", "exclude"]) show(n, chart);
+    show("targets", chart || info); show("limit", chart || isList(c));
+    for (const n of ["text", "align"]) show(n, c.kind === "text");
+    show("size", c.kind === "text" || isList(c));
+    show("show", !!TILE_SHOW[c.kind]);
+    qsa("[data-show]", dl).forEach((x) => { x.hidden = x.dataset.show !== c.kind; });
+    qs('[name="title"]', dl).placeholder = chart ? "Leer = Name des Messwerts" : isList(c) ? `Leer = „${INFO_TILES[c.kind][0]}“` : "Leer = ohne Überschrift";
     show("agg", chart && c.group !== "series");
     show("stat", chart && c.kind !== "line");
     show("range", chart && (c.kind === "line" || c.stat !== "last"));
@@ -6508,10 +6655,10 @@ function tileDialog(t, metrics, devices, groups, submit) {
       show(n, c.kind === "gauge");
       qs(`label[for="f-${n}"]`, dl).textContent = { min: "Skala von", max: "Skala bis", warn: "Gelb ab", crit: "Rot ab" }[n] + (u ? ` (${u})` : "");
     }
-    const lim = qs('[name="limit"]', dl), top = c.kind === "line" ? 8 : 50;
+    const lim = qs('[name="limit"]', dl), top = c.kind === "line" ? 8 : isList(c) ? 100 : 50;
     lim.max = top;
     if (+lim.value > top) lim.value = top;
-    qs("[data-kind-hint]", dl).textContent = c.kind === "text" ? "Freier Text, zum Beispiel eine Überschrift, ein Hinweis oder eine Telefonnummer. Internetadressen werden zu Links." : c.kind === "clock" ? "Die Uhrzeit dieses Geräts. Auf Wunsch steht darunter, ob das Dashboard aktuelle Werte zeigt." : c.kind === "line" ? "Eine Linie je Eintrag, höchstens 8." : c.kind === "gauge" ? "Ein Tacho je Eintrag. Grün, Gelb und Rot folgen den Schwellwerten des Geräts oder den Grenzen, die du hier einträgst. Ist Rot kleiner als Gelb, sind niedrige Werte schlecht." : !isPie(c) ? "" : share ? "Zeigt, wer welchen Anteil an der Summe hat. Sinnvoll für Mengen wie belegten Speicher oder Datenverkehr." : "Bei Prozentwerten bekommt jeder Eintrag ein eigenes Diagramm: belegt und frei.";
+    qs("[data-kind-hint]", dl).textContent = info ? INFO_TILES[c.kind][1] : c.kind === "text" ? "Freier Text, zum Beispiel eine Überschrift, ein Hinweis oder eine Telefonnummer. Internetadressen werden zu Links." : c.kind === "clock" ? "Die Uhrzeit dieses Geräts. Auf Wunsch steht darunter, ob das Dashboard aktuelle Werte zeigt." : c.kind === "line" ? "Eine Linie je Eintrag, höchstens 8." : c.kind === "gauge" ? "Ein Tacho je Eintrag. Grün, Gelb und Rot folgen den Schwellwerten des Geräts oder den Grenzen, die du hier einträgst. Ist Rot kleiner als Gelb, sind niedrige Werte schlecht." : !isPie(c) ? "" : share ? "Zeigt, wer welchen Anteil an der Summe hat. Sinnvoll für Mengen wie belegten Speicher oder Datenverkehr." : "Bei Prozentwerten bekommt jeder Eintrag ein eigenes Diagramm: belegt und frei.";
   };
   const sel = (name, label, options, value, hint) => ({ name, label, type: "select", options, value, hint });
   formDialog({
@@ -6520,7 +6667,7 @@ function tileDialog(t, metrics, devices, groups, submit) {
       { type: "html", name: "kind", wide: true, html: `<span class="fl">Darstellung</span><div class="kind-cards" role="radiogroup" aria-label="Darstellung">${TILE_KINDS.map(([k, l]) => `<label class="radio-card"><input class="sr-only" type="radio" name="kind" value="${k}" ${k === t.kind ? "checked" : ""}><svg viewBox="0 0 32 24" aria-hidden="true">${TILE_KIND_ART[k]}</svg><b>${l}</b></label>`).join("")}</div><span class="hint" data-kind-hint></span><span class="err" hidden></span>` },
       { name: "text", label: "Text", type: "textarea", rows: 6, wide: true, value: t.text },
       sel("size", "Schriftgröße", TEXT_SIZES, t.size), sel("align", "Ausrichtung", TEXT_ALIGNS, t.align),
-      { type: "html", name: "show", wide: true, html: `<span class="fl">Außerdem zeigen</span>${CLOCK_SHOW.map(([k, l]) => `<label class="check"><input type="checkbox" name="show_${k}" ${t.show.includes(k) ? "checked" : ""}><span>${l}</span></label>`).join("")}` },
+      { type: "html", name: "show", wide: true, html: Object.entries(TILE_SHOW).map(([kind, list]) => `<div data-show="${kind}" hidden><span class="fl">${kind === "clock" || kind === "events" ? "Außerdem zeigen" : "Anzeigen"}</span>${list.map(([k, l]) => `<label class="check"><input type="checkbox" name="show_${kind}_${k}" ${showOf(kind).includes(k) ? "checked" : ""}><span>${l}</span></label>`).join("")}</div>`).join("") + '<span class="err" hidden></span>' },
       { type: "html", name: "metric", wide: true, html: `<label class="fl" for="f-metric">Messwert</label><select id="f-metric" name="metric">${opts.map((m) => `<option value="${esc(m.name)}" data-sub="${esc(m.devices ? `${plural(m.devices, "Gerät", "Geräte")} · ${plural(m.series, "Wert", "Werte")}` : "zurzeit keine Werte")}" ${m.name === t.metric ? "selected" : ""}>${esc(metricLabel(m.name))}</option>`).join("")}</select><span class="err" hidden></span>` },
       { type: "html", name: "targets", wide: true, html: targetPicker(devices, groups, targetSet(t), "Geräte", { optional: true, hint: "Ohne Auswahl gilt die Kachel für alle Geräte. Ein Ordner gilt auch für Geräte, die später hineinkommen." }) },
       { name: "attached", label: "Angehängte Agents einbeziehen", type: "checkbox", value: !t.own, wide: true, hint: "Zum Beispiel den Agent auf einem Proxmox-Knoten. Aus = nur die Werte des gewählten Geräts selbst." },
@@ -6543,8 +6690,9 @@ function tileDialog(t, metrics, devices, groups, submit) {
         const n = e.target.name;
         if (e.target.dataset.ek !== undefined || e.target.dataset.tfind !== undefined || (!n && e.target.dataset.t === undefined)) return;
         if (["metric", "group"].includes(n) && e.type === "change") exclude = new Set(); // the entries are other ones now
+        if (n === "kind" && e.type === "change" && isNew) { const k = qs('[name="kind"]:checked', dl).value, l = qs('[name="limit"]', dl); if (isList({ kind: k })) l.value = 100; else if (+l.value === 100) l.value = 8; }
         sync(dl);
-        if (["title", "color", "text", "size", "align"].includes(n) || n.startsWith("show_")) { drawPreview(dl); return; }
+        if (["title", "color", "text", "size", "align"].includes(n) || n.startsWith("show_clock_")) { drawPreview(dl); return; }
         clearTimeout(timer);
         timer = setTimeout(() => load(dl), 250);
       };
@@ -6559,24 +6707,247 @@ function tileDialog(t, metrics, devices, groups, submit) {
   });
 }
 
+// tileSection is the frame of a tile, fillTile draws its values (failed: why there are none).
+const tileSection = (t, tools = "") => `<section class="panel tile${isInfo(t) && !hasHead(t) ? " bare" : ""}" data-tile="${esc(t.id)}">${hasHead(t) ? `<div class="tile-head${isChart(t) || isList(t) ? "" : " only"}"><div class="grow"><h2 title="${esc(tileTitle(t))}">${esc(tileTitle(t))}</h2><div class="muted small" data-t-sub></div></div><span class="tone-warn" data-t-note hidden>${icon("warn")}</span></div>` : ""}${tools}<div class="tile-body"></div></section>`;
+function fillTile(sec, t, d, failed) {
+  const box = qs(".tile-body", sec);
+  if (isChart(t) || isInfo(t)) {
+    const sub = qs("[data-t-sub]", sec), note = qs("[data-t-note]", sec);
+    if (sub) {
+      sub.textContent = sub.title = tileSub(t, d);
+      note.hidden = !tileNote(d); note.title = tileNote(d);
+    }
+    if (!d && failed) { box.innerHTML = `<div class="tile-empty">${icon("warn")}<span>${esc(failed)}</span></div>`; return; }
+  }
+  drawTile(box, t, d);
+}
+
+// ---------- dashboards on a TV (/screen#<secret>) ----------
+// The page of a screen has no account: the secret behind the # opens only its dashboards
+// (internal/api/screens.go). It runs for months without anybody touching it, so it keeps trying
+// when the server is away, shows how old its values are and reloads itself after an update.
+let screenOn = false;
+function screenPage() {
+  if (screenOn) return;
+  screenOn = true;
+  addEventListener("hashchange", () => location.reload());
+  const token = location.hash.slice(1).trim(), root = document.documentElement;
+  const EVERY = 60000, STALE = 150000; // as on the page of the dashboards
+  let cfg = null, at = 0, ok = 0, locked = "", failed = "", turn = 0, values = new Map(), shown = "";
+  const PAGE = 10000; // a page of a long list
+  let since = Date.now(), page = 0;
+  screenPage.no = () => Math.floor((Date.now() - since) / PAGE);
+  let pose = "", roll = null, due = Infinity; // what stands on the screen and how, its scrolling, when the next dashboard comes
+  document.body.classList.add("screen");
+  app.innerHTML = `<header class="scr-bar"><img src="/logo.svg" alt=""><b data-s-inst></b><span data-s-name></span><span class="scr-dots" data-s-dots></span>
+    <span class="scr-state" data-s-state></span><time data-s-time></time></header><main class="scr-view" data-s-view><div class="scr-msg"><span class="spinner"></span></div></main>`;
+  const put = (sel, html) => { const n = qs(sel, app); if (n.innerHTML !== html) n.innerHTML = html; };
+  const get = async (path) => {
+    let res;
+    try { res = await fetch(path, { headers: { Authorization: "Bearer " + token }, credentials: "omit", cache: "no-store" }); } catch (e) { throw new Error("Server nicht erreichbar."); }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(data.error || `Fehler ${res.status}`), { status: res.status });
+    return data;
+  };
+  const message = (title, text) => { shown = ""; put("[data-s-view]", `<div class="scr-msg">${icon("desktop")}<b>${esc(title)}</b><p>${esc(text)}</p></div>`); };
+
+  const bar = () => {
+    const now = Date.now(), b = cfg && cfg.boards[at], stale = ok && (now - ok > STALE);
+    put("[data-s-inst]", esc(cfg ? cfg.instance || "PK95 Monitoring" : "PK95 Monitoring"));
+    put("[data-s-name]", b ? esc(b.name) : "");
+    put("[data-s-dots]", cfg && cfg.boards.length > 1 ? cfg.boards.map((_, i) => `<i${i === at ? ' class="on"' : ""}></i>`).join("") : "");
+    const n = (v, one, many, tone) => (v ? pill(`${v} ${v === 1 ? one : many}`, tone, true) : "");
+    put("[data-s-state]", locked || !cfg ? "" : stale ? pill(`Nicht live · Stand ${CLOCK_F.t.format(ok)}`, "rose", true)
+      : n(cfg.crit, "kritischer Alarm", "kritische Alarme", "rose") + n(cfg.warn, "Warnung", "Warnungen", "amber") || pill("Keine offenen Alarme", "green", true));
+    put("[data-s-time]", esc(CLOCK_F.t.format(now)));
+    if (b) b.tiles.forEach((t) => { const s = t.kind === "clock" && qs(`[data-tile="${CSS.escape(t.id)}"]`, app); if (s && qs(".tv-clock", s)) tickClock(s, t); });
+  };
+  // arrange starts what stands on the screen anew when it changed: scrolls by dist px (0 = it
+  // fits) and says when the next dashboard comes, never in the middle of a pass.
+  const arrange = (now, dist) => {
+    if (pose === now) return;
+    pose = now; since = Date.now(); page = 0;
+    if (roll) { roll.cancel(); roll = null; }
+    let stay = (cfg ? cfg.seconds : 30) * 1000;
+    if (dist > 0) {
+      const HOLD = 6000, BACK = 1500, down = (dist / qs("[data-s-view]", app).clientHeight) * 25000, all = HOLD + down + HOLD + BACK;
+      const top = { transform: "translateY(0)" }, end = { transform: `translateY(${-dist}px)` };
+      roll = qs(".scr-roll", app).animate([top, { ...top, offset: HOLD / all }, { ...end, offset: (HOLD + down) / all }, { ...end, offset: (all - BACK) / all, easing: "ease-in-out" }, top], { duration: all, iterations: Infinity });
+      stay = Math.max(1, Math.ceil(stay / all)) * all - BACK;
+    }
+    due = Date.now() + stay;
+  };
+  // draw fits the whole dashboard on the screen: it is laid out in its usual size on a page just
+  // wide enough for the shape of the screen, which is then enlarged or reduced. A long one would
+  // become too small to read (page wider than 2200 px): it keeps a readable size and scrolls.
+  const draw = () => {
+    bar();
+    const none = cfg && cfg.boards[at];
+    if (!none || !none.tiles.length) arrange("msg:" + (none ? none.id : ""), 0);
+    if (locked) return message(locked, "Ein Administrator bekommt unter Dashboards → Fernseher einen neuen Link.");
+    if (!cfg) return failed ? message("Noch keine Verbindung", failed + " Es wird weiter versucht.") : undefined;
+    const b = cfg.boards[at], view = qs("[data-s-view]", app);
+    if (!b) return message("Kein Dashboard ausgewählt", "Ein Administrator wählt sie unter Dashboards → Fernseher aus.");
+    if (!b.tiles.length) return message(b.name, "Dieses Dashboard hat noch keine Kacheln.");
+    const key = b.id + ":" + b.rev;
+    if (shown !== key) {
+      view.innerHTML = `<div class="scr-roll"><div class="board free">${b.tiles.map((t) => tileSection(t)).join("")}</div></div>`;
+      b.tiles.forEach((t, i) => { qsa(".tile", view)[i].style.gridArea = `${t.y + 1} / ${t.x + 1} / span ${t.h} / span ${t.w}`; });
+      shown = key;
+    }
+    const grid = qs(".board", view), high = Math.max(...b.tiles.map((t) => t.y + t.h)) * GRID_ROW;
+    const W = view.clientWidth, fit = Math.min(view.clientHeight / high, W / 960), scale = W / fit > 2200 ? W / 1700 : fit;
+    grid.style.width = W / scale + "px";
+    grid.style.transform = `scale(${scale})`;
+    const dist = scale > fit ? Math.round(high * scale - view.clientHeight) : 0;
+    arrange([key, scale, dist, cfg.seconds].join(":"), dist);
+    fill();
+    const pages = Math.max(0, ...qsa("[data-pages]", view).map((x) => +x.dataset.pages));
+    due = Math.max(due, since + pages * PAGE); // long lists are shown to their end
+  };
+  const fill = (only) => {
+    const b = cfg.boards[at], d = values.get(b.id) || {}, secs = qsa("[data-s-view] .tile", app);
+    b.tiles.forEach((t, i) => { if (secs[i] && (!only || qs(only, secs[i]))) fillTile(secs[i], t, d[t.id], failed); });
+  };
+  // show reads the values of a dashboard and then changes to it
+  const show = async (i) => {
+    const my = ++turn, b = cfg.boards[i];
+    if (b) {
+      try { values.set(b.id, (await get("/api/screen/boards/" + enc(b.id))).tiles || {}); ok = Date.now(); failed = ""; boardLive = { at: ok, err: false }; }
+      catch (e) { if (e.status === 401) throw e; failed = e.message; boardLive.err = true; }
+    }
+    if (my !== turn) return;
+    at = i; draw();
+  };
+  // trouble: without access the values disappear, otherwise the last ones stay
+  const trouble = (e) => {
+    if (e.status === 401) { locked = e.message; cfg = null; values = new Map(); turn++; } else failed = e.message;
+    draw();
+  };
+  const load = async () => {
+    try {
+      const n = await get("/api/screen");
+      if (cfg && n.version !== cfg.version) { location.reload(); return; }
+      const cur = cfg && cfg.boards[at], i = cur ? n.boards.findIndex((b) => b.id === cur.id) : 0;
+      cfg = n; locked = failed = "";
+      root.setAttribute("data-theme", cfg.theme);
+      document.title = `${cfg.name} – PK95 Monitoring`;
+      await show(Math.max(0, i));
+    } catch (e) { trouble(e); }
+  };
+  const loop = async () => { await load(); setTimeout(loop, EVERY); };
+  const rotate = async () => {
+    due = Infinity;
+    try { await show((at + 1) % cfg.boards.length); } catch (e) { trouble(e); }
+    if (due === Infinity) due = Date.now() + 2000; // load() came in between
+  };
+  const tick = () => {
+    bar();
+    if (page !== screenPage.no()) { page = screenPage.no(); if (cfg && shown) fill("[data-pages]"); }
+    if (cfg && cfg.boards.length > 1 && Date.now() >= due) rotate();
+    setTimeout(tick, 1000 - (Date.now() % 1000));
+  };
+  let hide = 0;
+  const mouse = () => { document.body.classList.remove("idle"); clearTimeout(hide); hide = setTimeout(() => document.body.classList.add("idle"), 4000); };
+  addEventListener("pointermove", mouse);
+  let size = 0;
+  addEventListener("resize", () => { clearTimeout(size); size = setTimeout(draw, 150); });
+  const awake = () => { if (navigator.wakeLock && !document.hidden) navigator.wakeLock.request("screen").catch(() => {}); }; // a tablet or TV browser
+  document.addEventListener("visibilitychange", awake);
+  mouse(); awake(); tick();
+  loop();
+}
+
+// The list of the screens (administrators).
+PAGES["/screens"] = async (el, token) => {
+  if (!can("admin")) return noAccess(el, "Fernseher", "admin");
+  const [sl, bl] = await Promise.all([GET("/api/screens"), GET("/api/dashboards")]);
+  if (token !== pageToken) return;
+  const boards = (bl.dashboards || []).map((b) => (b.id === HOME ? { ...b, name: "Übersicht (Startseite)" } : b)), nameOf = (id) => { const b = boards.find((x) => x.id === id); return b ? esc(b.name) : '<span class="muted">gelöscht</span>'; };
+  const linkDialog = (r, name) => setTimeout(() => {
+    const link = (r.base || location.origin) + r.path;
+    // Chromium takes the pin only together with a profile folder of its own
+    const pin = r.pin ? ` --user-data-dir=$HOME/.config/pk95-tv --ignore-certificate-errors-spki-list=${r.pin}` : "";
+    const d = openDialog(`<div class="dlg-head"><span class="dlg-ic">${icon("desktop")}</span><div class="grow"><div class="dlg-title">Link für „${esc(name)}“</div>
+        <p class="dlg-text">Öffne ihn im Browser des Fernsehers. Er wird nur dieses eine Mal angezeigt, später bekommst du nur einen neuen.</p></div></div>
+      <div class="dlg-body">${codeBlock(link)}
+        <details class="howto"><summary>Raspberry Pi: beim Einschalten im Vollbild starten</summary>
+          <p class="hint">Raspberry Pi OS mit Desktop und automatischer Anmeldung. Im Terminal des Raspberry Pi einfügen und neu starten:</p>
+          ${codeBlock(`mkdir -p ~/.config/labwc\necho "chromium '${link}' --kiosk --noerrdialogs --disable-infobars --no-first-run --password-store=basic${pin} &" >> ~/.config/labwc/autostart\nsudo raspi-config nonint do_blanking 1\nsudo reboot`)}
+          ${r.pin ? `<p class="hint">Chromium vertraut damit genau dem selbst erzeugten Zertifikat dieses Servers. Bekommt der Server ein neues, erzeuge auch den Befehl neu.</p>` : ""}</details>
+        ${callout("yellow", "Wie ein Passwort behandeln", "Wer den Link hat, sieht die gewählten Dashboards mit Gerätenamen und Werten, sonst nichts. Ist er in falsche Hände geraten, erzeuge einen neuen.")}</div>
+      <div class="dlg-foot"><a class="btn gray" href="${esc(link)}" target="_blank" rel="noopener">${icon("eye")} Ansehen</a><span class="spacer"></span><button class="btn" type="button" data-close>Fertig</button></div>`, "wide");
+    bindCopy(d);
+    qs("[data-close]", d).onclick = () => d.close();
+    qs("[data-copy]", d).focus();
+  }, 0);
+  const edit = (s) => formDialog({
+    title: s ? `${s.name} bearbeiten` : "Fernseher einrichten", ic: "desktop", cls: "", button: s ? "Speichern" : "Weiter",
+    fields: [{ name: "name", label: "Name", required: true, wide: true, value: s ? s.name : "", placeholder: "z. B. Büro" },
+      { type: "html", name: "boards", wide: true, html: `<span class="fl">Dashboards</span><div class="pick-list">${boards.map((b) => `<label class="check"><input type="checkbox" data-sb="${esc(b.id)}" ${(s ? s.boards.includes(b.id) : boards.length === 1) ? "checked" : ""}><span>${esc(b.name)}</span></label>`).join("")}</div><span class="hint">Mehrere wechseln sich ab.</span><span class="err" hidden></span>` },
+      { name: "seconds", label: "Wechsel nach (Sekunden)", type: "number", min: 10, max: 3600, value: s ? s.seconds : 30 },
+      { name: "theme", label: "Erscheinungsbild", type: "select", value: s ? s.theme : "dark", options: [["dark", "Dunkel"], ["light", "Hell"]] }],
+    submit: async (v, d) => {
+      const body = { name: v.name.trim(), boards: qsa("[data-sb]", d).filter((x) => x.checked).map((x) => x.dataset.sb), seconds: Number(v.seconds) || 0, theme: v.theme };
+      const r = s ? await PUT(`/api/screens/${enc(s.id)}`, body) : await POST("/api/screens", body);
+      draw(r.screens);
+      if (s) toast("Gespeichert – auf dem Fernseher spätestens in einer Minute."); else linkDialog(r, body.name);
+    },
+  });
+  const draw = (list) => {
+    if (token !== pageToken) return;
+    const add = boards.length ? `<button class="btn" type="button" data-s-add>${icon("plus")} Fernseher einrichten</button>` : "";
+    el.innerHTML = pageHead("Fernseher", "Dashboards im Vollbild, ohne Anmeldung: Jeder Fernseher hat seinen eigenen geheimen Link und zeigt nur die gewählten Dashboards.", list.length ? add : "", ["/dashboards", "Dashboards"]) +
+      (list.length ? `<div class="panel flush"><div class="table-wrap"><table class="resp"><thead><tr><th>Name</th><th>Dashboards</th><th>Wechsel</th><th>Zuletzt gesehen</th><th><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
+        ${list.map((s) => {
+    const on = s.last_seen && nowSec() - s.last_seen < 180;
+    const ib = (act, ic, l, red) => `<button class="ib${red ? " red" : ""}" type="button" data-s-${act}="${esc(s.id)}" title="${l}" aria-label="${esc(`${s.name}: ${l}`)}">${icon(ic)}</button>`;
+    return `<tr><td data-l="Name" class="t-main">${esc(s.name)}</td><td data-l="Dashboards">${s.boards.map(nameOf).join(", ")}</td>
+          <td data-l="Wechsel" class="nowrap">${s.boards.length > 1 ? `alle ${int(s.seconds)} s` : "—"}</td>
+          <td data-l="Zuletzt gesehen" class="nowrap">${on ? pill("läuft", "green", true) : s.last_seen ? esc(fmtAgo(s.last_seen)) : '<span class="muted">noch nie</span>'}</td>
+          <td class="actions-cell"><div class="flex nowrap">${ib("edit", "pencil", "Bearbeiten")}${ib("link", "link", "Neuer Link")}${ib("del", "trash", "Löschen", true)}</div></td></tr>`;
+  }).join("")}</tbody></table></div></div>`
+        : `<div class="panel">${boards.length ? empty("Noch kein Fernseher", "Zeige deine Dashboards dauerhaft im Büro, zum Beispiel mit einem Raspberry Pi am Fernseher.", add, "desktop")
+          : empty("Erst ein Dashboard bauen", "Ein Fernseher zeigt deine eigenen Dashboards. Lege zuerst eines an.", `<a class="btn" href="/dashboards" data-go>Zu den Dashboards</a>`, "apps")}</div>`);
+    const by = (b, k) => list.find((s) => String(s.id) === b.getAttribute("data-s-" + k));
+    const on = (k, fn) => qsa(`[data-s-${k}]`, el).forEach((b) => b.onclick = () => fn(by(b, k), b));
+    on("add", () => edit(null));
+    on("edit", edit);
+    on("link", async (s, b) => {
+      if (!await confirmDialog({ title: `Neuer Link für „${s.name}“?`, text: "Der bisherige Link gilt sofort nicht mehr. Auf dem Fernseher musst du den neuen eintragen.", button: "Neuer Link", tone: "", ic: "link" })) return;
+      run(b, async () => { const r = await POST(`/api/screens/${enc(s.id)}/link`); draw(r.screens); linkDialog(r, s.name); });
+    });
+    on("del", async (s, b) => {
+      if (await confirmDialog({ title: `„${s.name}“ löschen?`, text: "Der Link gilt sofort nicht mehr, der Fernseher zeigt dann keine Daten mehr. Die Dashboards bleiben." }))
+        run(b, async () => draw((await DEL(`/api/screens/${enc(s.id)}`)).screens), "Fernseher gelöscht.");
+    });
+  };
+  draw(sl.screens || []);
+};
+
 let boardEdit = ""; // id of the dashboard in edit mode
-PAGES["/dashboards"] = async (el, token) => {
-  const intro = "Eigene Übersichten aus Kacheln: Messwerte deiner Geräte als Diagramm, Tacho oder Zahl, dazu Text und Uhrzeit. Alle Benutzer sehen dieselben Dashboards.";
+PAGES["/dashboards"] = (el, token) => boardPage(el, token, false);
+// boardPage shows the dashboards, or with home the one that is the overview.
+async function boardPage(el, token, home) {
+  const intro = "Eigene Übersichten aus Kacheln: Messwerte deiner Geräte als Diagramm, Tacho oder Zahl, offene Probleme, Text und Uhrzeit. Alle Benutzer sehen dieselben Dashboards.";
   const wanted = decodeURIComponent(location.pathname.split("/")[2] || "");
   const [bl, dv] = await Promise.all([GET("/api/dashboards"), GET("/api/devices")]);
   if (token !== pageToken) return;
-  const boards = bl.dashboards || [], devices = (dv.devices || []).slice().sort(byName), groups = devices.map((d) => d.group);
+  const boards = (bl.dashboards || []).filter((x) => (x.id === HOME) === home), devices = (dv.devices || []).slice().sort(byName), groups = devices.map((d) => d.group);
   const open = (b, edit) => { boardEdit = edit ? b.id : ""; go("/dashboards/" + enc(b.id)); };
   const create = () => newBoardDialog(devices, groups, (b) => open(b, !b.tiles.length));
   let b = boards.find((x) => x.id === wanted) || boards.find((x) => x.id === lsGet("pk95mon-board")) || boards[0];
+  if (!b && home) return render(); // put back meanwhile
   if (!b) {
     if (wanted) history.replaceState({}, "", "/dashboards");
     el.innerHTML = pageHead("Dashboards", intro) + empty("Noch kein Dashboard", "Baue dir eine Übersicht, zum Beispiel über deine Hardware-Server: CPU, Arbeitsspeicher und Festplatten auf einen Blick.", `<button class="btn" type="button" data-b-new>${icon("plus")} Neues Dashboard</button>`, "apps");
     qs("[data-b-new]", el).onclick = create;
     return;
   }
-  if (b.id !== wanted) history.replaceState({}, "", "/dashboards/" + enc(b.id));
-  lsSet("pk95mon-board", b.id);
+  if (!home) {
+    if (b.id !== wanted) history.replaceState({}, "", "/dashboards/" + enc(b.id));
+    lsSet("pk95mon-board", b.id);
+  }
   if (boardEdit !== b.id) boardEdit = "";
   const url = `/api/dashboards/${enc(b.id)}`;
   let data = {}, failed = "", metrics = null, dragId = "", chain = Promise.resolve();
@@ -6587,22 +6958,27 @@ PAGES["/dashboards"] = async (el, token) => {
   const drawOne = (t) => {
     const sec = section(t.id);
     if (!sec) return;
-    const d = data[t.id], box = qs(".tile-body", sec), at = lay.find((x) => x.id === t.id) || t;
-    if (isChart(t)) {
-      const sub = qs("[data-t-sub]", sec);
-      sub.textContent = sub.title = tileSub(t, d);
-      const note = qs("[data-t-note]", sec);
-      note.hidden = !tileNote(d); note.title = tileNote(d);
-      if (!d && failed) { box.innerHTML = `<div class="tile-empty">${icon("warn")}<span>${esc(failed)}</span></div>`; return; }
-    }
-    drawTile(box, { ...t, h: at.h }, d);
+    const at = lay.find((x) => x.id === t.id) || t;
+    fillTile(sec, { ...t, h: at.h }, data[t.id], failed);
+    bindAck(sec, refresh);
+  };
+  const drawFrame = () => {
+    if (!home || !state.ov || !qs("[data-ov]", el)) return;
+    const f = ovFrame(state.ov);
+    qs(".page-head .sub", el).innerHTML = f.sub;
+    qs("[data-ov]", el).innerHTML = f.notice + f.meta;
   };
   const drawTiles = () => b.tiles.forEach(drawOne);
   const refresh = async () => {
     const rev = b.rev;
-    try { const r = await GET(url + "/data"); failed = ""; if (rev === b.rev) data = r.tiles || {}; boardLive = { at: Date.now(), err: false }; }
-    catch (e) { failed = e.message; boardLive.err = true; }
-    if (token === pageToken && !dragId) drawTiles();
+    // the alerts behind the problems, to acknowledge them
+    const ov = (home || b.tiles.some((t) => t.kind === "problems")) && Date.now() - state.ovAt > 5000 ? loadOverview().catch(() => {}) : null;
+    try { const [r] = await Promise.all([GET(url + "/data"), ov]); failed = ""; if (rev === b.rev) data = r.tiles || {}; boardLive = { at: Date.now(), err: false }; }
+    catch (e) {
+      if (home && e.status === 404 && token === pageToken) return render(); // put back by somebody else
+      failed = e.message; boardLive.err = true;
+    }
+    if (token === pageToken && !dragId) { drawTiles(); drawFrame(); }
   };
   // change stores new tiles (or a new name): one request after the other, each based on the last answer
   const change = (fn) => {
@@ -6665,13 +7041,13 @@ PAGES["/dashboards"] = async (el, token) => {
   const draw = () => {
     const edit = boardEdit === b.id;
     const list = boards.map((x) => (x.id === b.id ? b : x));
-    el.innerHTML = pageHead("Dashboards", intro, edit
+    el.innerHTML = pageHead(home ? "Übersicht" : "Dashboards", home ? "&nbsp;" : intro, home && !edit ? ovActions(true) : edit
       ? `<button class="btn gray" type="button" data-b-tile>${icon("plus")} Kachel hinzufügen</button><button class="btn" type="button" data-b-edit>${icon("check")} Fertig</button>`
-      : `<button class="btn gray" type="button" data-b-edit>${icon("pencil")} Bearbeiten</button><button class="btn" type="button" data-b-new>${icon("plus")} Neues Dashboard</button>`) +
-      `<nav class="tabs" aria-label="Dashboards" role="tablist">${list.map((x) => `<button type="button" role="tab" data-b="${esc(x.id)}" aria-selected="${x.id === b.id}" tabindex="${x.id === b.id ? 0 : -1}">${esc(x.name)}</button>`).join("")}</nav>` +
-      (edit ? `<div class="board-bar"><span class="muted small" data-b-hint></span><span class="spacer"></span><button class="btn gray sm" type="button" data-b-gaps>${icon("reduce")} Lücken schließen</button><button class="btn gray sm" type="button" data-b-name>${icon("pencil")} Umbenennen</button><button class="btn gray sm" type="button" data-b-copy>${icon("copy")} Duplizieren</button><button class="btn gray sm" type="button" data-b-del>${icon("trash")} Löschen</button></div>` : "") +
-      (b.tiles.length ? `<div class="board-wrap"><div class="board${edit ? " edit" : ""}">${b.tiles.slice().sort(byPlace).map((t) => `<section class="panel tile" data-tile="${esc(t.id)}">${isChart(t) || t.title ? `<div class="tile-head${isChart(t) ? "" : " only"}"><div class="grow"><h2 title="${esc(tileTitle(t))}">${esc(tileTitle(t))}</h2><div class="muted small" data-t-sub></div></div><span class="tone-warn" data-t-note hidden>${icon("warn")}</span></div>` : ""}${edit ? tools(t) : ""}<div class="tile-body"></div></section>`).join("")}</div></div>`
-        : empty("Dieses Dashboard ist leer", "Füge die erste Kachel hinzu: ein Diagramm, einen Text oder die Uhrzeit.", `<button class="btn" type="button" data-b-tile>${icon("plus")} Kachel hinzufügen</button>`, "chart"));
+      : `<a class="btn gray need-admin" href="/screens" data-go>${icon("desktop")} Fernseher</a><button class="btn gray" type="button" data-b-edit>${icon("pencil")} Bearbeiten</button><button class="btn" type="button" data-b-new>${icon("plus")} Neues Dashboard</button>`) +
+      (home ? "<div data-ov></div>" : `<nav class="tabs" aria-label="Dashboards" role="tablist">${list.map((x) => `<button type="button" role="tab" data-b="${esc(x.id)}" aria-selected="${x.id === b.id}" tabindex="${x.id === b.id ? 0 : -1}">${esc(x.name)}</button>`).join("")}</nav>`) +
+      (edit ? `<div class="board-bar"><span class="muted small" data-b-hint></span><span class="spacer"></span><button class="btn gray sm" type="button" data-b-gaps>${icon("reduce")} Lücken schließen</button>${home ? `<button class="btn gray sm" type="button" data-b-del>${icon("refresh")} Standard wiederherstellen</button></div>` : `<button class="btn gray sm" type="button" data-b-name>${icon("pencil")} Umbenennen</button><button class="btn gray sm" type="button" data-b-copy>${icon("copy")} Duplizieren</button><button class="btn gray sm" type="button" data-b-del>${icon("trash")} Löschen</button></div>`}` : "") +
+      (b.tiles.length ? `<div class="board-wrap"><div class="board${edit ? " edit" : ""}">${b.tiles.slice().sort(byPlace).map((t) => tileSection(t, edit ? tools(t) : "")).join("")}</div></div>`
+        : empty(home ? "Die Übersicht ist leer" : "Dieses Dashboard ist leer", "Füge die erste Kachel hinzu: ein Diagramm, einen Text oder die Uhrzeit.", `<button class="btn" type="button" data-b-tile>${icon("plus")} Kachel hinzufügen</button>`, "chart"));
     lay = b.tiles.map(place);
     applyLayout();
     if (watch) watch.disconnect();
@@ -6684,7 +7060,10 @@ PAGES["/dashboards"] = async (el, token) => {
     const on = (s, fn) => qsa(s, el).forEach((x) => x.onclick = () => fn(x));
     on("[data-b-gaps]", () => { lay = closeGaps(lay); applyLayout(); saveLayout(); });
     on("[data-b]", (x) => { if (x.dataset.b !== b.id) go("/dashboards/" + enc(x.dataset.b)); });
-    qs(".tabs", el).onkeydown = (e) => {
+    drawFrame();
+    on("[data-refresh]", (x) => run(x, () => { state.ovAt = 0; return refresh(); }));
+    on("[data-add]", () => addDevice());
+    if (!home) qs(".tabs", el).onkeydown = (e) => {
       const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key], tabs = qsa("[data-b]", el), i = tabs.indexOf(document.activeElement);
       if (d && i >= 0) { e.preventDefault(); tabs[(i + d + tabs.length) % tabs.length].focus(); }
     };
@@ -6694,6 +7073,11 @@ PAGES["/dashboards"] = async (el, token) => {
     on("[data-b-name]", () => formDialog({ title: "Dashboard umbenennen", cls: "", fields: [{ name: "name", label: "Name", value: b.name, required: true, wide: true }], submit: (v) => change((nb) => ({ ...nb, name: v.name })) }));
     on("[data-b-copy]", (x) => run(x, async () => open(await POST("/api/dashboards", { name: `${b.name} (Kopie)`.slice(0, 80), tiles: b.tiles }), true), "Dashboard dupliziert."));
     on("[data-b-del]", async (x) => {
+      if (home) {
+        if (await confirmDialog({ title: "Standard wiederherstellen?", text: "Die Übersicht sieht dann für alle Benutzer wieder aus wie am Anfang. Deine Anordnung geht verloren.", button: "Wiederherstellen", ic: "refresh" }))
+          run(x, async () => { await DEL(url); await render(); }, "Die Übersicht ist wieder im Standard.");
+        return;
+      }
       if (!await confirmDialog({ title: "Dashboard löschen?", text: `„${esc(b.name)}“ wird für alle Benutzer gelöscht. Messwerte und Geräte bleiben erhalten.` })) return;
       run(x, async () => { await DEL(url); go("/dashboards"); }, "Dashboard gelöscht.");
     });
@@ -6707,7 +7091,7 @@ PAGES["/dashboards"] = async (el, token) => {
     g.classList.toggle("free", g.clientWidth >= GRID_MIN);
     lay.forEach((t) => { const s = section(t.id); if (s) { s.style.gridArea = `${t.y + 1} / ${t.x + 1} / span ${t.h} / span ${t.w}`; s.style.order = t.y * GRID + t.x; } });
     const hint = qs("[data-b-hint]", el);
-    if (hint) hint.textContent = isFree() ? "Kacheln mit der Maus verschieben, an der Ecke unten rechts größer oder kleiner ziehen. Änderungen werden sofort gespeichert." : "Zum Verschieben und Ändern der Größe ist das Fenster zu schmal. Andere Änderungen werden sofort gespeichert.";
+    if (hint) hint.textContent = isFree() ? `Kacheln mit der Maus verschieben, an der Ecke unten rechts größer oder kleiner ziehen. Änderungen werden sofort${home ? " für alle Benutzer" : ""} gespeichert.` : "Zum Verschieben und Ändern der Größe ist das Fenster zu schmal. Andere Änderungen werden sofort gespeichert.";
     const gaps = qs("[data-b-gaps]", el);
     if (gaps) gaps.hidden = !isFree();
   };
@@ -6793,8 +7177,8 @@ PAGES["/dashboards"] = async (el, token) => {
   await refresh();
   if (token !== pageToken) return;
   onResize = () => { applyLayout(); drawTiles(); };
-  every(60000, token, refresh);
-};
+  every(home ? 30000 : 60000, token, refresh);
+}
 
 // ---------- maintenance windows ----------
 const WDAYS = [[1, "Mo", "Montag"], [2, "Di", "Dienstag"], [3, "Mi", "Mittwoch"], [4, "Do", "Donnerstag"], [5, "Fr", "Freitag"], [6, "Sa", "Samstag"], [0, "So", "Sonntag"]];
@@ -6927,7 +7311,7 @@ PAGES["/maintenance"] = async (el, token) => {
     const names = Object.fromEntries(devices.map((d) => [d.id, d.name]));
     const list = mw.windows || [];
     el.innerHTML = pageHead("Wartungsfenster", "Geplante Wartung für Geräte und Ordner – einmalig oder wiederkehrend, z. B. für Updates und Neustarts.",
-      `<button class="btn" type="button" data-new>${icon("plus")} Wartungsfenster</button>`) +
+      `<button class="btn need-op" type="button" data-new>${icon("plus")} Wartungsfenster</button>`) +
       (list.length ? `<div class="panel flush"><div class="table-wrap"><table class="resp mw-table"><thead><tr><th>Name</th><th>Zeitplan</th><th>Gilt für</th><th>Status</th><th>Nächstes Mal</th><th><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
         ${list.map((w) => `<tr>
           <td data-l="Name"><b>${esc(w.name)}</b>${w.public ? ` ${pill("Statusseite", "blue")}` : ""}${w.note ? `<div class="muted small">${esc(w.note)}</div>` : ""}</td>
@@ -6935,10 +7319,10 @@ PAGES["/maintenance"] = async (el, token) => {
           <td data-l="Gilt für">${windowTargets(w, names) || "—"}<div class="muted small">${w.matches} ${w.matches === 1 ? "Gerät" : "Geräte"}</div></td>
           <td data-l="Status">${windowState(w)}</td>
           <td data-l="Nächstes Mal" class="nowrap">${w.enabled && w.next ? esc(fmtTime(w.next, true)) : "—"}</td>
-          <td class="actions-cell"><div class="flex nowrap"><button class="ib" type="button" data-edit="${esc(w.id)}" title="Bearbeiten" aria-label="${esc(w.name)} bearbeiten">${icon("pencil")}</button><button class="ib" type="button" data-del="${esc(w.id)}" title="Löschen" aria-label="${esc(w.name)} löschen">${icon("trash")}</button></div></td>
+          <td class="actions-cell"><div class="flex nowrap need-op"><button class="ib" type="button" data-edit="${esc(w.id)}" title="Bearbeiten" aria-label="${esc(w.name)} bearbeiten">${icon("pencil")}</button><button class="ib" type="button" data-del="${esc(w.id)}" title="Löschen" aria-label="${esc(w.name)} löschen">${icon("trash")}</button></div></td>
         </tr>`).join("")}
         </tbody></table></div></div>`
-        : `<div class="panel">${empty("Noch keine Wartungsfenster", "Lege z. B. ein Fenster für den Microsoft-Patchday an: monatlich am 2. Dienstag, 2 Tage Versatz, 22:00 Uhr, 4 Stunden – für den Ordner deiner Windows-Server.", `<button class="btn" type="button" data-new2>${icon("plus")} Wartungsfenster anlegen</button>`, "wrench")}</div>`);
+        : `<div class="panel">${empty("Noch keine Wartungsfenster", "Lege z. B. ein Fenster für den Microsoft-Patchday an: monatlich am 2. Dienstag, 2 Tage Versatz, 22:00 Uhr, 4 Stunden – für den Ordner deiner Windows-Server.", `<button class="btn need-op" type="button" data-new2>${icon("plus")} Wartungsfenster anlegen</button>`, "wrench")}</div>`);
     const reload = async () => { [mw, dv] = await load(); if (token === pageToken) draw(); };
     qsa("[data-new], [data-new2]", el).forEach((b) => b.onclick = () => windowDialog(null, devices, dv.groups, reload));
     qsa("[data-edit]", el).forEach((b) => b.onclick = () => windowDialog(list.find((w) => w.id === b.dataset.edit), devices, dv.groups, reload));
@@ -7733,12 +8117,116 @@ PAGES["/thresholds"] = async (el, token) => {
   drawOwn();
 };
 
+// accountPane is the own account (all roles): password and passkeys.
+function accountPane(pks) {
+  const pkProblem = passkeyProblem();
+  return `
+      <div class="panel"><div class="panel-head"><div class="panel-title">Konto</div></div>
+        <table class="kv"><tr><td>Angemeldet als</td><td><b>${esc(state.user)}</b></td></tr></table></div>
+      <div class="panel flush"><div class="panel-head"><div class="panel-title">Passkeys</div>${pkProblem ? "" : `<div class="actions"><button class="btn" type="button" data-pk-add>${icon("plus")} Passkey hinzufügen</button></div>`}</div>
+        <p class="panel-intro">Ohne Benutzername und Passwort anmelden: mit Fingerabdruck, Gesicht, Geräte-PIN oder Sicherheitsschlüssel. Das Passwort funktioniert weiterhin.</p>
+        ${pkProblem ? `<div class="pk-note">${callout("yellow", "Hier nicht möglich", esc(pkProblem))}</div>`
+      : pks.self_signed ? `<div class="pk-note">${callout("yellow", "Selbst signiertes Zertifikat", "Browser lassen Passkeys nur zu, wenn sie dem Zertifikat der Seite vertrauen. Eine bestätigte Zertifikatswarnung reicht nicht: Es braucht ein gültiges Zertifikat, z. B. über einen Reverse Proxy.")}</div>` : ""}
+        <div data-passkeys></div></div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">Passwort ändern</div></div>
+        <form class="form" data-pw novalidate><div class="form-error" hidden></div><div class="form-grid">
+          ${field({ name: "old", label: "Aktuelles Passwort", type: "password", autocomplete: "current-password" })}
+          ${field({ name: "new", label: "Neues Passwort", type: "password", hint: "Mindestens 10 Zeichen. Andere Sitzungen werden abgemeldet, Passkeys bleiben gültig.", autocomplete: "new-password" })}
+        </div><div><button class="btn" type="submit">Passwort ändern</button></div></form></div>`;
+}
+function bindAccount(el, pks) {
+  const drawPasskeys = (list) => {
+    qs("[data-passkeys]", el).innerHTML = list.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>Name</th><th>Gilt für</th><th>Erstellt</th><th>Zuletzt benutzt</th><th></th></tr></thead><tbody>
+      ${list.map((p) => `<tr><td data-l="Name" class="t-main">${esc(p.name)}</td><td data-l="Gilt für" class="mono small">${esc(p.rp_id)}</td>
+        <td data-l="Erstellt" class="small nowrap">${esc(fmtTime(p.created, true))}</td><td data-l="Zuletzt benutzt" class="small nowrap">${p.last_used ? esc(fmtAgo(p.last_used)) : '<span class="muted">nie</span>'}</td>
+        <td class="act"><button class="ib red" type="button" title="Entfernen" aria-label="Passkey ${esc(p.name)} entfernen" data-pk-del="${esc(p.id)}">${icon("trash")}</button></td></tr>`).join("")}
+      </tbody></table></div>` : `<div style="padding:0 16px 16px" class="muted small">Noch kein Passkey.</div>`;
+    qsa("[data-pk-del]", el).forEach((b) => b.onclick = async () => {
+      const p = list.find((x) => String(x.id) === b.dataset.pkDel);
+      if (await confirmDialog({ title: `Passkey „${p ? p.name : ""}“ entfernen?`, text: "Anmelden ist damit nicht mehr möglich, und andere Sitzungen, die damit gestartet wurden, enden. Auf dem Gerät oder im Passwortmanager löschst du ihn bei Bedarf selbst.", button: "Entfernen" }))
+        run(b, async () => { await DEL(`/api/passkeys/${enc(b.dataset.pkDel)}`); drawPasskeys((await GET("/api/passkeys")).passkeys || []); }, "Passkey entfernt.");
+    });
+  };
+  drawPasskeys(pks.passkeys || []);
+  const pkAdd = qs("[data-pk-add]", el);
+  if (pkAdd) pkAdd.onclick = () => formDialog({
+    title: "Passkey hinzufügen", ic: "key", button: "Weiter", cls: "",
+    text: `Danach fragt der Browser, wo der Passkey gespeichert werden soll. Er gilt für <b>${esc(location.hostname)}</b>.`,
+    fields: [{ name: "name", label: "Name", required: true, value: deviceName(), placeholder: "z. B. Laptop", hint: "Damit du ihn in der Liste wiedererkennst.", wide: true },
+      { name: "password", label: "Aktuelles Passwort", type: "password", required: true, autocomplete: "current-password", wide: true }],
+    submit: async (v) => {
+      const b = await POST("/api/passkeys/begin", { name: v.name.trim(), password: v.password });
+      await POST("/api/passkeys", { id: b.id, credential: await passkeyCreate(b.options) });
+      drawPasskeys((await GET("/api/passkeys")).passkeys || []);
+      toast("Passkey eingerichtet.");
+    },
+  });
+  const pf = qs("[data-pw]", el);
+  formSubmit(pf, async (v) => { await POST("/api/account/password", { old: v.old, new: v.new }); pf.reset(); toast("Passwort geändert. Andere Sitzungen wurden abgemeldet."); });
+}
+
+// usersPanel: accounts and their roles (administrators only).
+async function usersPanel(box) {
+  if (state.demo) { box.innerHTML = `<div class="panel">${empty("In der Demo nicht zu sehen", "Hier legst du Benutzer an und vergibst Rollen.", "", "users")}</div>`; return; }
+  const draw = (users) => {
+    box.innerHTML = `<div class="panel flush"><div class="panel-head"><div class="panel-title">Benutzer</div><div class="actions"><button class="btn" type="button" data-u-add>${icon("plus")} Benutzer anlegen</button></div></div>
+      <p class="panel-intro">Wer sich hier anmeldet und was er darf. Änderungen stehen unter „Ereignisse“.</p>
+      <div class="table-wrap"><table class="resp"><thead><tr><th>Benutzer</th><th>Rolle</th><th>Passkeys</th><th>Zuletzt angemeldet</th><th><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
+      ${users.map((u) => {
+    const ib = (act, ic, l, red) => `<button class="ib${red ? " red" : ""}" type="button" data-u-${act}="${esc(u.id)}" title="${l}" aria-label="${esc(`${u.username}: ${l}`)}">${icon(ic)}</button>`;
+    return `<tr><td data-l="Benutzer"><div class="t-main">${esc(u.username)} ${u.me ? pill("du", "blue") : ""}</div><div class="t-sub">angelegt ${esc(fmtTime(u.created, true))}</div></td>
+        <td data-l="Rolle">${esc(ROLE_NAMES[u.role] || u.role)}</td>
+        <td data-l="Passkeys">${u.passkeys ? int(u.passkeys) : '<span class="muted">keine</span>'}</td>
+        <td data-l="Zuletzt angemeldet" class="small nowrap">${u.last_login ? `<span title="${esc(fmtTime(u.last_login, true))}">${esc(fmtAgo(u.last_login))}</span>` : '<span class="muted">—</span>'}</td>
+        <td class="actions-cell">${u.me ? `<span class="muted small">siehe „Konto“</span>` : `<div class="flex nowrap">${ib("role", "pencil", "Rolle ändern")}${ib("pw", "key", "Neues Passwort")}${u.passkeys ? ib("pk", "lock", "Passkeys entfernen") : ""}${ib("del", "trash", "Löschen", true)}</div>`}</td></tr>`;
+  }).join("")}
+      </tbody></table></div></div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">Was die Rollen dürfen</div></div>
+        <table class="kv">${Object.keys(ROLE_HELP).map((k) => `<tr><td>${esc(ROLE_NAMES[k])}</td><td>${esc(ROLE_HELP[k])}</td></tr>`).join("")}</table></div>`;
+    const on = (act, fn) => qsa(`[data-u-${act}]`, box).forEach((b) => b.onclick = () => fn(users.find((u) => String(u.id) === b.getAttribute(`data-u-${act}`)), b));
+    const ends = "Das Konto wird überall abgemeldet.";
+    qs("[data-u-add]", box).onclick = () => formDialog({
+      title: "Benutzer anlegen", ic: "user", button: "Anlegen", cls: "",
+      fields: [{ name: "username", label: "Benutzername", required: true, wide: true, autocomplete: "off", placeholder: "z. B. m.muster" },
+        { name: "password", label: "Erstes Passwort", type: "password", required: true, wide: true, autocomplete: "new-password", hint: "Mindestens 10 Zeichen. Der Benutzer ändert es unter „Mein Konto“." },
+        { name: "role", label: "Rolle", type: "radio", value: "viewer", wide: true, options: roleOptions() }],
+      submit: async (v) => { draw((await POST("/api/users", v)).users); toast("Benutzer angelegt."); },
+    });
+    on("role", (u) => formDialog({
+      title: `Rolle von ${u.username}`, ic: "user", cls: "", text: ends,
+      fields: [{ name: "role", label: "Rolle", type: "radio", value: u.role, wide: true, options: roleOptions() }],
+      submit: async (v) => { draw((await PUT(`/api/users/${enc(u.id)}`, v)).users); toast("Gespeichert."); },
+    }));
+    on("pw", (u) => formDialog({
+      title: `Neues Passwort für ${u.username}`, ic: "key", cls: "", button: "Setzen", text: ends + (u.passkeys ? " Die Passkeys gelten weiter." : ""),
+      fields: [{ name: "password", label: "Neues Passwort", type: "password", required: true, wide: true, autocomplete: "new-password", hint: "Mindestens 10 Zeichen." }],
+      submit: async (v) => { draw((await POST(`/api/users/${enc(u.id)}/password`, v)).users); toast("Passwort gesetzt."); },
+    }));
+    on("pk", async (u, b) => {
+      if (await confirmDialog({ title: `Passkeys von ${u.username} entfernen?`, text: `Anmelden geht dann nur noch mit dem Passwort. ${ends}`, button: "Entfernen" }))
+        run(b, async () => draw((await DEL(`/api/users/${enc(u.id)}/passkeys`)).users), "Passkeys entfernt.");
+    });
+    on("del", async (u, b) => {
+      if (await confirmDialog({ title: `${u.username} löschen?`, text: "Das Konto wird überall abgemeldet und entfernt. Was es quittiert hat, bleibt mit dem Namen stehen." }))
+        run(b, async () => draw((await DEL(`/api/users/${enc(u.id)}`)).users), "Benutzer gelöscht.");
+    });
+  };
+  draw((await GET("/api/users")).users);
+}
+
 // Settings tabs: key (URL hash), label, icon.
 const STABS = [["general", "Allgemein", "cog"], ["notify", "Benachrichtigungen", "bell"],
-  ["agents", "Agents", "desktop"], ["api", "Schnittstellen", "link"], ["update", "Aktualisierung", "download"], ["account", "Konto", "user"]];
+  ["agents", "Agents", "desktop"], ["api", "Schnittstellen", "link"], ["update", "Aktualisierung", "download"], ["users", "Benutzer", "users"], ["account", "Konto", "user"]];
 
 PAGES["/settings"] = async (el, token) => {
   if (location.hash === "#thresholds") { history.replaceState({}, "", "/thresholds"); render(); return; } // moved to its own page
+  if (!can("admin")) {
+    const pks = await GET("/api/passkeys");
+    if (token !== pageToken) return;
+    el.innerHTML = pageHead("Mein Konto", "Passwort und Passkeys deines Kontos.") + `<div class="set-pane">${accountPane(pks)}</div>`;
+    bindAccount(el, pks);
+    return;
+  }
   const [sys, set, tok, pks] = await Promise.all([GET("/api/system"), GET("/api/settings"), state.demo ? {} : GET("/api/tokens").catch(() => ({})), state.demo ? {} : GET("/api/passkeys").catch(() => ({}))]);
   if (token !== pageToken) return;
   const g = set.general || {}, n = set.notify || {}, cen = set.central || {}, agc = set.agent || {}, rpt = set.report || {};
@@ -7747,7 +8235,6 @@ PAGES["/settings"] = async (el, token) => {
   const times = (list, cur, unit) => [...[...new Set([...list, cur])].filter(Boolean).sort((a, b) => a - b).map((x) => [x, sessionTime(x * unit)]), [0, "Nie"]];
   const has = (k) => !!(n["has_" + k] || set["has_" + k]);
   const origin = location.origin;
-  const pkProblem = passkeyProblem();
   el.innerHTML = pageHead("Einstellungen", "Für diese Instanz – Geräte stellst du am jeweiligen Gerät ein.") +
     `<div class="tabs set-tabs" role="tablist" aria-label="Bereiche">${STABS.map(([k, l, ic]) => `<button type="button" role="tab" id="stab-${k}" aria-controls="spane-${k}" data-stab="${k}" aria-selected="false" tabindex="-1">${icon(ic)}${l}</button>`).join("")}</div>
     <div class="set-pane" role="tabpanel" id="spane-general" aria-labelledby="stab-general" data-spane="general" hidden><div class="grid set-grid">
@@ -7857,20 +8344,8 @@ PAGES["/settings"] = async (el, token) => {
           ${field({ name: "interval", label: "Alle (Minuten)", type: "number", min: 1, value: cen.interval || 5 })}
         </div><div><button class="btn" type="submit">Speichern</button></div></form></div>
     </div></div>
-    <div class="set-pane" role="tabpanel" id="spane-account" aria-labelledby="stab-account" data-spane="account" hidden>
-      <div class="panel"><div class="panel-head"><div class="panel-title">Konto</div></div>
-        <table class="kv"><tr><td>Angemeldet als</td><td><b>${esc(state.user)}</b></td></tr></table></div>
-      <div class="panel flush"><div class="panel-head"><div class="panel-title">Passkeys</div>${pkProblem ? "" : `<div class="actions"><button class="btn" type="button" data-pk-add>${icon("plus")} Passkey hinzufügen</button></div>`}</div>
-        <p class="panel-intro">Ohne Benutzername und Passwort anmelden: mit Fingerabdruck, Gesicht, Geräte-PIN oder Sicherheitsschlüssel. Das Passwort funktioniert weiterhin.</p>
-        ${pkProblem ? `<div class="pk-note">${callout("yellow", "Hier nicht möglich", esc(pkProblem))}</div>`
-      : pks.self_signed ? `<div class="pk-note">${callout("yellow", "Selbst signiertes Zertifikat", "Browser lassen Passkeys nur zu, wenn sie dem Zertifikat der Seite vertrauen. Eine bestätigte Zertifikatswarnung reicht nicht: Es braucht ein gültiges Zertifikat, z. B. über einen Reverse Proxy.")}</div>` : ""}
-        <div data-passkeys></div></div>
-      <div class="panel"><div class="panel-head"><div class="panel-title">Passwort ändern</div></div>
-        <form class="form" data-pw novalidate><div class="form-error" hidden></div><div class="form-grid">
-          ${field({ name: "old", label: "Aktuelles Passwort", type: "password", autocomplete: "current-password" })}
-          ${field({ name: "new", label: "Neues Passwort", type: "password", hint: "Mindestens 10 Zeichen. Andere Sitzungen werden abgemeldet, Passkeys bleiben gültig.", autocomplete: "new-password" })}
-        </div><div><button class="btn" type="submit">Passwort ändern</button></div></form></div>
-    </div>`;
+    <div class="set-pane" role="tabpanel" id="spane-users" aria-labelledby="stab-users" data-spane="users" hidden>${loadingPanel()}</div>
+    <div class="set-pane" role="tabpanel" id="spane-account" aria-labelledby="stab-account" data-spane="account" hidden>${accountPane(pks)}</div>`;
   // tabs: #notify, #thresholds … in the address (shareable, survives a reload)
   const stabs = qsa("[data-stab]", el);
   const showTab = (k, focus) => {
@@ -8004,35 +8479,9 @@ PAGES["/settings"] = async (el, token) => {
     toast("Gespeichert – gilt ab dem nächsten Bericht der Agents.");
   }, "agent");
 
-  // Konto
-  const drawPasskeys = (list) => {
-    qs("[data-passkeys]", el).innerHTML = list.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>Name</th><th>Gilt für</th><th>Erstellt</th><th>Zuletzt benutzt</th><th></th></tr></thead><tbody>
-      ${list.map((p) => `<tr><td data-l="Name" class="t-main">${esc(p.name)}</td><td data-l="Gilt für" class="mono small">${esc(p.rp_id)}</td>
-        <td data-l="Erstellt" class="small nowrap">${esc(fmtTime(p.created, true))}</td><td data-l="Zuletzt benutzt" class="small nowrap">${p.last_used ? esc(fmtAgo(p.last_used)) : '<span class="muted">nie</span>'}</td>
-        <td class="act"><button class="ib red" type="button" title="Entfernen" aria-label="Passkey ${esc(p.name)} entfernen" data-pk-del="${esc(p.id)}">${icon("trash")}</button></td></tr>`).join("")}
-      </tbody></table></div>` : `<div style="padding:0 16px 16px" class="muted small">Noch kein Passkey.</div>`;
-    qsa("[data-pk-del]", el).forEach((b) => b.onclick = async () => {
-      const p = list.find((x) => String(x.id) === b.dataset.pkDel);
-      if (await confirmDialog({ title: `Passkey „${p ? p.name : ""}“ entfernen?`, text: "Anmelden ist damit nicht mehr möglich, und andere Sitzungen, die damit gestartet wurden, enden. Auf dem Gerät oder im Passwortmanager löschst du ihn bei Bedarf selbst.", button: "Entfernen" }))
-        run(b, async () => { await DEL(`/api/passkeys/${enc(b.dataset.pkDel)}`); drawPasskeys((await GET("/api/passkeys")).passkeys || []); }, "Passkey entfernt.");
-    });
-  };
-  drawPasskeys(pks.passkeys || []);
-  const pkAdd = qs("[data-pk-add]", el);
-  if (pkAdd) pkAdd.onclick = () => formDialog({
-    title: "Passkey hinzufügen", ic: "key", button: "Weiter", cls: "",
-    text: `Danach fragt der Browser, wo der Passkey gespeichert werden soll. Er gilt für <b>${esc(location.hostname)}</b>.`,
-    fields: [{ name: "name", label: "Name", required: true, value: deviceName(), placeholder: "z. B. Laptop", hint: "Damit du ihn in der Liste wiedererkennst.", wide: true },
-      { name: "password", label: "Aktuelles Passwort", type: "password", required: true, autocomplete: "current-password", wide: true }],
-    submit: async (v) => {
-      const b = await POST("/api/passkeys/begin", { name: v.name.trim(), password: v.password });
-      await POST("/api/passkeys", { id: b.id, credential: await passkeyCreate(b.options) });
-      drawPasskeys((await GET("/api/passkeys")).passkeys || []);
-      toast("Passkey eingerichtet.");
-    },
-  });
-  const pf = qs("[data-pw]", el);
-  formSubmit(pf, async (v) => { await POST("/api/account/password", { old: v.old, new: v.new }); pf.reset(); toast("Passwort geändert. Andere Sitzungen wurden abgemeldet."); });
+  // Benutzer, Konto
+  usersPanel(qs('[data-spane="users"]', el)).catch((e) => { qs('[data-spane="users"]', el).innerHTML = callout("red", "Die Benutzer konnten nicht geladen werden", esc(e.message)); });
+  bindAccount(el, pks);
 };
 
 render();

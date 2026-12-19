@@ -14,10 +14,15 @@ import (
 
 // Boards are the dashboards users build themselves: named pages of tiles placed freely on a grid.
 // A tile shows one metric of the chosen devices as bars, columns, pie, donut, gauge, line or number,
-// or a text or the time. Boards are shared by all users. (The page "Übersicht" is the built-in one, see dashboard.go.)
+// a part of the overview (infotile.go), or a text or the time. Boards are shared by all users. The page "Übersicht" is the built-in one
+// (dashboard.go) until somebody arranges it their own way: then it is the board HomeBoard.
 
 // KindBoard is the object kind of Board.
 const KindBoard = "board"
+
+// HomeBoard is the ID of the board shown as the page "Übersicht". It is created by saving it with
+// this ID; deleting it brings the built-in page back.
+const HomeBoard = "home"
 
 // Kinds of a tile.
 const (
@@ -30,6 +35,11 @@ const (
 	TileNumber = "number" // large figures
 	TileText   = "text"   // a text of the user's own
 	TileClock  = "clock"  // the time, and whether the dashboard is live
+	// parts of the overview, see infotile.go
+	TileStatus   = "status"   // how many devices and services are fine
+	TileProblems = "problems" // the open problems
+	TileOutlook  = "outlook"  // backups, storage, expiry dates and updates
+	TileEvents   = "events"   // what happened in the last hours
 )
 
 // What one entry of a tile stands for.
@@ -48,7 +58,8 @@ const (
 	maxTileRows     = 60
 	maxBoardRow     = 5000
 	maxTileEntries  = 50
-	maxLineEntries  = 8 // as many as there are colours that can be told apart
+	maxTileLines    = 100 // of a list of problems or events
+	maxLineEntries  = 8   // as many as there are colours that can be told apart
 	maxTileExclude  = 100
 	maxTileSeries   = 150       // series read for the history of one tile
 	tileMaxAge      = 24 * 3600 // "last": values older than this are not shown
@@ -59,14 +70,13 @@ const (
 var ErrBoardChanged = errors.New("Das Dashboard wurde inzwischen an anderer Stelle geändert. Bitte die Seite neu laden.")
 
 var (
-	tileKinds  = []string{TileBar, TileColumn, TilePie, TileDonut, TileGauge, TileLine, TileNumber, TileText, TileClock}
+	tileKinds  = []string{TileBar, TileColumn, TilePie, TileDonut, TileGauge, TileLine, TileNumber, TileText, TileClock, TileStatus, TileProblems, TileOutlook, TileEvents}
 	tileGroups = []string{GroupSeries, GroupDevice, GroupAll}
 	tileAggs   = []string{"max", "min", "avg", "sum"}
 	tileStats  = []string{"last", "avg", "max", "min"}
 	tileSorts  = []string{"value", "value_asc", "name"}
 	tileSizes  = []string{"s", "m", "l", "xl"}
 	tileAligns = []string{"left", "center", "right"}
-	tileShows  = []string{"seconds", "date", "live"}
 	tileColors = []string{"state", "multi", "c0", "c1", "c2", "c3", "c4", "c5"}
 )
 
@@ -114,15 +124,16 @@ type Tile struct {
 	Max  *float64 `json:"max,omitempty"`
 	Warn *float64 `json:"warn,omitempty"`
 	Crit *float64 `json:"crit,omitempty"`
+	Size string   `json:"size,omitempty"` // of the letters of a text or list: s, m, l, xl
 	// Text only.
 	Text  string `json:"text,omitempty"`
-	Size  string `json:"size,omitempty"`  // s, m, l, xl
 	Align string `json:"align,omitempty"` // left, center, right
-	// Show lists what a clock shows besides hours and minutes: seconds, date, live.
+	// Show lists what a clock shows besides hours and minutes, or the parts of the overview the tile
+	// shows (tileShows).
 	Show []string `json:"show,omitempty"`
 }
 
-// hasData reports whether the tile shows a metric.
+// hasData reports whether the tile shows anything of the monitoring.
 func (t Tile) hasData() bool { return t.Kind != TileText && t.Kind != TileClock }
 
 // limits are the limits of a gauge's own, if it has any.
@@ -172,6 +183,11 @@ type TileData struct {
 	Rest   float64    `json:"rest"`   // sum of the entries beyond the limit (shares of a pie)
 	Capped bool       `json:"capped"` // more series than are read (maxTileSeries)
 	Items  []TileItem `json:"items"`
+	// Instead of Items, by the kind of the tile (infotile.go).
+	Status   *TileStatusData `json:"status,omitempty"`
+	Problems []DashCheck     `json:"problems,omitempty"`
+	Outlook  *Outlook        `json:"outlook,omitempty"`
+	Events   []store.Event   `json:"events,omitempty"`
 }
 
 // BoardMetric is a metric a tile can show.
@@ -209,21 +225,33 @@ func validateTile(t *Tile, prefix string, errs map[string]string) {
 	number("h", &t.H, 16, 2, maxTileRows, "Ungültige Höhe.")
 	number("x", &t.X, 0, 0, max(0, boardCols-t.W), "Ungültige Position.")
 	number("y", &t.Y, 0, 0, maxBoardRow, "Ungültige Position.")
-	if !t.hasData() {
+	if !t.hasData() || t.isInfo() {
 		// nothing but what belongs to the kind
 		n := Tile{ID: t.ID, Title: t.Title, Kind: t.Kind, X: t.X, Y: t.Y, W: t.W, H: t.H, Devices: []string{}, Folders: []string{}, Exclude: []string{}}
-		if t.Kind == TileClock {
-			for _, s := range tileShows {
-				if slices.Contains(t.Show, s) {
-					n.Show = append(n.Show, s)
-				}
+		for _, s := range tileShows[t.Kind] {
+			if slices.Contains(t.Show, s) {
+				n.Show = append(n.Show, s)
 			}
-		} else {
+		}
+		if t.isInfo() {
+			n.Devices, n.Folders = tileTargets(*t)
+			if t.isList() {
+				n.Limit, n.Size = t.Limit, t.Size
+			}
+		} else if t.Kind == TileText {
 			n.Text, n.Size, n.Align = strings.TrimSpace(strings.ReplaceAll(t.Text, "\r\n", "\n")), t.Size, t.Align
 		}
 		*t = n
-		if t.Kind == TileText {
+		if t.isList() {
+			number("limit", &t.Limit, maxTileLines, 1, maxTileLines, fmt.Sprintf("Zwischen 1 und %d angeben.", maxTileLines))
+		}
+		if t.isInfo() && t.Kind != TileEvents && (len(t.Show) == 0 || slices.Equal(t.Show, []string{"acked"})) {
+			errs[prefix+"show"] = "Mindestens eine Angabe wählen."
+		}
+		if t.Kind == TileText || t.isList() {
 			oneOf("size", &t.Size, "m", tileSizes)
+		}
+		if t.Kind == TileText {
 			oneOf("align", &t.Align, "left", tileAligns)
 			if t.Text == "" {
 				errs[prefix+"text"] = "Text fehlt."
@@ -256,16 +284,19 @@ func validateTile(t *Tile, prefix string, errs map[string]string) {
 	if t.Min != nil && t.Max != nil && *t.Max <= *t.Min {
 		errs[prefix+"max"] = "Muss größer sein als der Anfang der Skala."
 	}
-	// A deleted device stays in the list: without it a tile of only that device would show all.
-	t.Devices = uniq(t.Devices)
-	folders := make([]string, len(t.Folders))
-	for i, f := range t.Folders {
-		folders[i] = NormalizeGroup(f)
-	}
-	t.Folders = uniq(folders)
+	t.Devices, t.Folders = tileTargets(*t)
 	if t.Exclude = uniq(t.Exclude); len(t.Exclude) > maxTileExclude {
 		errs[prefix+"exclude"] = fmt.Sprintf("Höchstens %d Einträge ausblenden.", maxTileExclude)
 	}
+}
+
+// tileTargets are the normalized devices and folders of a tile. A deleted device stays in the list:
+// without it a tile of only that device would show all.
+func tileTargets(t Tile) (devices, folders []string) {
+	for _, f := range t.Folders {
+		folders = append(folders, NormalizeGroup(f))
+	}
+	return uniq(t.Devices), uniq(folders)
 }
 
 // settleTiles moves tiles down that overlap one further up (or further left in the same row).
@@ -326,6 +357,9 @@ func (c *Core) SaveBoard(b Board) (Board, map[string]string, error) {
 	now := c.Now().Unix()
 	if b.ID != "" {
 		old, err := c.Board(b.ID)
+		if errors.Is(err, store.ErrNotFound) && b.ID == HomeBoard && b.Rev == 0 {
+			old, err = Board{Created: now}, nil
+		}
 		if err != nil {
 			return Board{}, nil, err
 		}
@@ -333,6 +367,9 @@ func (c *Core) SaveBoard(b Board) (Board, map[string]string, error) {
 			return Board{}, nil, ErrBoardChanged
 		}
 		b.Created = old.Created
+	}
+	if b.ID == HomeBoard {
+		b.Name = "Übersicht"
 	}
 	errs := map[string]string{}
 	b.Name = strings.Join(strings.Fields(b.Name), " ")
@@ -361,6 +398,7 @@ func (c *Core) SaveBoard(b Board) (Board, map[string]string, error) {
 		if err != nil {
 			return Board{}, nil, err
 		}
+		list = slices.DeleteFunc(list, func(o Board) bool { return o.ID == HomeBoard })
 		if len(list) >= maxBoards {
 			errs["name"] = fmt.Sprintf("Höchstens %d Dashboards.", maxBoards)
 		}
@@ -437,7 +475,7 @@ func (c *Core) PreviewTile(t Tile) (TileData, map[string]string, error) {
 	return d, nil, err
 }
 
-// BoardData returns the data of the tiles that show a metric by tile id.
+// BoardData returns the data of the tiles that show anything of the monitoring by tile id.
 func (c *Core) BoardData(id string) (map[string]TileData, error) {
 	b, err := c.Board(id)
 	if err != nil {
@@ -463,6 +501,9 @@ type tileEntry struct {
 
 // tileData reads what a tile shows; withOff also returns the excluded entries.
 func (c *Core) tileData(t Tile, withOff bool) (TileData, error) {
+	if t.isInfo() {
+		return c.infoTile(t)
+	}
 	now := c.Now().Unix()
 	rg := tileRanges[t.Range]
 	out := TileData{From: now - rg.span, To: now, Items: []TileItem{}}

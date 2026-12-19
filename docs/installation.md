@@ -9,6 +9,7 @@ Docker, mehrere Kunden auf einem Host, Reverse Proxy, Anmeldung, Umgebungsvariab
 - [Hinter einem Reverse Proxy (empfohlen mit eigenem Zertifikat)](#hinter-einem-reverse-proxy-empfohlen-mit-eigenem-zertifikat)
 - [Umgebungsvariablen](#umgebungsvariablen)
 - [Öffentliche Demo](#öffentliche-demo)
+- [Fernseher mit Raspberry Pi](#fernseher-mit-raspberry-pi)
 - [Anmeldung mit Passkey](#anmeldung-mit-passkey)
 - [Sicherung und Update](#sicherung-und-update)
 - [Sicherheit](#sicherheit)
@@ -173,11 +174,62 @@ Mit `PK95_DEMO=1` läuft die Anwendung als Demo für Besucher einer Webseite:
 - **Anmeldesperre:** Sie zählt nur je Adresse des Besuchers, nicht je Benutzername. Damit sich Besucher hinter dem Proxy
   nicht gegenseitig aussperren, muss dieser `X-Forwarded-For` setzen.
 
+## Benutzer und Rollen
+
+Unter **Einstellungen → Benutzer** legt ein Administrator weitere Konten an, ändert ihre Rolle, setzt ein neues Passwort
+oder löscht sie. Das Konto aus der Einrichtung ist Administrator, ebenso alle Konten aus der Zeit vor den Rollen.
+
+| Rolle | Darf |
+| --- | --- |
+| **Administrator** | alles: Geräte, Schwellwerte, Agents, Einstellungen, Benutzer |
+| **Bediener** | alles ansehen, Alarme quittieren, Wartung und Wartungsfenster setzen, „Jetzt prüfen“, Dashboards bauen |
+| **Nur lesen** | Geräte, Alarme, Ereignisse, Dashboards und Berichte ansehen, nichts ändern |
+
+- Bediener und „Nur lesen“ sehen keine Einstellungen, Zugangsdaten, Anmeldeschlüssel der Agents, API-Tokens und Links
+  der Statusseiten. Der Server prüft das bei jeder Anfrage, nicht nur die Oberfläche.
+- Das eigene Passwort und eigene Passkeys verwaltet jeder selbst unter **Mein Konto**.
+- Wird die Rolle geändert, das Passwort neu gesetzt oder das Konto gelöscht, ist es sofort überall abgemeldet. Nach einem
+  neuen Passwort gelten Passkeys weiter; bei einem verlorenen Gerät entfernst du sie mit dem Schloss in der Liste.
+- Ein Administrator bleibt immer übrig. Das eigene Konto kann nur ein anderer Administrator ändern oder löschen.
+- Änderungen an Konten stehen unter **Ereignisse**, bei quittierten Alarmen steht der Name.
+
+## Fernseher mit Raspberry Pi
+
+Ein Raspberry Pi am Fernseher zeigt deine Dashboards dauerhaft im Vollbild, ohne Tastatur und ohne Anmeldung. Wie du den
+Link dafür einrichtest, steht unter [Dashboards auf dem Fernseher](monitoring.md#dashboards-auf-dem-fernseher).
+
+1. **Raspberry Pi vorbereiten:** Raspberry Pi 3 oder neuer, mit dem Raspberry Pi Imager *Raspberry Pi OS (64-bit)* (mit
+   Desktop) auf die SD-Karte schreiben, WLAN und Benutzer im Imager eintragen. Die automatische Anmeldung am Desktop muss
+   eingeschaltet sein (`sudo raspi-config` → *System Options* → *Auto Login*).
+2. **Fernseher einrichten:** im Monitoring unter *Dashboards → Fernseher → Fernseher einrichten*. Danach zeigt das Fenster
+   unter *Raspberry Pi* den fertigen Befehl mit deinem Link.
+3. **Befehl einfügen:** im Terminal des Raspberry Pi oder per SSH. Er trägt Chromium in den Autostart ein, schaltet das
+   Abschalten des Bildschirms aus und startet neu:
+
+   ```bash
+   mkdir -p ~/.config/labwc
+   echo "chromium 'https://<host>:8443/screen#<geheim>' --kiosk --noerrdialogs --disable-infobars --no-first-run --password-store=basic &" >> ~/.config/labwc/autostart
+   sudo raspi-config nonint do_blanking 1
+   sudo reboot
+   ```
+
+- **Selbst erzeugtes Zertifikat:** Der Befehl im Monitoring enthält dann zusätzlich
+  `--user-data-dir=… --ignore-certificate-errors-spki-list=…`. Damit vertraut Chromium genau dem Schlüssel dieses Servers
+  und keinem anderen. Bekommt der Server ein neues Zertifikat, braucht der Raspberry Pi den neuen Befehl.
+- **Neuer Link oder Fehler im Befehl:** Der Befehl hängt seine Zeile an. Entferne vorher die alte aus
+  `~/.config/labwc/autostart` (per SSH, `nano ~/.config/labwc/autostart`).
+- **Vollbild verlassen:** mit angeschlossener Tastatur `Alt` + `F4`.
+- **Nach einem Update des Monitorings** lädt die Seite von selbst neu. Ist der Server nicht erreichbar, versucht sie es
+  jede Minute wieder.
+- **Andere Geräte:** Der Link geht in jedem aktuellen Browser, auch auf einem Mini-PC, einem Tablet oder im Browser des
+  Fernsehers. Er besteht aus Kleinbuchstaben und Ziffern ohne leicht zu verwechselnde Zeichen (kein l, o, 0, 1), damit
+  er sich notfalls mit der Fernbedienung eintippen lässt.
+
 ## Anmeldung mit Passkey
 
 Statt mit Benutzername und Passwort kannst du dich mit einem Passkey anmelden: Fingerabdruck, Gesicht, Geräte-PIN,
-Passwortmanager oder Sicherheitsschlüssel. Einrichten unter **Einstellungen → Konto → Passkey hinzufügen** (Name und
-aktuelles Passwort angeben); danach zeigt die Anmeldeseite „Mit Passkey anmelden“. Mehrere Passkeys je Konto sind
+Passwortmanager oder Sicherheitsschlüssel. Einrichten unter **Einstellungen → Konto → Passkey hinzufügen** (ohne
+Administratorrechte: **Mein Konto**; Name und aktuelles Passwort angeben); danach zeigt die Anmeldeseite „Mit Passkey anmelden“. Mehrere Passkeys je Konto sind
 möglich. Das Passwort funktioniert immer weiter, aussperren kannst du dich damit also nicht.
 
 Voraussetzungen (vom Browser vorgegeben):
@@ -248,6 +300,8 @@ Die Datenbank wird beim Start automatisch migriert. Die Agents ziehen mit automa
   vorher mit Nachfrage. Seiten, die sich selbst aktualisieren, zählen nicht als Benutzung. Beide Zeiten stehen unter
   Einstellungen → Allgemein → Abmeldung; für eine dauerhafte Anzeige an der Wand beides auf „Nie“ stellen (eine neue
   Anmeldung ist dann erst nach 400 Tagen nötig).
+- **Rollen:** siehe [Benutzer und Rollen](#benutzer-und-rollen); was nicht ausdrücklich freigegeben ist, dürfen nur
+  Administratoren.
 - Passkeys verlangen immer PIN oder Biometrie des Geräts; der Server speichert nur den öffentlichen Schlüssel.
 - Proxmox und Agents pinnen Zertifikate per **SHA-256-Fingerabdruck**; Agent-Downloads werden per SHA-256 geprüft.
 - Secrets (Proxmox-Token, SNMP-Community und -Passwörter, NUT-Passwort, Benachrichtigungs-Token) werden nie an den Browser

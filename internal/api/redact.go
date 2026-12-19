@@ -146,6 +146,17 @@ func redactDevice(d model.Device) deviceOut {
 	return out
 }
 
+// withoutAccess leaves out how the device is reached (addresses, user names, checks to edit):
+// only administrators set that up. The watched switch ports stay, the page shows them.
+func (d deviceOut) withoutAccess() deviceOut {
+	out := deviceOut{Device: d.Device}
+	out.Checks = []model.NetCheck{}
+	if d.SNMP != nil {
+		out.SNMP = &snmpOut{SNMPConfig: model.SNMPConfig{Interfaces: d.SNMP.Interfaces}}
+	}
+	return out
+}
+
 type notifyOut struct {
 	notify.Settings
 	SMTPPass         string `json:"smtp_password"`

@@ -105,4 +105,15 @@ func TestDashboards(t *testing.T) {
 	if code := do("DELETE", "/api/dashboards/"+b.ID, "", nil); code != 404 {
 		t.Errorf("deleted twice: %d", code)
 	}
+
+	// the overview arranged by the users: saving creates it, deleting brings the built-in one back
+	home, tiles := "/api/dashboards/"+core.HomeBoard, `{"name":"x","rev":0,"tiles":[{"kind":"status","show":["crit"]}]}`
+	for i, r := range []struct {
+		method, body string
+		want         int
+	}{{"PUT", tiles, 200}, {"PUT", tiles, 409}, {"DELETE", "", 200}, {"DELETE", "", 404}} {
+		if code := do(r.method, home, r.body, nil); code != r.want {
+			t.Errorf("overview, step %d: %d, want %d", i, code, r.want)
+		}
+	}
 }

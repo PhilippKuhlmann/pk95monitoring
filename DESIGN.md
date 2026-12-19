@@ -98,6 +98,26 @@ the last `X-Forwarded-For` entry, and the session cookie is `Secure` when
 count, on both listeners, and the client is the first entry from the right that is no trusted proxy;
 without such an entry (or with an invalid one on the way) it is the peer.
 
+## Accounts and roles
+
+`internal/api/users.go`, `internal/store/users.go`. Roles: `viewer` „Nur lesen“ (sees devices, alerts, dashboards,
+reports), `operator` „Bediener“ (also acknowledges alerts, sets maintenance, polls now, edits dashboards), `admin`
+„Administrator“ (everything). The operator exists because acknowledging and maintenance are daily work that should not
+need access to settings and secrets; names as in ProxBackup.
+
+- **Deny by default:** `Server.auth(pattern, …)` asks `allowed` on every request. `routeRole` lists the routes open to
+  viewers and operators; a route missing there is for administrators only, also when it only reads (403 with the role
+  that is needed). `TestRouteRoles` goes through `routeList` and fails for an unknown entry or a change open to viewers.
+- Data for others than administrators: `GET /api/settings` only has `thresholds`, `threshold_profiles`, `defaults` and
+  `updates`; `GET /api/devices/{id}` comes without access data (`deviceOut.withoutAccess`) and without `suggest`.
+- Role, password reset, removed passkeys and deletion end the sessions of the account. Nobody changes their own account
+  there (409), and the last administrator cannot be removed: the condition is part of the SQL statement, so two
+  administrators removing each other at the same time leave one (`store.ErrLastAdmin`).
+- Every change is an event with the name of the administrator. Alerts store who acknowledged them (`acked_by`).
+- UI: `can(role)` in `web/app.js` leaves out pages (`role` in `NAV`) and the settings tab of devices; buttons are hidden
+  in `web/style.css` ("roles") by the role on `<body>`. A new button that changes something needs its selector there or
+  the class `need-op` / `need-admin`. This is only for the eye, the server decides.
+
 ## Passkeys (WebAuthn)
 
 `internal/api/passkeys.go`, library `github.com/go-webauthn/webauthn` (server only, CGO-free; the agent does not
@@ -822,6 +842,7 @@ File `<data dir>/pk95monitoring.db`. Base taken from `~/code/pk95proxbackup/inte
 (settings, objects, users, sessions, events incl. `details`, migrations via `PRAGMA user_version`,
 run automatically on start), plus:
 
+- `users`: `role`, `last_login` (migration 9; accounts from before became administrators)
 - `series(id INTEGER PK, device_id, name, instance, unit, check_key, last_ts, last_value, UNIQUE(device_id,name,instance))`;
   network checks report their metrics without an instance, so their series are stored under the
   check ID (`net:a1b2c3` → instance `a1b2c3`): several ping or HTTP checks of one device keep
@@ -834,6 +855,8 @@ run automatically on start), plus:
 - `agent_tokens(device_id PK, token_hash UNIQUE, created)`
 - `passkeys(id PK, user_id, name, rp_id, credential_id UNIQUE, data, sign_count, created, last_used)` – `data` = credential
   record of the library (JSON, public key only); `users.passkey_handle`, `sessions.passkey_id` (all migration 5)
+- `screens(id PK, name, token_hash UNIQUE, boards, seconds, theme, created, last_seen)` – dashboards on a TV; `boards` =
+  JSON list of dashboard IDs
 - `sessions(token_hash PK, user_id, created_at, expires_at, last_seen, passkey_id)` (`last_seen`: migration 8). A session
   ends after `sessions.idle_minutes` without use and `sessions.max_hours` after sign-in (settings; defaults 60 and 12,
   0 = never), at the latest after 400 days (`expires_at`, like the cookie). `store.SessionLimits.valid` is the one
@@ -864,11 +887,11 @@ entered again. CSP: `default-src 'self'; img-src 'self' data:; style-src 'self' 
 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`.
 
 Public:
-- `GET /api/session` → `{setup, version, instance, passkeys, user?, session?: {left, max, idle_minutes}, demo?: {username, password}}` (`demo` only in the public demo; `passkeys`: there is at least one; `user` and `session` only with a valid session; `left`: seconds until it ends unless it is used, `max`: use does not renew it)
+- `GET /api/session` → `{setup, version, instance, passkeys, user?, role?, session?: {left, max, idle_minutes}, demo?: {username, password}}` (`demo` only in the public demo; `passkeys`: there is at least one; `user` and `session` only with a valid session; `left`: seconds until it ends unless it is used, `max`: use does not renew it)
 - A request counts as use of the session when it changes something or carries `X-PK95-Active: 1`. `web/app.js` sends
   that header within a minute after a click, key or scroll, so pages refreshing themselves do not keep a session
   alive. It asks `/api/session` every 30 s, warns 2 minutes before the end and then shows the login page in place.
-- `POST /api/login {username, password}` → `{user}` (rate limited: 10 failures / 15 min per client and per
+- `POST /api/login {username, password}` → `{user, role}` (rate limited: 10 failures / 15 min per client and per
   account + client, a try counts before the password is checked; failures of an account from all addresses only
   slow its sign-ins down by 2 s, so nobody can lock the owner out; clients are IPv4 addresses or IPv6 /64 networks,
   `X-Forwarded-For` only from a private or loopback peer and not on the TLS listener, or as `PK95_TRUSTED_PROXIES` says); `POST /api/logout` → `{ok}`;
@@ -939,17 +962,23 @@ Authenticated:
   `matches`. `GET /api/devices/{id}` has `windows:[WindowView]` (enabled windows of the device, by next start).
   `public: true` announces the window on the status page.
 - Dashboards of the users' own (`core/boards.go`, object kind `board`, shared by all users; "Übersicht" is the built-in
-  page, `core/dashboard.go`): `GET /api/dashboards` → `{dashboards:[Board]}` (by name), `POST /api/dashboards` and
+  page, `core/dashboard.go`, until it is customized: then it is the board with the id `home`, created by `PUT
+  /api/dashboards/home` with `rev` 0, always named "Übersicht" and also in the list; deleting it brings the built-in page back): `GET /api/dashboards` → `{dashboards:[Board]}` (by name), `POST /api/dashboards` and
   `PUT /api/dashboards/{id}` (Board) → Board (422 on `name`, `tiles`, `tiles.<i>.<field>`; 409 when `rev` is not the
   stored one: somebody else saved meanwhile), `DELETE /api/dashboards/{id}` → `{ok}`. `Board` = `{id, name, tiles:[Tile]
-  (≤ 40), rev, created, updated}`, at most 50. `Tile` = `{id, title, kind: bar|column|pie|donut|gauge|line|number|text|clock, metric,
+  (≤ 40), rev, created, updated}`, at most 50. `Tile` = `{id, title, kind: bar|column|pie|donut|gauge|line|number|problems|status|outlook|events|text|clock, metric,
   devices:[id], folders:[path] (both empty = all enabled devices; attached agents included, unless `own`), own?, exclude:[item key],
   group: series|device|all, agg: max|min|avg|sum (how values are combined with group device or all), stat:
   last|avg|max|min (over range; not for a line), range: 5m|15m|30m|1h|6h|24h|7d|30d|1y, sort: value|value_asc|name, limit (≤ 50, a
   line 8), color: state|multi|c0…c5, x, y, w (2–24), h (2–60), min?, max?, warn?, crit?, text?, size?, align?, show?}`.
   The grid has 24 columns and rows of 24 px; overlapping tiles are moved down when saved (`settleTiles`). A text has only
   `text` (≤ 4000), `size: s|m|l|xl` and `align: left|center|right`, a clock only `show: [seconds|date|live]`; neither is in
-  the data. `min`, `max`, `warn` and `crit` are for a
+  the data. Tiles with a part of the overview (`core/infotile.go`) have `devices`, `folders` and `show` (422 without any):
+  `problems` `[offline|crit|warn|acked]` and `events` `[info]` (may be empty: only warnings and errors) also `limit` (≤ 100)
+  and `size`,
+  `status` `[online|offline|ok|warn|crit]`, `outlook` `[backups|storage|expiry|updates]`. Their TileData has `problems:
+  [DashCheck]`, `events:[Event]` (last 12 h, only of devices, without details: sign-ins and settings are nothing for a TV),
+  `status:{online?, offline?, offline_open, ok?, warn?, crit?}` or `outlook` (as in `GET /api/overview`) instead of items. `min`, `max`, `warn` and `crit` are for a
   gauge: the ends of its scale (missing = chosen by the values) and its own limits (both missing = the threshold of the
   device; crit below warn = low values are bad).
   `GET /api/dashboards/{id}/data` → `{tiles:{<tile id>: TileData}}`, `TileData` = `{from, to, step, unit, total, rest,
@@ -959,6 +988,17 @@ Authenticated:
   device polled less often than the range is long keeps its last value (for two poll intervals).
   `GET /api/dashboards/preview?tile=<JSON>` → TileData of an unsaved tile incl. the excluded entries (`off`);
   `GET /api/dashboards/metrics` → `{metrics:[{name, unit, series, devices}]}` with values of the last day.
+- Screens: dashboards on a TV without an account (`internal/api/screens.go`, table `screens`, page `/screen#<secret>`).
+  The secret (24 characters, 120 bits, only its hash is stored) stands behind the `#`, so it is in no request line, log or
+  referrer; the page sends it as `Authorization: Bearer`. It opens only `GET /api/screen` → `{name, instance, version,
+  seconds, theme, boards:[Board], crit, warn}` (open alerts without acknowledged ones) and `GET /api/screen/boards/{id}` →
+  `{tiles}` like the data of a dashboard (404 unless chosen for this screen); 401 for an unknown, replaced or deleted
+  link, 429 above 60 requests per minute and address. A session does not open these routes, nor the secret any other.
+  Administrators only: `GET /api/screens` → `{screens:[{id, name, boards, seconds, theme, created, last_seen}]}`,
+  `POST /api/screens` and `PUT /api/screens/{id}` `{name, boards, seconds (10–3600), theme (dark|light)}`, `POST
+  /api/screens/{id}/link` (new secret, the old one ends at once), `DELETE /api/screens/{id}` → the new list; POST also
+  answers once `path`, `base` (public URL) and, with a self-signed certificate, `pin` (base64 SHA-256 of its public key,
+  for Chromium's `--ignore-certificate-errors-spki-list`). Locked in the public demo.
 - `GET /api/scan` → `{running, started, finished, ranges, community, done, total, hosts:[netscan.Host + device_id?,
   device_name?, ignored?], defaults:[range]}`; `POST /api/scan {ranges:[string], community}` → 202 with the state (422
   on `ranges`/`community`, 409 while a scan runs); `POST /api/scan/ignore {ip, ignored}` → the state. Page `/discover`
@@ -1080,7 +1120,11 @@ Authenticated:
   lose it (`threshold_profile` cleared). A device saved with an unknown profile → 422 `threshold_profile`.
 - `POST /api/settings/test {notify?}` → `{ok}` (unsaved form values; missing secrets from the store); `POST /api/settings/telegram/chats {token?}` → `{chats}`
 - `GET /api/tokens` → `{tokens:[{id, name, prefix, created, last_used}]}`; `POST /api/tokens {name}` → `{token, …}` (plain token only once); `DELETE /api/tokens/{id}`
-- `POST /api/account/password {old, new}` → `{ok}`
+- `GET /api/users` → `{users:[{id, username, role, created, last_login, passkeys, me}]}` (administrators only, as all of
+  these); `POST /api/users {username, password, role}`, `PUT /api/users/{id} {role}`, `POST /api/users/{id}/password
+  {password}`, `DELETE /api/users/{id}/passkeys`, `DELETE /api/users/{id}` → the new list (409 for the own account and the last
+  administrator)
+- `POST /api/account/password {old, new}` → `{ok}` (own account, every role)
 - `GET /api/passkeys` → `{passkeys:[{id, name, rp_id, created, last_used}], self_signed}` (own account only); `POST
   /api/passkeys/begin {name, password}` → `{id, options}` (`PublicKeyCredentialCreationOptions`; 422 `name`/`password`, 409
   as above); `POST /api/passkeys {id, credential}` → the passkey; `DELETE /api/passkeys/{id}` → `{ok}`
@@ -1233,7 +1277,7 @@ failed update; and with event logs evaluated by the real rules (`fake/events.go`
 limit and a locked account, fs01 a crashed "Windows Search" service plus DCOM 10016 and Schannel noise), and a net device "Webseite" with HTTP, TCP, ping and two domain checks against local httptest
 servers (the demo page also serves an RDAP registry via `netcheck.SetRDAPBootstrap`: muster.example expires in
 26 days, muster-shop.example has no date). On the first start two maintenance windows are created ("Patchday Server",
-"Neustart Netzwerk"), the dashboards "Hardware-Server" and "Netzwerk", and the status page "IT-Status Muster GmbH" with six services (both maintenance windows announced; past
+"Neustart Netzwerk"), the dashboards "Hardware-Server", "Netzwerk" and "Störungen", and the status page "IT-Status Muster GmbH" with six services (both maintenance windows announced; past
 problems for the history: fs01 down 22 min 5 days ago, the web page down 45 min 3 days ago, the switch down 4 min 2
 days ago, a paper jam yesterday). New demo devices are created BackfillDays (7) back, so history and reports
 cover the back-filled week. Existing demo databases get new demo devices (keep/import logic keeps user changes). Values
@@ -1251,7 +1295,7 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   clock of the engine is set back for the first look at a device), an acknowledged alert, a finished network scan, the
   new VM and the vanished container. Start: about 12 s on a laptop, 110 MiB.
 - Lock: `Server.ServeHTTP` asks `demoAllows` before any route; what is not in `demoOpen` (`internal/api/demo.go`) gets
-  `403 {"error": "In der Demo nicht möglich."}`. Also locked are reading routes: API tokens, passkeys, `/agent/*`,
+  `403 {"error": "In der Demo nicht möglich."}`. Also locked are reading routes: API tokens, passkeys, accounts, `/agent/*`,
   `/api/v1/*`. `GET /api/agents` shows a placeholder for the enrollment key. The simulated agents call
   `core.IngestReport` directly. The UI shows the refusal as a toast in `api()`.
 - Nothing leaves the server: `netguard.Lock()`. Devices have addresses of the sample network that `netguard.Route` leads
@@ -1320,6 +1364,11 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   page (default last month), `POST /api/report/send {month?}` sends it now (502 with the SMTP error). Events
   "Monatsbericht verschickt" / "Monatsbericht nicht verschickt". Saving `enabled` needs SMTP host, sender and a
   recipient.
+- Page `/screen` (`screenPage`): no menu, no session. Lays the dashboard out in its usual size on a page as wide as the shape
+  of the screen asks for (at least 960 px) and scales it to fit; one that would need more than 2200 px is laid out on
+  1700 px and scrolls down by itself (Web Animations on `.scr-roll`, the next dashboard waits for a full pass); a tile with more problems than fit turns
+  its pages every 10 s (the dashboard stays until the last one), events only show the latest; reads every 60 s, keeps the last values when the server
+  is away ("Nicht live" after 150 s) and reloads itself when the version of the server changes. `/screens` lists the screens.
 - Pages `/dashboards` and `/dashboards/<id>` (nav "Dashboards", refresh every 60 s, last one in `pk95mon-board`): tabs per
   dashboard, tiles lie freely on the grid (`.board.free`); below 720 px of its own width they follow each other by place.
   "Bearbeiten" shows the tools of each tile (move, duplicate, edit, remove); tiles are dragged with pointer events, resized
@@ -1393,8 +1442,8 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   reload. Both limits empty: the fallback (placeholders) is drawn and named.
 - Settings page `/settings`: one tab per area (`STABS`), the tab in the URL hash – Allgemein (instance, data
   retention; system info), `#notify` Benachrichtigungen, `#agents` Agents
-  (auto-update, central service lists), `#api` Schnittstellen (API tokens, central push), `#account` Konto
-  (passkeys, password). All panes are rendered at once and toggled, so every form keeps its own save button.
+  (auto-update, central service lists), `#api` Schnittstellen (API tokens, central push), `#users` Benutzer
+  (accounts and roles), `#account` Konto (passkeys, password). Other roles only see their account there („Mein Konto“). All panes are rendered at once and toggled, so every form keeps its own save button.
 - Device page, tab "Übersicht", view "Kacheln": every check as a card (name, primary value, second line, usage bar, 6 h
   sparkline from `GET /api/devices/{id}/sparks`, reason), grouped as before; attached agents get their own
   card section (sparks requested with the agent's id). Proxmox nodes, guests and storage, switch ports and

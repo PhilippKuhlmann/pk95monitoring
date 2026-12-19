@@ -309,3 +309,31 @@ func TestSaveBoard(t *testing.T) {
 		t.Errorf("list: %v %v", list, err)
 	}
 }
+
+// The board HomeBoard replaces the built-in overview: it is created by saving it and put back by deleting it.
+func TestHomeBoard(t *testing.T) {
+	e := boardEnv(t)
+	home := Board{ID: HomeBoard, Name: "egal", Tiles: []Tile{{Kind: TileStatus, Show: []string{"crit"}, Size: "l"}, {Kind: TileProblems, Show: []string{"crit"}}, {Kind: TileOutlook, Show: []string{"updates"}, Size: "xl"}}}
+	b, errs, err := e.c.SaveBoard(home)
+	if err != nil || len(errs) > 0 || b.ID != HomeBoard || b.Name != "Übersicht" || b.Rev != 1 || b.Created == 0 {
+		t.Fatalf("created %+v %v %v", b, errs, err)
+	}
+	if b.Tiles[0].Size != "" || b.Tiles[1].Size != "m" || b.Tiles[2].Size != "" {
+		t.Errorf("sizes %q %q %q", b.Tiles[0].Size, b.Tiles[1].Size, b.Tiles[2].Size)
+	}
+	if _, _, err = e.c.SaveBoard(home); !errors.Is(err, ErrBoardChanged) { // somebody else started at the same time
+		t.Errorf("created twice: %v", err)
+	}
+	if b, _, err = e.c.SaveBoard(b); err != nil || b.Rev != 2 {
+		t.Errorf("changed: %+v %v", b, err)
+	}
+	if err = e.c.DeleteBoard(HomeBoard); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = e.c.SaveBoard(b); !errors.Is(err, store.ErrNotFound) { // a page still open does not bring it back
+		t.Errorf("saved after it was put back: %v", err)
+	}
+	if _, errs, _ = e.c.SaveBoard(Board{Name: "x", Tiles: []Tile{{Kind: TileEvents, Size: "huge"}}}); errs["tiles.0.size"] == "" {
+		t.Errorf("size accepted: %v", errs)
+	}
+}
