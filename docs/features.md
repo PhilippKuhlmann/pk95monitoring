@@ -48,6 +48,9 @@
   offene Updates – grau, solange nichts zu tun ist. Kommen Benachrichtigungen nicht an, steht das ganz oben in Rot. Ein Klick auf „Offline“, „Warnung“ oder „Kritisch“ filtert die Tabelle der offenen Probleme
   (immer vollständig, sortiert nach Offline, Kritisch, Warnung; direkt quittierbar); darunter steht als zweite Tabelle, was in den letzten 12 Stunden passiert ist.
   Quittierte Probleme stehen eingeklappt unter „Quittiert“ und zählen nicht als Warnung oder Kritisch.
+- **Eigene Dashboards:** Übersichten aus Kacheln, z. B. CPU, Arbeitsspeicher und Festplatten aller Hardware-Server – als
+  Balken, Säulen, Torte, Ring, Tacho, Verlauf oder große Zahl, dazu freier Text und eine Uhr. Messwert, Geräte, Farben, Größe und Anordnung sind frei wählbar; Vorlagen für Proxmox-Cluster, Proxmox-Server und Hardware-Server sind sofort fertig
+  ([Anleitung](monitoring.md#eigene-dashboards)).
 - **Übersichten:** Update-Stand aller Server, Systemprotokolle (Windows und Linux) mit Regeln und Ausnahmen, Ablaufdaten aller Zertifikate und Domains samt Speicherprognose („voll in 23 Tagen“), Verfügbarkeitsberichte
   (auch als Monatsbericht per E-Mail).
 - **Alarme und Benachrichtigungen** per E-Mail, Telegram, ntfy, Gotify oder Webhook – mit Schwellwerten,

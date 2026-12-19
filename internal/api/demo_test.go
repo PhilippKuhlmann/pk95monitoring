@@ -148,6 +148,9 @@ func demoPath(s *Server, pattern string) (method, path string) {
 		id = s.C.StatusPages()[0].ID
 	} else if strings.Contains(path, "maintenance/{id}") && !strings.Contains(path, "devices") {
 		id = s.C.Windows()[0].ID
+	} else if strings.Contains(path, "dashboards/{id}") {
+		list, _ := s.C.Boards()
+		id = list[0].ID
 	} else if strings.Contains(path, "alerts/{id}") {
 		list, _ := s.C.St.ActiveAlerts()
 		id = fmt.Sprint(list[0].ID)
@@ -235,6 +238,8 @@ func TestDemoReadable(t *testing.T) {
 			path += "?names=cpu.usage&range=24h"
 		case "GET /api/devices/{id}/metrics":
 			path += "?name=cpu.usage&range=24h"
+		case "GET /api/dashboards/preview":
+			path += "?tile=%7B%22metric%22%3A%22cpu.usage%22%7D"
 		case "GET /api/thresholds/preview":
 			path += "?metric=cpu.usage&range=24h&op=%3E&warn=80"
 		}

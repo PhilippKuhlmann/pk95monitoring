@@ -54,6 +54,7 @@ const ICONS = {
 "download": "M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3",
 "eject": "M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5",
 "restore": "M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3",
+"move": "M12 3v18M3 12h18M9.5 5.5L12 3l2.5 2.5M9.5 18.5L12 21l2.5-2.5M5.5 9.5L3 12l2.5 2.5M18.5 9.5L21 12l-2.5 2.5",
 "menu": "M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5",
 "search": "M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z",
 "moon": "M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z",
@@ -603,6 +604,7 @@ let onPolled = null; // set by pages that show devices: (id, fresh device data) 
 
 const NAV = [
   { path: "/", label: "Übersicht", icon: "home" },
+  { path: "/dashboards", label: "Dashboards", icon: "apps" },
   { head: "Überwachung" },
   { path: "/devices", label: "Geräte", icon: "server" },
   { path: "/alerts", label: "Alarme", icon: "bell" },
@@ -739,6 +741,7 @@ function route(p) {
   if (PAGES[p]) return PAGES[p];
   if (/^\/devices\/[^/]+$/.test(p)) return PAGES["/devices/:id"];
   if (/^\/devices\/[^/]+\/checks\/[^/]+$/.test(p)) return PAGES["/devices/:id/checks/:key"];
+  if (/^\/dashboards\/[^/]+$/.test(p)) return PAGES["/dashboards"];
   return PAGES["/"];
 }
 
@@ -4366,8 +4369,8 @@ function avgHTML(x, unit) {
 const MAX_AVG_LINES = 3;
 
 // chartCls is the colour class of series i of a chart; a series with dash (a total next to the
-// used value) is a gray dashed line, a trend (forecast) an amber dashed one.
-const chartCls = (list, i) => (list[i] && list[i].trend ? "st" : list[i] && list[i].dash ? "sd" : `s${i % N_COLORS}`);
+// used value) is a gray dashed line, a trend (forecast) an amber dashed one; cls sets another class.
+const chartCls = (list, i) => (list[i] && list[i].cls ? list[i].cls : list[i] && list[i].trend ? "st" : list[i] && list[i].dash ? "sd" : `s${i % N_COLORS}`);
 // drawChart renders one chart (several series of one metric) into box and binds the hover crosshair.
 // Series points: [ts, avg, min, max]; null avg or a jump in time is drawn as a gap. A trend series
 // (trend: true, dash: true) is one straight line into the future: to is then later than now, and
@@ -6042,6 +6045,757 @@ PAGES["/eventlog"] = async (el, token) => {
   draw();
 };
 
+// ---------- dashboards of the user's own (/dashboards/<id>) ----------
+// A dashboard is a grid of tiles, each showing one metric, a text or the time (Board and Tile in
+// internal/core/boards.go). Tiles lie where the user puts them; they never overlap.
+// Saving is immediate: every change in edit mode sends the whole dashboard; rev keeps two people
+// from overwriting each other.
+const TILE_KINDS = [["bar", "Balken"], ["column", "Säulen"], ["pie", "Torte"], ["donut", "Ring"], ["gauge", "Tacho"], ["line", "Verlauf"], ["number", "Zahl"], ["text", "Text"], ["clock", "Uhr"]];
+const TILE_KIND_ART = { // small pictures for the choice of the kind, 32 × 24
+  bar: '<path d="M4 5h22M4 12h15M4 19h9" stroke-width="4"/>',
+  column: '<path d="M7 21V11M16 21V4M25 21v-6" stroke-width="5"/>',
+  pie: '<circle cx="16" cy="12" r="9.5" stroke-width="1.5"/><path d="M16 12V2.5A9.5 9.5 0 0125.5 12z" fill="currentColor" stroke-width="1.5"/>',
+  donut: '<circle cx="16" cy="12" r="8" stroke-width="4" opacity="0.35"/><path d="M16 4a8 8 0 010 16" stroke-width="4"/>',
+  gauge: '<path d="M6.5 19a11 11 0 1119 0" stroke-width="3"/><path d="M16 14.5l5-6" stroke-width="2"/><circle cx="16" cy="14.5" r="1.8" fill="currentColor" stroke="none"/>',
+  line: '<path d="M3 18l7-7 6 4 12-11" stroke-width="2.5"/>',
+  number: '<text x="16" y="18" text-anchor="middle" font-size="17" font-weight="700" fill="currentColor" stroke="none">42</text>',
+  text: '<path d="M5 5h22M5 10h22M5 15h22M5 20h12" stroke-width="2"/>',
+  clock: '<circle cx="16" cy="12" r="9.5" stroke-width="2"/><path d="M16 6.5V12l4 2.5" stroke-width="2"/>',
+};
+const GRID = 24, GRID_ROW = 24; // columns, and height of a row in px (as in style.css)
+const GRID_MIN = 720; // px: below, the tiles stand one below the other
+const TILE_SIZE = { number: [6, 10], line: [24, 16], text: [12, 6], clock: [6, 6] }; // of a new tile, else 12 × 16
+const tileSize = (kind) => TILE_SIZE[kind] || [12, 16];
+const isChart = (t) => t.kind !== "text" && t.kind !== "clock";
+const tileMin = (t) => (isChart(t) ? [4, 7] : [3, 3]);
+const TEXT_SIZES = [["s", "Klein"], ["m", "Normal"], ["l", "Groß"], ["xl", "Sehr groß"]];
+const TEXT_ALIGNS = [["left", "Links"], ["center", "Mittig"], ["right", "Rechts"]];
+const CLOCK_SHOW = [["seconds", "Sekunden"], ["date", "Wochentag und Datum"], ["live", "Anzeigen, ob das Dashboard live ist"]];
+const TILE_COLORS = [["state", "Nach Zustand (grün, gelb, rot)"], ["multi", "Verschiedene Farben"], ["c0", "Blau"], ["c1", "Orange"], ["c2", "Türkis"], ["c3", "Gelb"], ["c4", "Pink"], ["c5", "Grün"]];
+const TILE_RANGES = [["5m", "5 Min."], ["15m", "15 Min."], ["30m", "30 Min."], ...RANGES];
+const TILE_STATS = [["last", "Aktuell (letzte Messung)"], ["avg", "Durchschnitt"], ["max", "Höchster Wert"], ["min", "Niedrigster Wert"]];
+const TILE_GROUPS = [["series", "Jeder Wert einzeln (z. B. jede Platte)"], ["device", "Ein Wert je Gerät"], ["all", "Alles in einem Wert"]];
+const TILE_AGGS = [["max", "Höchster"], ["min", "Niedrigster"], ["avg", "Durchschnitt"], ["sum", "Summe"]];
+const N_TILE_COLORS = 8; // .q0 … .q7 in style.css; further slices of a pie are gray ("Weitere"), elsewhere the name stands at the entry
+const isPie = (t) => t.kind === "pie" || t.kind === "donut";
+// isShare: a pie of anything but percentages shows the parts of the sum
+const isShare = (t, unit) => isPie(t) && unit !== "%";
+const tileTitle = (t) => t.title || (t.kind === "text" ? "Text" : t.kind === "clock" ? "Uhr" : metricLabel(t.metric));
+
+// Layouts are lists of {id, x, y, w, h} in grid units.
+const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const byPlace = (a, b) => a.y - b.y || a.x - b.x;
+const place = ({ id, x, y, w, h }) => ({ id, x, y, w, h });
+// settle keeps the tile id where it is and moves others down that it (or one moved before) covers.
+function settle(list, id) {
+  const out = list.filter((t) => t.id === id).map(place);
+  for (const t of list.filter((t) => t.id !== id).map(place).sort(byPlace)) {
+    for (let o; (o = out.find((x) => overlap(x, t)));) t.y = o.y + o.h;
+    out.push(t);
+  }
+  return out;
+}
+// freeSpot finds the first place for w × h, from row y on.
+function freeSpot(list, w, h, y = 0) {
+  for (;; y++) for (let x = 0; x + w <= GRID; x++) if (!list.some((t) => overlap(t, { x, y, w, h }))) return { x, y, w, h };
+}
+// closeGaps moves every tile up as far as it goes.
+function closeGaps(list) {
+  const out = [];
+  for (const t of list.map(place).sort(byPlace)) {
+    while (t.y > 0 && !out.some((o) => overlap(o, { ...t, y: t.y - 1 }))) t.y--;
+    out.push(t);
+  }
+  return out;
+}
+
+// tileLabels names the entries: the device is left out when all are of the same one (it is in the subtitle).
+const oneDevice = (items) => (items.length && items.every((x) => x.instance && x.device_id === items[0].device_id) ? items[0].device : "");
+const tileLabel = (x, one) => (x.key === "all" ? "Alle zusammen" : !x.instance ? x.device : one ? x.name || x.instance : `${x.device} · ${x.name || x.instance}`);
+const tileHref = (x) => (!x.device_id ? "" : `/devices/${enc(x.device_id)}` + (x.check_key ? `/checks/${enc(x.check_key)}` : ""));
+
+// tileClasses gives every entry its colour class. Different colours follow the name of the entry, not
+// its rank, so a colour stays with its entry when the values change.
+function tileClasses(t, d, items) {
+  const share = isShare(t, d.unit), multi = t.color === "multi" || ((t.kind === "line" || share) && items.length > 1);
+  if (multi) {
+    const keys = items.map((x) => x.key).sort();
+    return items.map((x) => { const i = keys.indexOf(x.key); return share && i >= N_TILE_COLORS ? "qx" : "q" + (i % N_TILE_COLORS); });
+  }
+  if (t.color === "state") return items.map((x) => (t.kind === "line" ? "q0" : { ok: "qok", warn: "qwarn", crit: "qcrit" }[x.state] || "q0"));
+  return items.map(() => "q" + String(t.color || "c0").slice(1));
+}
+
+function tileSub(t, d) {
+  if (!isChart(t)) return "";
+  const parts = [];
+  if (t.title && t.title !== metricLabel(t.metric)) parts.push(metricLabel(t.metric));
+  if (d) { const one = oneDevice(d.items.filter((x) => !x.off)); if (one) parts.push(one); }
+  const range = (TILE_RANGES.find(([k]) => k === t.range) || [])[1] || t.range;
+  if (t.kind === "line") parts.push(range);
+  else if (t.stat !== "last") parts.push(`${(TILE_STATS.find(([k]) => k === t.stat) || [])[1]}, ${range}`);
+  return parts.join(" · ");
+}
+
+// ringPath is a slice from angle fraction a to b (0–1, clockwise from the top) of a pie (ri = 0) or ring.
+function ringPath(a, b, r, ri) {
+  if (b - a > 0.9999) b = a + 0.9999;
+  const p = (f, q) => `${(50 + q * Math.sin(2 * Math.PI * f)).toFixed(2)} ${(50 - q * Math.cos(2 * Math.PI * f)).toFixed(2)}`;
+  const big = b - a > 0.5 ? 1 : 0;
+  return ri ? `M${p(a, r)}A${r} ${r} 0 ${big} 1 ${p(b, r)}L${p(b, ri)}A${ri} ${ri} 0 ${big} 0 ${p(a, ri)}Z` : `M50 50L${p(a, r)}A${r} ${r} 0 ${big} 1 ${p(b, r)}Z`;
+}
+
+const stateMark = (st) => (st === "warn" || st === "crit" ? `<span class="tone-${st} tv-mark" title="${STATES[st][0]}">${icon("warn")}<span class="sr-only">${STATES[st][0]}</span></span>` : "");
+
+// drawTile draws the data d of tile t into box (which must be in the page: the charts follow its size).
+function drawTile(box, t, d) {
+  const free = !!box.closest(".board.free"); // there the tile has a fixed height, else the content may be higher
+  const tall = Math.max(isChart(t) ? 110 : 40, t.h * GRID_ROW - (isChart(t) || t.title ? 108 : 58));
+  box.style.height = free ? "" : t.kind === "text" ? "auto" : tall + "px";
+  const H = free ? box.clientHeight : tall;
+  box.onpointermove = box.onpointerleave = null;
+  if (t.kind === "text") { drawText(box, t); return; }
+  if (t.kind === "clock") { drawClock(box, t, H); return; }
+  const items = d ? d.items.filter((x) => !x.off) : [];
+  if (!d) { box.innerHTML = `<div class="tile-empty"><span class="spinner"></span></div>`; return; }
+  if (!items.length) { box.innerHTML = `<div class="tile-empty">${icon("chart")}<span>Keine Werte für diese Auswahl</span></div>`; return; }
+  const one = oneDevice(items), cls = tileClasses(t, d, items), label = (x) => tileLabel(x, one), val = (v) => fmtVal(v, d.unit);
+  const link = (x, c, html, extra = "") => { const h = tileHref(x); return h ? `<a class="${c}" href="${esc(h)}" data-go ${extra}>${html}</a>` : `<div class="${c}" ${extra}>${html}</div>`; };
+  const W = box.clientWidth || 400;
+  if (t.kind === "line") { tileLine(box, d, items, cls, label, H); return; }
+  if (t.kind === "bar") {
+    const hi0 = Math.max(0, ...items.map((x) => x.value)), lo = Math.min(0, ...items.map((x) => x.value));
+    const hi = d.unit === "%" && hi0 <= 100 ? 100 : hi0 > lo ? hi0 : lo + 1;
+    const at = (v) => ((Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)) * 100;
+    const rh = Math.max(27, Math.min(46, Math.floor(H / items.length))); // few bars are thicker
+    const narrow = W < 420; // the name above the bar, or it would be cut off
+    if (narrow && !free) box.style.height = "auto";
+    box.innerHTML = `<div class="tv-bars${narrow ? " narrow" : ""}" style="${narrow ? "" : `grid-auto-rows:${rh}px;`}--bh:${narrow ? 10 : Math.round(rh * 0.45)}px">${items.map((x, i) => link(x, "tv-bar", `<span class="tv-l">${esc(label(x))}</span><span class="tv-track"><span class="tv-fill ${cls[i]}" style="left:${Math.min(at(0), at(x.value)).toFixed(2)}%;width:${Math.abs(at(x.value) - at(0)).toFixed(2)}%"></span></span><span class="tv-v">${stateMark(x.state)}${esc(val(x.value))}</span>`, `data-tip="${i}"`)).join("")}</div>`;
+  } else if (t.kind === "column") tileColumns(box, d, items, cls, label, W, H);
+  else if (t.kind === "gauge") tileGauges(box, t, d, items, cls, label, link, W, H);
+  else if (t.kind === "number") {
+    box.innerHTML = `<div class="tv-nums${items.length === 1 ? " one" : ""}">${items.map((x, i) => link(x, "tv-num", `<b>${t.color === "state" ? "" : `<i class="sw ${cls[i]}"></i>`}${esc(val(x.value))}${stateMark(x.state)}</b><span>${esc(items.length === 1 && x.key === "all" ? (x.count > 1 ? `aus ${x.count} Werten` : "") : label(x))}</span>`, `data-tip="${i}"`)).join("")}</div>`;
+  } else if (isShare(t, d.unit)) tileShare(box, t, d, items, cls, label, W, H);
+  else {
+    // one pie per entry, as large as they fit
+    const n = items.length, gap = 10, text = 42;
+    let size = 0;
+    for (let cols = 1; cols <= n; cols++) {
+      const w = (W - 8 - gap * (cols - 1)) / cols, h = (H - 4) / Math.ceil(n / cols) - text - gap;
+      if (w >= 84 || cols === 1) size = Math.max(size, Math.min(w, h));
+    }
+    size = Math.round(Math.max(60, Math.min(size, 190)));
+    const ri = t.kind === "donut" ? 33 : 0;
+    box.innerHTML = `<div class="tv-pies">${items.map((x, i) => {
+      const f = Math.max(0, Math.min(100, x.value)) / 100;
+      return link(x, "tv-pie", `<svg viewBox="0 0 100 100" width="${size}" height="${size}" aria-hidden="true"><path class="tv-rest" d="${ringPath(0, 1, 48, ri)}"/>${f > 0 ? `<path class="tv-slice ${cls[i]}" d="${ringPath(0, f, 48, ri)}"/>` : ""}${ri ? `<text x="50" y="56" text-anchor="middle">${esc(val(x.value))}</text>` : ""}</svg><span class="tv-l">${esc(label(x))}</span><span class="tv-v">${stateMark(x.state)}${ri ? "" : esc(val(x.value))}</span>`, `data-tip="${i}" style="width:${Math.max(84, size)}px" aria-label="${esc(`${label(x)}: ${val(x.value)}`)}"`);
+    }).join("")}</div>`;
+  }
+  bindTileTip(box, items, d, label);
+}
+
+// drawText shows a text as it was typed; addresses become links.
+function drawText(box, t) {
+  const html = String(t.text || "").split(/(https?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)])/).map((s, i) => (i % 2 ? `<a href="${esc(s)}" target="_blank" rel="noopener noreferrer">${esc(s)}</a>` : esc(s))).join("");
+  box.innerHTML = `<div class="tv-text s-${esc(t.size || "m")} a-${esc(t.align || "left")}"><div>${html}</div></div>`;
+}
+
+// boardLive: when the values on the page were last read, and whether the last attempt failed.
+let boardLive = { at: 0, err: false };
+const CLOCK_F = { t: new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" }), s: new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit" }), d: new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long", year: "numeric" }), k: new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" }) };
+function drawClock(box, t, H) {
+  const on = (k) => (t.show || []).includes(k), W = box.clientWidth || 200;
+  const size = Math.max(20, Math.min(150, (H - (on("date") ? 22 : 0) - (on("live") ? 24 : 0)) / 1.2, W / (on("seconds") ? 4.9 : 3.1)));
+  box.innerHTML = `<div class="tv-clock${W < 220 ? " small" : ""}"><b style="font-size:${Math.round(size)}px"></b>${on("date") ? "<span data-c-date></span>" : ""}${on("live") ? `<span class="tc-live" data-c-live><i></i><span></span></span>` : ""}</div>`;
+  tickClock(box, t);
+}
+function tickClock(box, t) {
+  const now = new Date(), put = (n, s) => { if (n && n.textContent !== s) n.textContent = s; };
+  put(qs(".tv-clock b", box), CLOCK_F[(t.show || []).includes("seconds") ? "s" : "t"].format(now));
+  const small = !!qs(".tv-clock.small", box); // no room for the long texts
+  put(qs("[data-c-date]", box), CLOCK_F[small ? "k" : "d"].format(now));
+  const l = qs("[data-c-live]", box);
+  if (!l) return;
+  const ok = boardLive.at && !boardLive.err && now - boardLive.at < 150000; // read every 60 s
+  l.classList.toggle("off", !ok);
+  put(qs("span", l), boardLive.at ? `${ok ? "Live" : "Nicht live"} · ${small ? "" : "Stand "}${CLOCK_F[small ? "t" : "s"].format(boardLive.at)}` : boardLive.err ? "Nicht live" : "Lädt …");
+}
+
+// tileColumns draws vertical bars with an axis; the names stand slanted when there is no room.
+function tileColumns(box, d, items, cls, label, W, H) {
+  const hi0 = Math.max(0, ...items.map((x) => x.value)), lo0 = Math.min(0, ...items.map((x) => x.value));
+  const PL = 62, PR = 8, PT = 18, n = items.length, bw = (W - PL - PR) / n;
+  const flat = bw >= 70, chars = flat ? Math.floor(bw / 6.4) : 15, PB = flat ? 24 : Math.min(78, 26 + Math.max(...items.map((x) => label(x).length)) * 4);
+  const ih = Math.max(60, H - PT - PB);
+  const ticks = niceTicks(lo0, d.unit === "%" && hi0 <= 100 ? 100 : hi0, ih < 150 ? 3 : 5, d.unit);
+  const y0 = ticks[0], y1 = ticks[ticks.length - 1], Y = (v) => PT + ih - ((v - y0) / (y1 - y0)) * ih, f1 = (v) => v.toFixed(1);
+  const cw = Math.min(56, bw * 0.64), cut = (s) => (s.length > chars ? s.slice(0, Math.max(1, chars - 1)) + "…" : s);
+  let s = ticks.map((v) => `<line class="gl" x1="${PL}" x2="${W - PR}" y1="${f1(Y(v))}" y2="${f1(Y(v))}"/><text class="ax" x="${PL - 6}" y="${f1(Y(v) + 3.5)}" text-anchor="end">${esc(fmtAxis(v, d.unit, ticks[1] - ticks[0], Math.max(Math.abs(y0), Math.abs(y1))))}</text>`).join("");
+  items.forEach((x, i) => {
+    const cx = PL + bw * (i + 0.5), ya = Math.min(Y(x.value), Y(0)), h = Math.max(1, Math.abs(Y(x.value) - Y(0))), l = label(x), ly = H - PB + 15;
+    const g = `<rect class="tv-hit" x="${f1(PL + bw * i)}" y="0" width="${f1(bw)}" height="${H}"/><rect class="tv-slice ${cls[i]}" x="${f1(cx - cw / 2)}" y="${f1(ya)}" width="${f1(cw)}" height="${f1(h)}" rx="2"/>` +
+      (bw >= 46 ? `<text class="tv-top" x="${f1(cx)}" y="${f1(ya - 5)}" text-anchor="middle">${esc(fmtVal(x.value, d.unit))}</text>` : "") +
+      (flat ? `<text class="ax" x="${f1(cx)}" y="${ly}" text-anchor="middle">${esc(cut(l))}</text>` : `<text class="ax" x="${f1(cx + 4)}" y="${ly}" text-anchor="end" transform="rotate(-42 ${f1(cx + 4)} ${ly})">${esc(cut(l))}</text>`);
+    const h1 = tileHref(x), al = `aria-label="${esc(`${l}: ${fmtVal(x.value, d.unit)}${["warn", "crit"].includes(x.state) ? ", " + STATES[x.state][0] : ""}`)}"`;
+    s += h1 ? `<a class="tv-col" href="${esc(h1)}" data-go data-tip="${i}" ${al}>${g}</a>` : `<g class="tv-col" data-tip="${i}" role="img" ${al}>${g}</g>`;
+  });
+  box.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${s}</svg>`;
+}
+
+// gaugeScale is the scale of all gauges of a tile: its own ends, or from 0 to a round number that holds
+// the values and the limits (100 for percentages and temperatures, when that is enough).
+function gaugeScale(t, unit, items) {
+  const v = items.map((x) => x.value), lim = items.flatMap((x) => [x.warn, x.crit]).filter(isNum);
+  let lo = isNum(t.min) ? t.min : Math.min(0, ...v), hi = isNum(t.max) ? t.max : Math.max(...v, ...lim.map((x) => x * 1.15));
+  if (!isNum(t.max)) hi = (unit === "%" || unit === "°C") && Math.max(...v, ...lim) <= 100 && lo < 100 ? 100 : niceTicks(lo, hi, 5, unit).pop();
+  if (!isNum(t.min) && lo < 0) lo = niceTicks(lo, hi, 5, unit)[0];
+  if (!(hi > lo)) hi = lo + 1;
+  return [lo, hi];
+}
+
+// tileGauges draws a dial per entry, from left to right: the green, yellow and red range (with the colour
+// "Nach Zustand" and limits) or the value as a coloured arc, and the needle.
+function tileGauges(box, t, d, items, cls, label, link, W, H) {
+  const [lo, hi] = gaugeScale(t, d.unit, items), n = items.length, VW = 200, VH = 136, gap = 10, text = 24;
+  let w = 0;
+  for (let cols = 1; cols <= n; cols++) {
+    const a = (W - 8 - gap * (cols - 1)) / cols, b = ((H - 4) / Math.ceil(n / cols) - text - gap) * (VW / VH);
+    if (a >= 120 || cols === 1) w = Math.max(w, Math.min(a, b));
+  }
+  w = Math.round(Math.max(120, Math.min(w, 360)));
+  const frac = (v) => Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
+  const pt = (f, r) => { const a = ((-110 + 220 * f) * Math.PI) / 180; return `${(100 + r * Math.sin(a)).toFixed(2)} ${(94 - r * Math.cos(a)).toFixed(2)}`; };
+  const arc = (a, b, c) => { const big = (b - a) * 220 > 180 ? 1 : 0; return b - a < 0.002 ? "" : `<path class="${c}" d="M${pt(a, 86)}A86 86 0 ${big} 1 ${pt(b, 86)}L${pt(b, 70)}A70 70 0 ${big} 0 ${pt(a, 70)}Z"/>`; };
+  const ticks = niceTicks(lo, hi, 5, d.unit).filter((v) => v >= lo && v <= hi), st = ticks.length > 1 ? ticks[1] - ticks[0] : 0, top = Math.max(Math.abs(lo), Math.abs(hi));
+  const scale = ticks.map((v) => { const f = frac(v), [x, y] = pt(f, 53).split(" "); return `<path class="tg-tick" d="M${pt(f, 69)}L${pt(f, 64)}"/><text class="tg-num" x="${x}" y="${(+y + 3).toFixed(2)}" text-anchor="middle">${esc(fmtAxis(v, d.unit, st, top).replace(/[\s\u202f]?(°C|%)$/, ""))}</text>`; }).join("");
+  box.innerHTML = `<div class="tv-pies">${items.map((x, i) => {
+    const zones = t.color === "state" && (isNum(x.warn) || isNum(x.crit)), f = frac(x.value);
+    let band;
+    if (zones) {
+      const yel = isNum(x.warn) ? frac(x.warn) : null, red = isNum(x.crit) ? frac(x.crit) : null;
+      band = x.below ? arc(0, red ?? 0, "tv-slice qcrit") + arc(red ?? 0, yel ?? red ?? 0, "tv-slice qwarn") + arc(yel ?? red ?? 0, 1, "tv-slice qok")
+        : arc(0, yel ?? red ?? 1, "tv-slice qok") + (yel === null ? "" : arc(yel, Math.max(yel, red ?? 1), "tv-slice qwarn")) + (red === null ? "" : arc(red, 1, "tv-slice qcrit"));
+    } else band = arc(0, 1, "tv-rest") + arc(0, f, `tv-slice ${cls[i]}`);
+    const v = fmtVal(x.value, d.unit), bad = ["warn", "crit"].includes(x.state) ? ", " + STATES[x.state][0] : "";
+    return link(x, "tv-pie tv-gauge", `<svg viewBox="0 0 ${VW} ${VH}" width="${w}" height="${Math.round((w * VH) / VW)}" aria-hidden="true">${band}${scale}<path class="tg-needle" d="M${pt(f, 66)}L${pt(f, -12)}"/><circle class="tg-hub" cx="100" cy="94" r="6"/><text class="tg-val" x="100" y="130" text-anchor="middle">${esc(v)}</text></svg><span class="tv-l">${stateMark(x.state)}${esc(x.key === "all" ? `aus ${plural(x.count, "Wert", "Werten")}` : label(x))}</span>`, `data-tip="${i}" style="width:${w}px" aria-label="${esc(`${label(x)}: ${v}${bad}`)}"`);
+  }).join("")}</div>`;
+}
+
+// tileShare draws the parts of the sum: the largest entries and the rest as "Weitere".
+function tileShare(box, t, d, items, cls, label, W, H) {
+  const pos = items.map((x, i) => ({ i, v: Math.max(0, x.value), l: label(x), c: cls[i], x })).sort((a, b) => b.v - a.v);
+  const colored = pos.filter((p) => p.c !== "qx"), gray = pos.filter((p) => p.c === "qx");
+  const rest = gray.reduce((a, p) => a + p.v, 0) + Math.max(0, d.rest || 0), more = gray.length + Math.max(0, d.total - items.length);
+  const parts = more ? [...colored, { i: -1, v: rest, l: plural(more, "weiterer", "weitere"), c: "qx" }] : colored;
+  const sum = parts.reduce((a, p) => a + p.v, 0), side = W >= 400, size = Math.round(side ? Math.min(H - 6, W * 0.46, 320) : Math.min(H * 0.56, W - 20));
+  const ri = t.kind === "donut" ? 31 : 0;
+  if (!side && !box.closest(".board.free")) box.style.height = "auto"; // the names stand below the pie, all of them
+  let a = 0;
+  const slices = parts.map((p) => { const f = sum ? p.v / sum : 0, s = f > 0.0005 ? `<path class="tv-slice ${p.c}" d="${ringPath(a, a + f, 48, ri)}" ${p.i >= 0 ? `data-tip="${p.i}"` : ""}/>` : ""; a += f; return s; }).join("");
+  const total = fmtVal(sum, d.unit);
+  box.innerHTML = `<div class="tv-share${side ? "" : " stack"}"><svg viewBox="0 0 100 100" width="${size}" height="${size}" role="img" aria-label="${esc("Summe " + total)}">${sum ? slices : `<path class="tv-rest" d="${ringPath(0, 1, 48, ri)}"/>`}${ri ? `<text x="50" y="49" text-anchor="middle">${esc(total)}</text><text class="sub" x="50" y="59" text-anchor="middle">gesamt</text>` : ""}</svg>
+    <div class="tv-leg">${parts.map((p) => { const h = p.x ? tileHref(p.x) : "", c = `<i class="sw ${p.c}"></i><span class="tv-l">${esc(p.l)}</span><span class="tv-v">${esc(fmtVal(p.v, d.unit))}</span><span class="tv-p">${sum ? fmtPct((p.v * 100) / sum) : "—"}</span>`; return h ? `<a href="${esc(h)}" data-go data-tip="${p.i}">${c}</a>` : `<div>${c}</div>`; }).join("")}${ri ? "" : `<div class="tv-sum"><i></i><span class="tv-l">Gesamt</span><span class="tv-v">${esc(total)}</span><span class="tv-p"></span></div>`}</div></div>`;
+}
+
+function tileLine(box, d, items, cls, label, H) {
+  const list = items.map((x, i) => ({ name: "", points: x.points, cls: cls[i], label: label(x), x }));
+  const avg = (s) => { const v = s.points.map((p) => p[1]).filter(isNum); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+  const leg = `<div class="legend">${list.map((s) => `<span><i class="sw ${s.cls}"></i>${esc(s.label)} <b>${esc(fmtVal(s.x.value, d.unit))}</b> <span class="muted" title="Durchschnitt im gezeigten Zeitraum">Ø ${esc(fmtVal(avg(s), d.unit))}</span></span>`).join("")}</div>`;
+  box.innerHTML = leg + `<div class="chart-box" tabindex="0" role="img" aria-label="${esc("Verlauf: " + list.map((s) => `${s.label} ${fmtVal(s.x.value, d.unit)}`).join(", "))}"></div>`;
+  const c = qs(".chart-box", box);
+  drawChart(c, list, d.unit, d.from, d.to, d.step, undefined, null, { h: Math.max(110, H - qs(".legend", box).offsetHeight - 10) });
+}
+
+// bindTileTip shows the details of the entry under the mouse.
+function bindTileTip(box, items, d, label) {
+  const host = box.parentElement;
+  let tip = qs(":scope > .chart-tip", host);
+  if (!tip) { tip = document.createElement("div"); tip.className = "chart-tip"; host.appendChild(tip); }
+  tip.hidden = true;
+  box.onpointermove = (e) => {
+    const m = e.pointerType === "touch" ? null : e.target.closest("[data-tip]"), x = m && items[+m.dataset.tip];
+    if (!x) { tip.hidden = true; return; }
+    tip.innerHTML = `<div class="tt-time">${esc(x.instance ? `${x.device} · ${x.name || x.instance}` : label(x))}</div><div class="tt-row"><span class="tt-l">${x.state === "warn" || x.state === "crit" ? STATES[x.state][0] : "Wert"}</span><span class="v">${esc(fmtVal(x.value, d.unit))}</span></div><div class="tt-sub">${x.count > 1 ? `aus ${x.count} Werten · ` : ""}${esc(fmtTime(x.ts))}</div>${isNum(x.warn) || isNum(x.crit) ? `<div class="tt-sub">${[[x.warn, "Gelb"], [x.crit, "Rot"]].filter(([v]) => isNum(v)).map(([v, l]) => `${l} ${x.below ? "bis" : "ab"} ${esc(fmtVal(v, d.unit))}`).join(" · ")}</div>` : ""}`;
+    tip.hidden = false;
+    const r = host.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top, w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = Math.max(4, px + 14 + w > r.width ? px - 14 - w : px + 14) + "px";
+    tip.style.top = Math.max(4, Math.min(py + 12, r.height - h - 4)) + "px";
+  };
+  box.onpointerleave = () => { tip.hidden = true; };
+}
+
+const tileNote = (d) => (!d ? "" : d.capped ? "Zu viele Werte: nicht alle sind eingerechnet. Wähle weniger Geräte." : "");
+function tilePreviewURL(t) { return "/api/dashboards/preview?tile=" + enc(JSON.stringify(t)); }
+
+// SERVER_TILES is the template "Hardware-Server".
+const SERVER_TILES = [
+  { title: "CPU-Auslastung", kind: "column", metric: "cpu.usage", group: "device", sort: "name" },
+  { title: "Arbeitsspeicher", kind: "bar", metric: "mem.usage", group: "device" },
+  { title: "Vollste Festplatten", kind: "donut", metric: "disk.usage", limit: 8 },
+  { title: "Belegter Speicher je Server", kind: "pie", metric: "disk.used", group: "device", agg: "sum" },
+  { title: "Speicherbereiche", kind: "bar", metric: "storage.usage" },
+  { title: "Temperaturen", kind: "gauge", metric: "temp", limit: 6, warn: 70, crit: 85 },
+  { title: "CPU-Verlauf", kind: "line", metric: "cpu.usage", group: "device", limit: 8 },
+];
+
+// PVE_TILES are the templates for Proxmox. They start with the whole cluster, or with each server, then
+// show the nodes, storage, guests, disks and backups. own: agents on the nodes would show them twice.
+const PVE_TILES = (cluster) => {
+  const G = [6, 12], M = [12, 14], S = [6, 8];
+  const whole = cluster ? (agg) => ({ group: "all", agg }) : () => ({ group: "device", agg: "max" });
+  return [
+    { title: cluster ? "CPU im Cluster (Durchschnitt)" : "CPU", kind: "gauge", metric: "cpu.usage", ...whole("avg"), at: G },
+    { title: cluster ? "Arbeitsspeicher im Cluster (Durchschnitt)" : "Arbeitsspeicher", kind: "gauge", metric: "mem.usage", ...whole("avg"), at: G },
+    { title: "Vollster Speicher", kind: "gauge", metric: "storage.usage", ...whole("max"), at: G },
+    { title: cluster ? "Höchste IO-Wartezeit" : "IO-Wartezeit", kind: "gauge", metric: "cpu.iowait", ...whole("max"), min: 0, max: 50, at: G },
+    ...(cluster ? [
+      { title: "CPU je Knoten", kind: "column", metric: "cpu.usage", sort: "name", at: M },
+      { title: "Arbeitsspeicher je Knoten", kind: "bar", metric: "mem.usage", sort: "name", at: M },
+    ] : []),
+    { title: "CPU-Verlauf", kind: "line", metric: "cpu.usage", limit: 8, at: M },
+    { title: "Arbeitsspeicher-Verlauf", kind: "line", metric: "mem.usage", limit: 8, at: M },
+    { title: "Speicherbereiche", kind: "bar", metric: "storage.usage", limit: 8, at: M },
+    { title: "ZFS-Pools", kind: "donut", metric: "zfs.usage", limit: 8, at: M },
+    { title: "CPU der VMs und Container", kind: "bar", metric: "guest.cpu", stat: "avg", range: "15m", limit: 8, at: M },
+    { title: "Arbeitsspeicher der VMs und Container", kind: "bar", metric: "guest.mem", limit: 8, at: M },
+    { title: "Netzwerk der VMs und Container (Empfang)", kind: "line", metric: "guest.netin", limit: 5, at: M },
+    { title: "Schreiblast der VMs und Container", kind: "line", metric: "guest.diskwrite", limit: 5, at: M },
+    { title: "Plattentemperaturen", kind: "gauge", metric: "disk.temp", limit: 6, min: 0, max: 100, at: M },
+    { title: "Verschleiß der Platten", kind: "bar", metric: "disk.wearout", limit: 8, at: M },
+    { title: "Älteste Sicherungen", kind: "bar", metric: "backup.age", limit: 8, at: M },
+    ...(cluster ? [{ title: "Letzte Replikation", kind: "bar", metric: "repl.age", limit: 8, at: M }] : []),
+    { title: "Älteste Snapshots", kind: "bar", metric: "snapshot.age", limit: 8, at: M },
+    { title: "Offene Updates", kind: "number", metric: "updates.pending", ...whole("sum"), at: S },
+    { title: "Davon Sicherheitsupdates", kind: "number", metric: "updates.security", ...whole("sum"), at: S },
+  ].map((t) => ({ ...t, own: true }));
+};
+
+// templateTiles keeps the tiles of a template that have something to show for the devices and places them.
+async function templateTiles(list, targets) {
+  const all = list.map(({ at, ...t }) => ({ t: { ...t, ...targets }, at: at || tileSize(t.kind) }));
+  const has = await Promise.all(all.map(({ t }) => GET(tilePreviewURL(t)).then((d) => d.items.length > 0)));
+  const taken = [];
+  const tiles = (has.some(Boolean) ? all.filter((_, i) => has[i]) : all).map(({ t, at }) => { const p = freeSpot(taken, ...at); taken.push(p); return { ...t, ...p }; });
+  // where a tile is missing, the others of its row share the room
+  for (const y of new Set(tiles.map((t) => t.y))) {
+    const row = tiles.filter((t) => t.y === y).sort(byPlace), w = GRID / row.length, last = row[row.length - 1];
+    if (last.x + last.w >= GRID || !Number.isInteger(w) || row.some((t) => t.h !== last.h)) continue;
+    const even = row.map((t, i) => ({ x: i * w, y, w, h: t.h }));
+    if (!tiles.some((o) => !row.includes(o) && even.some((t) => overlap(o, t)))) row.forEach((t, i) => Object.assign(t, even[i]));
+  }
+  return tiles;
+}
+
+const BOARD_TEMPLATES = [
+  ["cluster", "Proxmox-Cluster", "Der ganze Cluster und jeder Knoten, Speicher, VMs und Container, Platten, Sicherungen und Replikation."],
+  ["pve", "Proxmox-Server", "Ein einzelner Proxmox-Server (Standalone): Auslastung, Speicher, VMs und Container, Platten und Sicherungen."],
+  ["server", "Hardware-Server", "CPU, Arbeitsspeicher, Festplatten, Temperaturen und Verlauf."],
+  ["empty", "Leer", "Alle Kacheln selbst zusammenstellen."],
+];
+async function newBoardDialog(devices, groups, done) {
+  const pve = devices.filter((d) => d.type === "proxmox" && d.enabled !== false), nodes = {};
+  if (pve.length) {
+    try {
+      const d = await GET(tilePreviewURL({ metric: "cpu.usage", devices: pve.map((x) => x.id), own: true, limit: 50 }));
+      d.items.forEach((x) => { nodes[x.device_id] = (nodes[x.device_id] || 0) + 1; });
+    } catch (e) { /* only the description of the servers is missing */ }
+  }
+  const isCluster = (d) => nodes[d.id] > 1, fits = (k) => pve.filter((d) => (k === "cluster" ? isCluster(d) : nodes[d.id] === 1));
+  const first = fits("cluster").length ? "cluster" : pve.length ? "pve" : "server", label = (k) => BOARD_TEMPLATES.find((x) => x[0] === k)[1];
+  const pveList = pve.map((d) => ({ id: d.id, name: d.name, group: !nodes[d.id] ? "zurzeit keine Werte" : isCluster(d) ? `Cluster · ${nodes[d.id]} Knoten` : "Einzelner Server" }));
+  const part = (dl, n) => qs(`[data-field="${n}"]`, dl), chosen = (dl) => qs('[name="template"]:checked', dl).value, isPve = (k) => k === "cluster" || k === "pve";
+  const autoName = (dl) => {
+    const k = chosen(dl), ids = isPve(k) ? pickedTargets(part(dl, "pve")).devices : [];
+    return ids.length === 1 ? pve.find((d) => d.id === ids[0]).name : k === "empty" ? "Mein Dashboard" : label(k);
+  };
+  let touched = false;
+  const sync = (dl) => {
+    const k = chosen(dl), fit = fits(k);
+    part(dl, "targets").hidden = k !== "server";
+    if (pve.length) {
+      part(dl, "pve").hidden = !isPve(k);
+      // the only server it can be is already chosen
+      if (isPve(k) && !touched) qsa("[data-t]", part(dl, "pve")).forEach((x) => { x.checked = fit.length === 1 && x.dataset.t === "d:" + fit[0].id; x.dispatchEvent(new Event("change")); });
+    }
+    qs('[name="name"]', dl).placeholder = autoName(dl);
+  };
+  formDialog({
+    title: "Neues Dashboard", ic: "apps", cls: "wide", button: "Anlegen",
+    fields: [
+      { name: "template", label: "Vorlage", type: "radio", value: first, options: BOARD_TEMPLATES.filter(([k]) => pve.length || !isPve(k)), hint: "Alles lässt sich danach ändern: Kacheln verschieben, anpassen, entfernen oder ergänzen." },
+      ...(pve.length ? [{ type: "html", name: "pve", wide: true, html: targetPicker(pveList, [], new Set(), "Welcher Proxmox?", { hint: "Mehrere sind möglich." }) }] : []),
+      { type: "html", name: "targets", wide: true, html: targetPicker(devices, groups, new Set(), "Welche Server?", { optional: true, hint: "Ohne Auswahl gilt das Dashboard für alle Geräte." }) },
+      { name: "name", label: "Name", wide: true },
+    ],
+    onMount: (dl) => {
+      bindTargetPicker(part(dl, "targets"));
+      if (pve.length) {
+        bindTargetPicker(part(dl, "pve"));
+        part(dl, "pve").addEventListener("change", (e) => { if (e.isTrusted) touched = true; qs('[name="name"]', dl).placeholder = autoName(dl); });
+      }
+      qsa('[name="template"]', dl).forEach((r) => r.onchange = () => sync(dl));
+      sync(dl);
+    },
+    submit: async (v, dl) => {
+      const k = v.template, targets = k === "empty" ? null : pickedTargets(part(dl, isPve(k) ? "pve" : "targets"));
+      if (isPve(k) && !targets.devices.length) throw Object.assign(new Error("Server wählen."), { fields: { pve: "Mindestens einen Proxmox-Server oder Cluster auswählen." } });
+      const tiles = k === "empty" ? [] : await templateTiles(k === "server" ? SERVER_TILES : PVE_TILES(k === "cluster"), targets);
+      done(await POST("/api/dashboards", { name: v.name.trim() || autoName(dl), tiles }));
+    },
+  });
+}
+
+// tileDialog creates (t = null) or edits a tile, with a live preview. submit(tile) stores it.
+function tileDialog(t, metrics, devices, groups, submit) {
+  const isNew = !t;
+  const metric0 = (metrics.find((m) => m.name === "cpu.usage") || metrics[0] || { name: "cpu.usage" }).name;
+  if (t && !isChart(t)) t = { id: t.id, title: t.title, kind: t.kind, x: t.x, y: t.y, w: t.w, h: t.h, text: t.text, size: t.size, align: t.align, show: t.show || (t.kind === "clock" ? [] : undefined) }; // the rest starts with the defaults
+  t = { title: "", kind: "bar", metric: metric0, devices: [], folders: [], exclude: [], group: "series", agg: "max", stat: "last", range: "24h", sort: "value", limit: 8, color: "state", w: 12, h: 16, min: null, max: null, warn: null, crit: null, text: "", size: "m", align: "left", ...t };
+  t.show = t.show || ["seconds", "date", "live"];
+  let exclude = new Set(t.exclude), data = null, seq = 0, timer = null, offered = t.kind === "gauge";
+  const unitOf = (n) => (metrics.find((m) => m.name === n) || { unit: metricUnitOf(n) }).unit;
+  const opts = metrics.slice().sort((a, b) => metricLabel(a.name).localeCompare(metricLabel(b.name), "de"));
+  if (!opts.some((m) => m.name === t.metric)) opts.unshift({ name: t.metric, series: 0, devices: 0 });
+  const read = (dl) => {
+    const v = formValues(qs("form", dl)), num = (n) => { const x = qs(`[name="${n}"]`, dl).value; return x === "" ? null : Number(x); };
+    return { ...t, min: num("min"), max: num("max"), warn: num("warn"), crit: num("crit"), title: v.title, kind: v.kind, metric: v.metric, group: v.group, agg: v.agg, stat: v.stat, range: v.range, sort: v.sort, limit: v.limit, color: v.color, own: !v.attached, text: v.text, size: v.size, align: v.align, show: CLOCK_SHOW.map(([k]) => k).filter((k) => v["show_" + k]), ...pickedTargets(dl), exclude: [...exclude] };
+  };
+  const drawPreview = (dl) => {
+    const c = read(dl), box = qs("[data-pv-body]", dl);
+    qs("[data-pv-title]", dl).textContent = tileTitle(c);
+    qs("[data-pv-sub]", dl).textContent = tileSub(c, data);
+    qs(".tile-head", dl).hidden = !isChart(c) && !c.title;
+    if (data || !isChart(c)) drawTile(box, c, data);
+    if (!isChart(c)) { qs("[data-pv-note]", dl).textContent = ""; return; }
+    qs("[data-pv-note]", dl).textContent = data ? tileNote(data) || (data.total > c.limit ? `${c.limit} von ${data.total} Einträgen` : "") : "";
+  };
+  const drawEntries = (dl) => {
+    const box = qs("[data-entries]", dl), items = data.items, one = oneDevice(items);
+    qs("[data-ent]", dl).hidden = items.length < 2 && !exclude.size;
+    box.innerHTML = items.slice().sort((a, b) => tileLabel(a, one).localeCompare(tileLabel(b, one), "de", { numeric: true })).map((x) => `<label class="check"><input type="checkbox" data-ek="${esc(x.key)}" ${x.off ? "" : "checked"}><span>${esc(tileLabel(x, one))} <span class="muted small">${esc(fmtVal(x.value, data.unit))}</span></span></label>`).join("");
+    qsa("[data-ek]", box).forEach((b) => b.onchange = () => { if (b.checked) exclude.delete(b.dataset.ek); else exclude.add(b.dataset.ek); load(dl); });
+  };
+  const load = async (dl) => {
+    const my = ++seq, c = read(dl);
+    if (!isChart(c)) { data = null; showErrors(dl, null); drawPreview(dl); return; }
+    try {
+      const d = await GET(tilePreviewURL(c));
+      if (my !== seq || !dl.open) return;
+      const lim = d.items.find((x) => isNum(x.warn) || isNum(x.crit));
+      if (c.kind === "gauge" && !offered) {
+        offered = true; // temperatures have no threshold of their own by default: suggest limits to start with
+        if (!lim && d.unit === "°C") { qs('[name="warn"]', dl).value = 70; qs('[name="crit"]', dl).value = 85; load(dl); return; }
+      }
+      const own = isNum(c.warn) || isNum(c.crit);
+      for (const n of ["warn", "crit"]) qs(`[name="${n}"]`, dl).placeholder = !own && lim && isNum(lim[n]) ? `Schwellwert: ${fmtVal(lim[n], d.unit)}` : "keine";
+      data = d; showErrors(dl, null); drawPreview(dl); drawEntries(dl);
+    } catch (err) { if (my === seq && dl.open) showErrors(dl, err); }
+  };
+  // sync shows only the fields that matter for the choice
+  const sync = (dl) => {
+    const c = read(dl), share = isShare(c, unitOf(c.metric)), show = (n, on) => { qs(`[data-field="${n}"]`, dl).hidden = !on; };
+    const chart = isChart(c);
+    for (const n of ["metric", "targets", "attached", "group", "sort", "limit", "exclude"]) show(n, chart);
+    for (const n of ["text", "size", "align"]) show(n, c.kind === "text");
+    show("show", c.kind === "clock");
+    qs('[name="title"]', dl).placeholder = chart ? "Leer = Name des Messwerts" : "Leer = ohne Überschrift";
+    show("agg", chart && c.group !== "series");
+    show("stat", chart && c.kind !== "line");
+    show("range", chart && (c.kind === "line" || c.stat !== "last"));
+    show("color", chart && c.kind !== "line" && !share);
+    const u = unitOf(c.metric);
+    for (const n of ["min", "max", "warn", "crit"]) {
+      show(n, c.kind === "gauge");
+      qs(`label[for="f-${n}"]`, dl).textContent = { min: "Skala von", max: "Skala bis", warn: "Gelb ab", crit: "Rot ab" }[n] + (u ? ` (${u})` : "");
+    }
+    const lim = qs('[name="limit"]', dl), top = c.kind === "line" ? 8 : 50;
+    lim.max = top;
+    if (+lim.value > top) lim.value = top;
+    qs("[data-kind-hint]", dl).textContent = c.kind === "text" ? "Freier Text, zum Beispiel eine Überschrift, ein Hinweis oder eine Telefonnummer. Internetadressen werden zu Links." : c.kind === "clock" ? "Die Uhrzeit dieses Geräts. Auf Wunsch steht darunter, ob das Dashboard aktuelle Werte zeigt." : c.kind === "line" ? "Eine Linie je Eintrag, höchstens 8." : c.kind === "gauge" ? "Ein Tacho je Eintrag. Grün, Gelb und Rot folgen den Schwellwerten des Geräts oder den Grenzen, die du hier einträgst. Ist Rot kleiner als Gelb, sind niedrige Werte schlecht." : !isPie(c) ? "" : share ? "Zeigt, wer welchen Anteil an der Summe hat. Sinnvoll für Mengen wie belegten Speicher oder Datenverkehr." : "Bei Prozentwerten bekommt jeder Eintrag ein eigenes Diagramm: belegt und frei.";
+  };
+  const sel = (name, label, options, value, hint) => ({ name, label, type: "select", options, value, hint });
+  formDialog({
+    title: isNew ? "Kachel hinzufügen" : "Kachel bearbeiten", ic: "chart", cls: "xwide tile-dlg", button: isNew ? "Hinzufügen" : "Speichern",
+    fields: [
+      { type: "html", name: "kind", wide: true, html: `<span class="fl">Darstellung</span><div class="kind-cards" role="radiogroup" aria-label="Darstellung">${TILE_KINDS.map(([k, l]) => `<label class="radio-card"><input class="sr-only" type="radio" name="kind" value="${k}" ${k === t.kind ? "checked" : ""}><svg viewBox="0 0 32 24" aria-hidden="true">${TILE_KIND_ART[k]}</svg><b>${l}</b></label>`).join("")}</div><span class="hint" data-kind-hint></span><span class="err" hidden></span>` },
+      { name: "text", label: "Text", type: "textarea", rows: 6, wide: true, value: t.text },
+      sel("size", "Schriftgröße", TEXT_SIZES, t.size), sel("align", "Ausrichtung", TEXT_ALIGNS, t.align),
+      { type: "html", name: "show", wide: true, html: `<span class="fl">Außerdem zeigen</span>${CLOCK_SHOW.map(([k, l]) => `<label class="check"><input type="checkbox" name="show_${k}" ${t.show.includes(k) ? "checked" : ""}><span>${l}</span></label>`).join("")}` },
+      { type: "html", name: "metric", wide: true, html: `<label class="fl" for="f-metric">Messwert</label><select id="f-metric" name="metric">${opts.map((m) => `<option value="${esc(m.name)}" data-sub="${esc(m.devices ? `${plural(m.devices, "Gerät", "Geräte")} · ${plural(m.series, "Wert", "Werte")}` : "zurzeit keine Werte")}" ${m.name === t.metric ? "selected" : ""}>${esc(metricLabel(m.name))}</option>`).join("")}</select><span class="err" hidden></span>` },
+      { type: "html", name: "targets", wide: true, html: targetPicker(devices, groups, targetSet(t), "Geräte", { optional: true, hint: "Ohne Auswahl gilt die Kachel für alle Geräte. Ein Ordner gilt auch für Geräte, die später hineinkommen." }) },
+      { name: "attached", label: "Angehängte Agents einbeziehen", type: "checkbox", value: !t.own, wide: true, hint: "Zum Beispiel den Agent auf einem Proxmox-Knoten. Aus = nur die Werte des gewählten Geräts selbst." },
+      sel("group", "Aufteilung", TILE_GROUPS, t.group), sel("agg", "Werte zusammenfassen", TILE_AGGS, t.agg),
+      sel("stat", "Wert", TILE_STATS, t.stat), sel("range", "Zeitraum", TILE_RANGES, t.range),
+      sel("sort", "Reihenfolge", [["value", "Höchster Wert zuerst"], ["value_asc", "Niedrigster Wert zuerst"], ["name", "Nach Name"]], t.sort),
+      { name: "limit", label: "Höchstens anzeigen", type: "number", min: 1, max: 50, value: t.limit },
+      { name: "title", label: "Titel", value: t.title, placeholder: "Leer = Name des Messwerts" },
+      sel("color", "Farben", TILE_COLORS, t.color),
+      ...["warn", "crit", "min", "max"].map((n) => ({ name: n, label: n, type: "number", step: "any", value: t[n] ?? "", placeholder: n === "min" || n === "max" ? "automatisch" : "keine" })),
+      { type: "html", name: "exclude", wide: true, html: `<details class="howto" data-ent hidden><summary>Einzelne Einträge ausblenden</summary><div class="pick-list" data-entries></div></details><span class="err" hidden></span>` },
+    ],
+    extra: `<div class="tile-pv"><span class="fl">Vorschau</span><section class="tile"><div class="tile-head"><div class="grow"><h2 data-pv-title></h2><div class="muted small" data-pv-sub></div></div></div><div class="tile-body" data-pv-body></div></section><span class="hint" data-pv-note></span></div>`,
+    onMount: (dl) => {
+      bindTargetPicker(dl);
+      searchSelect(qs('[name="metric"]', dl), { title: "Messwert", placeholder: "Messwert suchen …" });
+      drawTile(qs("[data-pv-body]", dl), t, null);
+      sync(dl); load(dl);
+      const changed = (e) => {
+        const n = e.target.name;
+        if (e.target.dataset.ek !== undefined || e.target.dataset.tfind !== undefined || (!n && e.target.dataset.t === undefined)) return;
+        if (["metric", "group"].includes(n) && e.type === "change") exclude = new Set(); // the entries are other ones now
+        sync(dl);
+        if (["title", "color", "text", "size", "align"].includes(n) || n.startsWith("show_")) { drawPreview(dl); return; }
+        clearTimeout(timer);
+        timer = setTimeout(() => load(dl), 250);
+      };
+      const form = qs("form", dl);
+      form.addEventListener("change", changed);
+      form.addEventListener("input", (e) => { if (["title", "text", "limit", "min", "max", "warn", "crit"].includes(e.target.name)) changed(e); });
+      const ro = () => drawPreview(dl), clock = setInterval(() => { const c = read(dl); if (c.kind === "clock") tickClock(qs("[data-pv-body]", dl), c); }, 1000);
+      addEventListener("resize", ro);
+      dl.addEventListener("close", () => { clearTimeout(timer); clearInterval(clock); removeEventListener("resize", ro); });
+    },
+    submit: (v, dl) => submit(read(dl)),
+  });
+}
+
+let boardEdit = ""; // id of the dashboard in edit mode
+PAGES["/dashboards"] = async (el, token) => {
+  const intro = "Eigene Übersichten aus Kacheln: Messwerte deiner Geräte als Diagramm, Tacho oder Zahl, dazu Text und Uhrzeit. Alle Benutzer sehen dieselben Dashboards.";
+  const wanted = decodeURIComponent(location.pathname.split("/")[2] || "");
+  const [bl, dv] = await Promise.all([GET("/api/dashboards"), GET("/api/devices")]);
+  if (token !== pageToken) return;
+  const boards = bl.dashboards || [], devices = (dv.devices || []).slice().sort(byName), groups = devices.map((d) => d.group);
+  const open = (b, edit) => { boardEdit = edit ? b.id : ""; go("/dashboards/" + enc(b.id)); };
+  const create = () => newBoardDialog(devices, groups, (b) => open(b, !b.tiles.length));
+  let b = boards.find((x) => x.id === wanted) || boards.find((x) => x.id === lsGet("pk95mon-board")) || boards[0];
+  if (!b) {
+    if (wanted) history.replaceState({}, "", "/dashboards");
+    el.innerHTML = pageHead("Dashboards", intro) + empty("Noch kein Dashboard", "Baue dir eine Übersicht, zum Beispiel über deine Hardware-Server: CPU, Arbeitsspeicher und Festplatten auf einen Blick.", `<button class="btn" type="button" data-b-new>${icon("plus")} Neues Dashboard</button>`, "apps");
+    qs("[data-b-new]", el).onclick = create;
+    return;
+  }
+  if (b.id !== wanted) history.replaceState({}, "", "/dashboards/" + enc(b.id));
+  lsSet("pk95mon-board", b.id);
+  if (boardEdit !== b.id) boardEdit = "";
+  const url = `/api/dashboards/${enc(b.id)}`;
+  let data = {}, failed = "", metrics = null, dragId = "", chain = Promise.resolve();
+  let lay = [], layTimer = 0, watch = null; // lay: the places on the page, ahead of b while they are being saved
+  boardLive = { at: 0, err: false };
+
+  const section = (id) => qs(`[data-tile="${CSS.escape(id)}"]`, el);
+  const drawOne = (t) => {
+    const sec = section(t.id);
+    if (!sec) return;
+    const d = data[t.id], box = qs(".tile-body", sec), at = lay.find((x) => x.id === t.id) || t;
+    if (isChart(t)) {
+      const sub = qs("[data-t-sub]", sec);
+      sub.textContent = sub.title = tileSub(t, d);
+      const note = qs("[data-t-note]", sec);
+      note.hidden = !tileNote(d); note.title = tileNote(d);
+      if (!d && failed) { box.innerHTML = `<div class="tile-empty">${icon("warn")}<span>${esc(failed)}</span></div>`; return; }
+    }
+    drawTile(box, { ...t, h: at.h }, d);
+  };
+  const drawTiles = () => b.tiles.forEach(drawOne);
+  const refresh = async () => {
+    const rev = b.rev;
+    try { const r = await GET(url + "/data"); failed = ""; if (rev === b.rev) data = r.tiles || {}; boardLive = { at: Date.now(), err: false }; }
+    catch (e) { failed = e.message; boardLive.err = true; }
+    if (token === pageToken && !dragId) drawTiles();
+  };
+  // change stores new tiles (or a new name): one request after the other, each based on the last answer
+  const change = (fn) => {
+    flushLayout();
+    const p = chain.then(async () => {
+      const nb = await PUT(url, fn({ ...b, tiles: b.tiles.slice() }));
+      if (token !== pageToken) return;
+      b = nb;
+      draw(); drawTiles(); await refresh();
+    });
+    chain = p.catch(() => {});
+    return p;
+  };
+  // saveLayout stores the places without drawing the page again
+  const saveLayout = () => {
+    const want = new Map(lay.map((t) => [t.id, t])), moved = (t) => { const n = want.get(t.id); return n && ["x", "y", "w", "h"].some((k) => n[k] !== t[k]); };
+    chain = chain.then(async () => {
+      if (!b.tiles.some(moved)) return;
+      const nb = await PUT(url, { ...b, tiles: b.tiles.map((t) => ({ ...t, ...want.get(t.id) })) });
+      if (token === pageToken) b = nb;
+    }).catch((e) => { toastErr(e); if (token === pageToken) { draw(); drawTiles(); } });
+  };
+  function flushLayout() { if (layTimer) { clearTimeout(layTimer); layTimer = 0; saveLayout(); } }
+  const quick = (fn, focus) => change(fn).then(() => { const f = focus && qs(focus, el); if (f) f.focus(); }, (e) => { toastErr(e); if (token === pageToken) { draw(); drawTiles(); } });
+  const editTile = async (t) => {
+    let list = devices;
+    try {
+      if (!metrics) metrics = (await GET("/api/dashboards/metrics")).metrics || [];
+      // the list of devices has no attached ones: offer those the tile already has, or saving would drop them
+      const extra = t ? t.devices.filter((id) => !devices.some((d) => d.id === id)) : [];
+      const got = await Promise.all(extra.map((id) => GET("/api/devices/" + enc(id)).then((r) => r.device || r, (e) => { if (e.status === 404) return null; throw e; })));
+      list = [...devices, ...got.filter((d) => d && d.id)].sort(byName);
+    } catch (e) { toastErr(e); return; }
+    if (token !== pageToken) return;
+    tileDialog(t, metrics, list, groups, async (nt) => {
+      const at = (tiles) => (t ? tiles.findIndex((x) => x.id === t.id) : tiles.length);
+      let idx = 0;
+      const known = new Set(b.tiles.map((x) => x.id));
+      try {
+        await change((nb) => {
+          idx = at(nb.tiles);
+          const old = nb.tiles[idx];
+          if (!old) { idx = nb.tiles.length; nb.tiles.push({ ...nt, id: "", ...freeSpot(nb.tiles, ...tileSize(nt.kind)) }); return nb; }
+          const [mw, mh] = tileMin(nt), w = Math.max(old.w, mw), h = Math.max(old.h, mh);
+          nb.tiles[idx] = { ...nt, x: Math.min(old.x, GRID - w), y: old.y, w, h };
+          return { ...nb, tiles: withLayout(nb.tiles, settle(nb.tiles, old.id)) };
+        });
+      }
+      catch (err) { throw stripErr(err, `tiles.${idx}`); }
+      const added = !t && b.tiles.find((x) => !known.has(x.id));
+      if (added && section(added.id)) section(added.id).scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+  };
+
+  const withLayout = (tiles, list) => tiles.map((t) => ({ ...t, ...list.find((x) => x.id === t.id) }));
+  const tools = (t) => {
+    const ib = (act, ic, l, dis, red) => `<button class="ib sm-ib${red ? " red" : ""}" type="button" data-act="${act}" title="${l}" aria-label="${esc(`${tileTitle(t)}: ${l}`)}" ${dis ? "disabled" : ""}>${icon(ic)}</button>`;
+    return `<div class="tile-tools">${ib("move", "move", "Verschieben: ziehen oder Pfeiltasten, mit Umschalt die Größe")}${ib("copy", "copy", "Duplizieren")}${ib("edit", "pencil", "Bearbeiten")}${ib("del", "trash", "Entfernen", false, true)}</div><span class="tile-size" data-size title="Größe ändern"></span>`;
+  };
+  const draw = () => {
+    const edit = boardEdit === b.id;
+    const list = boards.map((x) => (x.id === b.id ? b : x));
+    el.innerHTML = pageHead("Dashboards", intro, edit
+      ? `<button class="btn gray" type="button" data-b-tile>${icon("plus")} Kachel hinzufügen</button><button class="btn" type="button" data-b-edit>${icon("check")} Fertig</button>`
+      : `<button class="btn gray" type="button" data-b-edit>${icon("pencil")} Bearbeiten</button><button class="btn" type="button" data-b-new>${icon("plus")} Neues Dashboard</button>`) +
+      `<nav class="tabs" aria-label="Dashboards" role="tablist">${list.map((x) => `<button type="button" role="tab" data-b="${esc(x.id)}" aria-selected="${x.id === b.id}" tabindex="${x.id === b.id ? 0 : -1}">${esc(x.name)}</button>`).join("")}</nav>` +
+      (edit ? `<div class="board-bar"><span class="muted small" data-b-hint></span><span class="spacer"></span><button class="btn gray sm" type="button" data-b-gaps>${icon("reduce")} Lücken schließen</button><button class="btn gray sm" type="button" data-b-name>${icon("pencil")} Umbenennen</button><button class="btn gray sm" type="button" data-b-copy>${icon("copy")} Duplizieren</button><button class="btn gray sm" type="button" data-b-del>${icon("trash")} Löschen</button></div>` : "") +
+      (b.tiles.length ? `<div class="board-wrap"><div class="board${edit ? " edit" : ""}">${b.tiles.slice().sort(byPlace).map((t) => `<section class="panel tile" data-tile="${esc(t.id)}">${isChart(t) || t.title ? `<div class="tile-head${isChart(t) ? "" : " only"}"><div class="grow"><h2 title="${esc(tileTitle(t))}">${esc(tileTitle(t))}</h2><div class="muted small" data-t-sub></div></div><span class="tone-warn" data-t-note hidden>${icon("warn")}</span></div>` : ""}${edit ? tools(t) : ""}<div class="tile-body"></div></section>`).join("")}</div></div>`
+        : empty("Dieses Dashboard ist leer", "Füge die erste Kachel hinzu: ein Diagramm, einen Text oder die Uhrzeit.", `<button class="btn" type="button" data-b-tile>${icon("plus")} Kachel hinzufügen</button>`, "chart"));
+    lay = b.tiles.map(place);
+    applyLayout();
+    if (watch) watch.disconnect();
+    const wrap = qs(".board-wrap", el);
+    if (wrap) {
+      let w = wrap.clientWidth;
+      watch = new ResizeObserver(() => { if (token !== pageToken) { watch.disconnect(); return; } if (Math.abs(wrap.clientWidth - w) < 2) return; w = wrap.clientWidth; applyLayout(); drawTiles(); });
+      watch.observe(wrap);
+    }
+    const on = (s, fn) => qsa(s, el).forEach((x) => x.onclick = () => fn(x));
+    on("[data-b-gaps]", () => { lay = closeGaps(lay); applyLayout(); saveLayout(); });
+    on("[data-b]", (x) => { if (x.dataset.b !== b.id) go("/dashboards/" + enc(x.dataset.b)); });
+    qs(".tabs", el).onkeydown = (e) => {
+      const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key], tabs = qsa("[data-b]", el), i = tabs.indexOf(document.activeElement);
+      if (d && i >= 0) { e.preventDefault(); tabs[(i + d + tabs.length) % tabs.length].focus(); }
+    };
+    on("[data-b-new]", create);
+    on("[data-b-edit]", async () => { flushLayout(); await chain; if (token !== pageToken) return; boardEdit = edit ? "" : b.id; draw(); drawTiles(); qs("[data-b-edit]", el).focus(); });
+    on("[data-b-tile]", () => { boardEdit = b.id; editTile(null); });
+    on("[data-b-name]", () => formDialog({ title: "Dashboard umbenennen", cls: "", fields: [{ name: "name", label: "Name", value: b.name, required: true, wide: true }], submit: (v) => change((nb) => ({ ...nb, name: v.name })) }));
+    on("[data-b-copy]", (x) => run(x, async () => open(await POST("/api/dashboards", { name: `${b.name} (Kopie)`.slice(0, 80), tiles: b.tiles }), true), "Dashboard dupliziert."));
+    on("[data-b-del]", async (x) => {
+      if (!await confirmDialog({ title: "Dashboard löschen?", text: `„${esc(b.name)}“ wird für alle Benutzer gelöscht. Messwerte und Geräte bleiben erhalten.` })) return;
+      run(x, async () => { await DEL(url); go("/dashboards"); }, "Dashboard gelöscht.");
+    });
+    if (edit) bindEdit();
+  };
+  // applyLayout puts the tiles where lay says; on a narrow page they follow each other
+  const isFree = () => { const g = qs(".board", el); return !!g && g.classList.contains("free"); };
+  const applyLayout = () => {
+    const g = qs(".board", el);
+    if (!g) return;
+    g.classList.toggle("free", g.clientWidth >= GRID_MIN);
+    lay.forEach((t) => { const s = section(t.id); if (s) { s.style.gridArea = `${t.y + 1} / ${t.x + 1} / span ${t.h} / span ${t.w}`; s.style.order = t.y * GRID + t.x; } });
+    const hint = qs("[data-b-hint]", el);
+    if (hint) hint.textContent = isFree() ? "Kacheln mit der Maus verschieben, an der Ecke unten rechts größer oder kleiner ziehen. Änderungen werden sofort gespeichert." : "Zum Verschieben und Ändern der Größe ist das Fenster zu schmal. Andere Änderungen werden sofort gespeichert.";
+    const gaps = qs("[data-b-gaps]", el);
+    if (gaps) gaps.hidden = !isFree();
+  };
+  // moveTile gives a tile a new place or size, starting from the layout list
+  const moveTile = (list, n) => {
+    const t = b.tiles.find((x) => x.id === n.id), o = list.find((x) => x.id === n.id), [mw, mh] = tileMin(t), lim = (v, a, z) => Math.max(a, Math.min(z, v));
+    const x = lim(n.x, 0, GRID - o.w), w = lim(n.w, Math.min(mw, o.w), GRID - x), h = lim(n.h, Math.min(mh, o.h), 60), at = { id: n.id, x, y: Math.max(0, n.y), w, h };
+    const old = lay.find((x) => x.id === n.id);
+    if (["x", "y", "w", "h"].every((k) => old[k] === at[k])) return;
+    lay = settle(list.map((x) => (x.id === n.id ? at : x)), n.id);
+    applyLayout();
+    if (old.w !== w || old.h !== h) drawOne(t);
+  };
+  const bindEdit = () => {
+    const grid = qs(".board", el);
+    if (!grid) return;
+    grid.onclick = async (e) => {
+      const btn = e.target.closest("[data-act]");
+      if (!btn) return;
+      const id = btn.closest("[data-tile]").dataset.tile, act = btn.dataset.act, t = b.tiles.find((x) => x.id === id);
+      if (act === "move") return;
+      if (act === "edit") { editTile(t); return; }
+      if (act === "del" && !await confirmDialog({ title: "Kachel entfernen?", text: `„${esc(tileTitle(t))}“ wird aus diesem Dashboard entfernt.`, button: "Entfernen" })) return;
+      quick((nb) => {
+        const i = nb.tiles.findIndex((x) => x.id === id), o = nb.tiles[i];
+        if (i < 0) return nb;
+        if (act === "del") nb.tiles.splice(i, 1);
+        else if (act === "copy") nb.tiles.push({ ...o, id: "", ...freeSpot(nb.tiles, o.w, o.h, o.y) });
+        return nb;
+      }, act === "del" ? "" : `[data-tile="${CSS.escape(id)}"] [data-act="${act}"]`);
+    };
+    grid.onkeydown = (e) => {
+      const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (!d || !isFree() || !e.target.closest('[data-act="move"]')) return;
+      e.preventDefault();
+      const t = lay.find((x) => x.id === e.target.closest("[data-tile]").dataset.tile);
+      moveTile(lay, e.shiftKey ? { ...t, w: t.w + d[0], h: t.h + d[1] } : { ...t, x: t.x + d[0], y: t.y + d[1] });
+      clearTimeout(layTimer);
+      layTimer = setTimeout(flushLayout, 600);
+    };
+    // A tile follows the pointer in steps of the grid; the others make room and go back when it
+    // moves on, as every step starts from the layout before. With a finger only the handles move it.
+    grid.onpointerdown = (e) => {
+      const sec = e.target.closest("[data-tile]"), size = e.target.closest("[data-size]"), handle = e.target.closest('[data-act="move"]');
+      if (!sec || !isFree() || e.button || dragId || (!size && !handle && (e.pointerType === "touch" || e.target.closest("button")))) return;
+      e.preventDefault();
+      if (handle) handle.focus();
+      flushLayout();
+      const id = sec.dataset.tile, before = lay, o = lay.find((x) => x.id === id), sx = e.clientX, sy = e.clientY + scrollY, pid = e.pointerId;
+      let px = e.clientX, py = e.clientY, timer = 0;
+      const step = () => {
+        const dx = px - sx, dy = py + scrollY - sy;
+        if (!dragId) {
+          if (Math.hypot(dx, dy) < 5) return;
+          dragId = id;
+          sec.classList.add("drag"); grid.classList.add(size ? "sizing" : "moving");
+          timer = setInterval(() => { const v = py > innerHeight - 50 ? 14 : py < 110 ? -14 : 0; if (v) { scrollBy(0, v); step(); } }, 16);
+        }
+        const c = Math.round(dx / (grid.clientWidth / GRID)), r = Math.round(dy / GRID_ROW);
+        moveTile(before, size ? { ...o, w: o.w + c, h: o.h + r } : { ...o, x: o.x + c, y: o.y + r });
+      };
+      const move = (ev) => { if (ev.pointerId === pid) { px = ev.clientX; py = ev.clientY; step(); } };
+      const end = (keep) => {
+        for (const [n, f] of [["pointermove", move], ["pointerup", up], ["pointercancel", cancel], ["keydown", esc1]]) removeEventListener(n, f, true);
+        clearInterval(timer);
+        if (!dragId) return;
+        dragId = "";
+        sec.classList.remove("drag"); grid.classList.remove("moving", "sizing");
+        if (token !== pageToken) return;
+        if (keep) saveLayout(); else { lay = before; applyLayout(); drawOne(b.tiles.find((t) => t.id === id)); }
+      };
+      const up = (ev) => { if (ev.pointerId === pid) { move(ev); end(true); } }, cancel = () => end(false), esc1 = (ev) => { if (ev.key === "Escape") { ev.preventDefault(); end(false); } };
+      for (const [n, f] of [["pointermove", move], ["pointerup", up], ["pointercancel", cancel], ["keydown", esc1]]) addEventListener(n, f, true);
+    };
+  };
+  draw(); drawTiles();
+  const tick = () => {
+    if (token !== pageToken) return;
+    b.tiles.forEach((t) => { const s = t.kind === "clock" && section(t.id); if (s) tickClock(s, t); });
+    setTimeout(tick, 1000 - (Date.now() % 1000));
+  };
+  tick();
+  await refresh();
+  if (token !== pageToken) return;
+  onResize = () => { applyLayout(); drawTiles(); };
+  every(60000, token, refresh);
+};
+
 // ---------- maintenance windows ----------
 const WDAYS = [[1, "Mo", "Montag"], [2, "Di", "Dienstag"], [3, "Mi", "Mittwoch"], [4, "Do", "Donnerstag"], [5, "Fr", "Freitag"], [6, "Sa", "Samstag"], [0, "So", "Sonntag"]];
 
@@ -6070,12 +6824,12 @@ function windowTargets(w, names) {
 
 // targetPicker is the folder/device list of a dialog (field "targets"); sel holds "f:<folder>"
 // and "d:<id>". bindTargetPicker wires search and counter, pickedTargets reads the choice.
-function targetPicker(devices, groups, sel, label = "Gilt für") {
+function targetPicker(devices, groups, sel, label = "Gilt für", { optional = false, hint = "Ein Ordner gilt auch für Geräte, die später hineinkommen. Angehängte Agents sind immer dabei." } = {}) {
   const items = [...allFolders(groups).map((f) => ["f:" + f, f, "Ordner", true]), ...devices.map((d) => ["d:" + d.id, d.name, d.group || "", false])];
-  return `<span class="fl">${esc(label)}<span class="req" aria-hidden="true">*</span> <span class="muted small" data-tcount></span></span>
+  return `<span class="fl">${esc(label)}${optional ? "" : `<span class="req" aria-hidden="true">*</span>`} <span class="muted small" data-tcount></span></span>
     <input type="search" data-tfind placeholder="Ordner oder Gerät suchen …" aria-label="Ordner oder Gerät suchen">
     <div class="pick-list mw-pick">${items.length ? items.map(([k, l, sub, isF]) => `<label class="check" data-tl="${esc((l + " " + sub).toLowerCase())}"><input type="checkbox" data-t="${esc(k)}" ${sel.has(k) ? "checked" : ""}><span>${isF ? icon("folder", "ic-inline") : ""}<b>${esc(l)}</b>${sub && !isF ? ` <span class="muted small">${esc(sub)}</span>` : ""}${isF ? ` <span class="muted small">mit Unterordnern</span>` : ""}</span></label>`).join("") : `<span class="muted">Noch keine Geräte.</span>`}</div>
-    <span class="hint">Ein Ordner gilt auch für Geräte, die später hineinkommen. Angehängte Agents sind immer dabei.</span><span class="err" hidden></span>`;
+    <span class="hint">${esc(hint)}</span><span class="err" hidden></span>`;
 }
 function bindTargetPicker(dl) {
   const count = () => {

@@ -35,6 +35,7 @@ Oberfläche: was sie bedeuten und was zu tun ist.
 
 Dazu kommen:
 
+- **Eigene Dashboards** aus Balken, Säulen, Torten, Ringen, Tachos, Verläufen, Zahlen, Text und Uhr, z. B. für alle Hardware-Server
 - **Alarme** per E-Mail, Telegram, ntfy, Gotify oder Webhook – mit Regeln, Eskalation, Ruhezeiten und Wartungsfenstern
 - **Statusseiten** für Kunden hinter einem geheimen Link, je Seite für die letzte Stunde, 24 Stunden oder 30 Tage
 - **Prognosen und Fristen:** wann ein Speicher voll ist, wann Zertifikate, Domains und Lizenzen ablaufen
