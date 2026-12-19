@@ -1364,7 +1364,7 @@ PAGES["/devices"] = async (el, token) => {
     const box = qs("[data-list]", el);
     const filtering = !!(q || f.state || f.type);
     const rows = view === "folders" ? renderTree(folderTree(list), 0, filtering, []) : list.map((d) => devRow(d, 0, true));
-    box.innerHTML = list.length ? `<div class="panel flush dt-panel"><div class="table-wrap"><table class="resp dev-table ${view === "folders" ? "dev-folders" : ""}"><thead><tr><th class="dt-sel">${selBox("data-dsel-all", "Alle angezeigten Geräte auswählen")}</th><th>Zustand</th><th>Gerät</th><th>Checks</th><th>CPU</th><th>RAM</th><th>Disk</th><th><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
+    box.innerHTML = list.length ? `<div class="panel flush"><div class="table-wrap"><table class="resp dev-table ${view === "folders" ? "dev-folders" : ""}"><thead><tr><th class="dt-sel">${selBox("data-dsel-all", "Alle angezeigten Geräte auswählen")}</th><th>Zustand</th><th>Gerät</th><th>Checks</th><th>CPU</th><th>RAM</th><th>Disk</th><th><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
       ${rows.join("")}
       </tbody></table></div></div><p class="muted small" style="margin:0 12px">${list.length} von ${all.length} Geräten</p>
       <div class="sv-bulk" data-dbulk hidden><span class="sv-bulk-n" data-dbulk-n></span>
@@ -5458,7 +5458,7 @@ PAGES["/reports"] = async (el, token) => {
         ${stat("Ausfallzeit", r.downtime > 0 ? esc(fmtUptime(r.downtime)) : "0", "über alle Geräte")}
         ${stat("Alarme", String(r.alerts || 0), "Warnungen und kritische Zustände")}
       </div>
-      ${devs.length ? `<div class="panel flush"><div class="table-wrap"><table class="resp rp-table"><thead><tr><th>Gerät</th><th>Verfügbarkeit</th><th class="num">Ausfälle</th><th class="num">Ausfallzeit</th><th class="num">Längster Ausfall</th><th class="num">Alarme</th><th class="num">Problemzeit</th><th><span class="sr-only">Details</span></th></tr></thead><tbody>${rows}</tbody></table></div></div>`
+      ${devs.length ? `<div class="panel flush"><div class="table-wrap"><table class="resp resp-grid rp-table"><thead><tr><th>Gerät</th><th>Verfügbarkeit</th><th class="num">Ausfälle</th><th class="num">Ausfallzeit</th><th class="num">Längster Ausfall</th><th class="num">Alarme</th><th class="num">Problemzeit</th><th><span class="sr-only">Details</span></th></tr></thead><tbody>${rows}</tbody></table></div></div>`
         : empty("Keine Geräte im Zeitraum", "Geräte erscheinen ab dem Tag, an dem sie angelegt wurden.", "", "chart")}
       <p class="rp-note muted small">Verfügbarkeit: Anteil der Zeit, in der das Gerät erreichbar war (ohne Alarm der Erreichbarkeit). Wartungszeiten zählen als verfügbar. Problemzeit: Zeit, in der mindestens ein Check eine Warnung oder einen kritischen Zustand hatte. Alarme werden 400 Tage aufbewahrt.</p>`;
     qsa("[data-toggle]", box).forEach((b) => b.onclick = () => {
@@ -5653,7 +5653,7 @@ PAGES["/updates"] = async (el, token) => {
       const st = r.acked ? pill("Quittiert", "green", true) : statePill(r.state);
       return `<tr class="dt-row" data-href="${checkPath(r.device_id, r.check_key)}">
         <td data-l="Zustand">${st}</td>
-        <td data-l="System"><a class="t-main" href="${checkPath(r.device_id, r.check_key)}" data-go>${esc(r.check_key === "updates" ? r.device : r.device + " · " + r.name.replace(/^Updates /, ""))}</a><div class="t-sub">${esc([r.platform || TYPE_LABELS[r.type] || r.type, r.group].filter(Boolean).join(" · "))}</div></td>
+        <td data-l="System" class="g-name"><a class="t-main" href="${checkPath(r.device_id, r.check_key)}" data-go>${esc(r.check_key === "updates" ? r.device : r.device + " · " + r.name.replace(/^Updates /, ""))}</a><div class="t-sub">${esc([r.platform || TYPE_LABELS[r.type] || r.type, r.group].filter(Boolean).join(" · "))}</div></td>
         <td data-l="Ausstehend" class="num">${pend == null ? "—" : pend ? `${pend}${secN ? ` <span class="pill amber">${secN} Sicherheit</span>` : ""}` : '<span class="muted">0</span>'}</td>
         <td data-l="Letzte Installation">${r.last_install ? `${esc(r.last_install.slice(0, 10))}<div class="t-sub ${age >= 35 ? "bad" : ""}">vor ${age} ${age === 1 ? "Tag" : "Tagen"}</div>` : '<span class="muted">—</span>'}</td>
         <td data-l="Fehlgeschlagen" class="num">${fail == null ? "—" : fail ? `<span class="bad">${fail}</span>` : '<span class="muted">0</span>'}</td>
@@ -5661,7 +5661,7 @@ PAGES["/updates"] = async (el, token) => {
         <td data-l="Ausstehende Updates" class="small upd-titles">${r.titles ? esc(r.titles) : `<span class="muted">${esc(r.message)}</span>`}</td></tr>`;
     }).join("");
     qs("[data-ulist]", el).innerHTML = list.length
-      ? `<div class="panel flush"><div class="table-wrap"><table class="resp upd-table"><thead><tr><th>Zustand</th><th>System</th><th class="num">Ausstehend</th><th>Letzte Installation</th><th class="num">Fehlgeschlagen</th><th>Neustart</th><th>Ausstehende Updates</th></tr></thead><tbody>${body}</tbody></table></div></div>
+      ? `<div class="panel flush"><div class="table-wrap"><table class="resp resp-grid upd-table"><thead><tr><th>Zustand</th><th>System</th><th class="num">Ausstehend</th><th>Letzte Installation</th><th class="num">Fehlgeschlagen</th><th>Neustart</th><th>Ausstehende Updates</th></tr></thead><tbody>${body}</tbody></table></div></div>
         <p class="muted small" style="margin:0 12px">${list.length} von ${rows.length} Systemen · Windows meldet die letzte Installation (ohne Defender-Signaturen) und fehlgeschlagene Updates; Linux und Proxmox nur die ausstehenden.</p>`
       : `<div class="panel">${empty(rows.length ? "Kein Handlungsbedarf" : allOff ? "Updates werden nicht überwacht" : "Noch keine Daten", !rows.length && allOff ? "Windows, Linux und Proxmox sind ausgeschaltet. Einschalten kannst du sie oben unter „Überwachung einstellen“." : rows.length ? "Alle Systeme sind aktuell: keine Sicherheitsupdates, keine Fehler, kein Neustart offen." : "Agents und Proxmox-Knoten melden ihre Updates, sobald sie verbunden sind (Windows sucht alle 6 Stunden).", "", "shield")}</div>`;
     bindRowLinks(qs("[data-ulist]", el));
@@ -5747,7 +5747,7 @@ PAGES["/backups"] = async (el, token) => {
       const kind = BAK_KINDS[r.kind] || r.kind;
       return `<tr class="dt-row" data-href="${path}">
         <td data-l="Zustand">${r.acked ? pill("Quittiert", "green", true) : r.mode === "quiet" ? pill("Nur Anzeige") : statePill(r.state)}</td>
-        <td data-l="Sicherung"><a class="t-main" href="${path}" data-go>${esc(r.name)}</a><div class="t-sub">${esc([kind, r.job_type].filter(Boolean).join(" · "))}</div>${r.state !== "ok" ? `<div class="small bak-msg">${esc(r.message)}</div>` : ""}</td>
+        <td data-l="Sicherung" class="g-name"><a class="t-main" href="${path}" data-go>${esc(r.name)}</a><div class="t-sub">${esc([kind, r.job_type].filter(Boolean).join(" · "))}</div>${r.state !== "ok" ? `<div class="small bak-msg">${esc(r.message)}</div>` : ""}</td>
         <td data-l="Quelle">${source(r)}${r.group ? `<div class="t-sub">${esc(r.group)}</div>` : ""}</td>
         <td data-l="Letzte Sicherung" class="nowrap">${age(r)}</td>
         <td data-l="Ergebnis" class="small">${esc(r.result || "—")}</td>
@@ -5761,7 +5761,7 @@ PAGES["/backups"] = async (el, token) => {
       const sub = [j.type === "proxmox" ? "Proxmox-Sicherungsjob" : j.type === "veeam" ? j.job_type : "", j.selection && j.selection !== j.name ? j.selection : "", j.schedule ? `Zeitplan ${j.schedule}` : ""].filter(Boolean);
       return `<tr class="dt-row" data-href="${path}">
         <td data-l="Zustand">${jobPill(j)}</td>
-        <td data-l="Job"><a class="t-main" href="${path}" data-go>${esc(j.name)}</a>${sub.length ? `<div class="t-sub">${esc(sub.join(" · "))}</div>` : ""}${j.enabled && j.state !== "ok" && j.message ? `<div class="small bak-msg">${esc(j.message)}</div>` : ""}</td>
+        <td data-l="Job" class="g-name"><a class="t-main" href="${path}" data-go>${esc(j.name)}</a>${sub.length ? `<div class="t-sub">${esc(sub.join(" · "))}</div>` : ""}${j.enabled && j.state !== "ok" && j.message ? `<div class="small bak-msg">${esc(j.message)}</div>` : ""}</td>
         <td data-l="Quelle">${source(j)}</td>
         <td data-l="Letzter Lauf" class="nowrap">${j.last ? `${esc(fmtTime(j.last))}<div class="t-sub">${esc(fmtAgo(j.last))}</div>` : '<span class="muted">—</span>'}</td>
         <td data-l="Letzte ${JOB_RUNS} Läufe">${jobRunBars(j.runs, ji)}</td>
@@ -5778,9 +5778,9 @@ PAGES["/backups"] = async (el, token) => {
       </div>` +
       (jobs.length ? `<div class="panel flush bak-jobs-panel"><div class="panel-head" style="padding:16px 16px 0"><div class="panel-title">Jobs</div>
           <div class="job-legend muted small"><span><i class="jr ok"></i>erfolgreich</span><span><i class="jr warn"></i>mit Warnungen</span><span><i class="jr crit"></i>fehlgeschlagen</span></div></div>
-        <div class="table-wrap"><table class="resp bak-table bak-jobs"><thead><tr><th>Zustand</th><th>Job</th><th>Quelle</th><th>Letzter Lauf</th><th>Letzte ${JOB_RUNS} Läufe</th><th>Ziel</th><th>Nächster Lauf</th></tr></thead><tbody>${jobBody}</tbody></table></div></div>` : "") +
+        <div class="table-wrap"><table class="resp resp-grid bak-table bak-jobs"><thead><tr><th>Zustand</th><th>Job</th><th>Quelle</th><th>Letzter Lauf</th><th>Letzte ${JOB_RUNS} Läufe</th><th>Ziel</th><th>Nächster Lauf</th></tr></thead><tbody>${jobBody}</tbody></table></div></div>` : "") +
       `<div class="rp-bar"><div class="seg" role="group" aria-label="Filter"><button type="button" data-bf="todo" aria-pressed="${filter === "todo"}">Handlungsbedarf <span class="seg-n">${backups.filter(todo).length}</span></button><button type="button" data-bf="all" aria-pressed="${filter === "all"}">Alle <span class="seg-n">${backups.length}</span></button></div></div>` +
-      (list.length ? `<div class="panel flush"><div class="table-wrap"><table class="resp bak-table"><thead><tr><th>Zustand</th><th>Sicherung</th><th>Quelle</th><th>Letzte Sicherung</th><th>Ergebnis</th><th>Ziel</th><th class="num">Größe</th><th>Nächster Lauf</th></tr></thead><tbody>${body}</tbody></table></div></div>
+      (list.length ? `<div class="panel flush"><div class="table-wrap"><table class="resp resp-grid bak-table"><thead><tr><th>Zustand</th><th>Sicherung</th><th>Quelle</th><th>Letzte Sicherung</th><th>Ergebnis</th><th>Ziel</th><th class="num">Größe</th><th>Nächster Lauf</th></tr></thead><tbody>${body}</tbody></table></div></div>
         <p class="muted small" style="margin:0 12px">Proxmox: neueste Sicherung je Gast aus den Sicherungsspeichern (Warnung ab 30, kritisch ab 54 Stunden – änderbar unter „Schwellwerte“, Messwert „backup.age“; bei wöchentlichen Sicherungen am Gerät höher setzen). Veeam: letztes Ergebnis je Job, ein ausgefallener geplanter Lauf ist eine Warnung. Proxmox Backup Server: neueste Sicherung je Gruppe, fehlgeschlagene Verifizierung (kritisch), Verify-, Sync-, Prune- und Garbage-Collection-Jobs der letzten 7 Tage; Host-Sicherungen werden wie Gäste nach Alter bewertet.</p>`
         : `<div class="panel">${empty(backups.length ? "Kein Handlungsbedarf" : "Noch keine Sicherungen", backups.length ? "Alle Sicherungen sind in Ordnung." : "Proxmox VE liefert die letzte Sicherung je Gast automatisch (der Token braucht dafür Leserechte auf die Sicherungsspeicher, Rolle PVEAuditor). Veeam-Server und Proxmox Backup Server fügst du oben rechts hinzu.", "", "archive")}</div>`) +
       (stores.length ? `<div class="panel flush mt"><div class="panel-head" style="padding:16px 16px 0"><div class="panel-title">Sicherungsziele</div></div><div class="table-wrap"><table class="resp bak-store"><thead><tr><th>Ziel</th><th>Server</th><th>Belegung</th><th>Frei</th></tr></thead><tbody>
@@ -5897,7 +5897,7 @@ function evTrigger(r) {
 
 // eventTable renders events; with ignore every row gets an "Ignorieren" button.
 function eventTable(events, { device = true, rule = true, ignore = false } = {}) {
-  return `<div class="table-wrap"><table class="resp ev-table"><thead><tr><th>Zeit</th>${device ? "<th>Gerät</th>" : ""}${rule ? "<th>Regel</th>" : ""}<th>Quelle</th><th>Stufe</th><th>Meldung</th>${ignore ? '<th><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead><tbody>
+  return `<div class="table-wrap"><table class="resp ${device ? "resp-grid " : ""}ev-table"><thead><tr><th>Zeit</th>${device ? "<th>Gerät</th>" : ""}${rule ? "<th>Regel</th>" : ""}<th>Quelle</th><th>Stufe</th><th>Meldung</th>${ignore ? '<th><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead><tbody>
     ${events.map((e, i) => {
       const first = evFirstLine(e.msg), more = String(e.msg || "").trim() !== first, lx = evLinux(e);
       const sub = lx ? [e.log === "kernel" ? "Kernel" : "", e.unit || ""].filter(Boolean).join(" · ") || "Journal" : `ID ${int(e.id)} · ${e.log}`;
