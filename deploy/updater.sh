@@ -6,6 +6,10 @@
 # this script, which updates the container – with ./update.sh <tag> when the compose directory
 # has one, otherwise with "docker compose pull" and "docker compose up -d" – and reports back in
 # update/status.json and update/update.log. The container itself needs no access to Docker.
+# Automatic updates use the same request.
+#
+# Afterwards it waits until the new version runs (health check of the image). If it does not
+# start, the previous image is started again, so a broken release does not stop the monitoring.
 #
 #   sudo sh updater.sh install [CONTAINER]     set up the units (default container: pk95monitoring)
 #   sudo sh updater.sh uninstall [CONTAINER]   remove them
@@ -71,9 +75,9 @@ Description=PK95 Monitoring: update $container
 [Service]
 Type=oneshot
 ExecStart=$LIB/updater.sh run "$container" "$data" "$dir" "$service"
-TimeoutStartSec=30min
+TimeoutStartSec=60min
 EOF
-	printf '{"version":1,"mode":"%s","installed":%s}\n' "$mode" "$(date +%s)" |
+	printf '{"version":2,"mode":"%s","installed":%s}\n' "$mode" "$(date +%s)" |
 		asowner sh -c 'umask 022; cat >"$1.tmp" && mv -f "$1.tmp" "$1"' sh "$data/update/helper.json"
 	systemctl daemon-reload
 	systemctl enable --now "$unit.path" >/dev/null
@@ -99,9 +103,47 @@ status() { # state tag started [finished code]
 		asowner sh -c 'umask 022; cat >"$1.tmp" && mv -f "$1.tmp" "$1"' sh "$DATA/update/status.json"
 }
 
+wait_ready() { # container – until it is healthy; fails when it keeps restarting or takes 10 minutes
+	waited=0
+	while [ "$waited" -lt 600 ]; do
+		state=$(inspect "$1" '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.RestartCount}}')
+		restarts="${state##* }"
+		[ "${restarts:-0}" -ge 3 ] && return 1
+		case "$state" in
+		"running healthy "*) return 0 ;;
+		"running none "*) [ "$waited" -ge 30 ] && return 0 ;; # image without a health check
+		"exited "* | "dead "* | "") [ "$waited" -ge 30 ] && return 1 ;;
+		esac
+		sleep 5
+		waited=$((waited + 5))
+	done
+	return 1
+}
+
+compose_update() { # container service – pull, start, and go back when the new version does not start
+	old=$(inspect "$1" '{{.Image}}')
+	ref=$(inspect "$1" '{{.Config.Image}}')
+	docker compose pull "$2" || return 1 # nothing changed yet
+	if docker compose up -d "$2" && wait_ready "$1"; then
+		return 0
+	fi
+	echo "--- Die neue Version startet nicht. Letzte Zeilen ihres Protokolls:"
+	docker logs --tail 30 "$1" || true
+	if [ -z "$old" ] || [ -z "$ref" ] || [ "$old" = "$(inspect "$1" '{{.Image}}')" ]; then
+		return 1
+	fi
+	echo "--- Zurück zur bisherigen Version ($old)"
+	if docker tag "$old" "$ref" && docker compose up -d --no-build --pull never "$2" && wait_ready "$1"; then
+		echo "Die bisherige Version läuft wieder."
+		return 3
+	fi
+	echo "Auch die bisherige Version startet nicht."
+	return 4
+}
+
 run_update() {
 	[ $# -eq 4 ] || die "Aufruf: updater.sh run CONTAINER DATA DIR SERVICE"
-	DATA="$2" dir="$3" service="$4"
+	container="$1" DATA="$2" dir="$3" service="$4"
 	owner_of "$DATA"
 	req="$DATA/update/request.json"
 	asowner test -f "$req" || exit 0
@@ -116,9 +158,9 @@ run_update() {
 	cd "$dir"
 	code=0
 	if [ -x ./update.sh ]; then
-		./update.sh "$tag" >"$out" 2>&1 || code=$?
+		{ ./update.sh "$tag" && wait_ready "$container"; } >"$out" 2>&1 || code=$?
 	else
-		{ docker compose pull "$service" && docker compose up -d "$service"; } >"$out" 2>&1 || code=$?
+		compose_update "$container" "$service" >"$out" 2>&1 || code=$?
 	fi
 	asowner sh -c 'umask 022; cat >"$1.tmp" && mv -f "$1.tmp" "$1"' sh "$DATA/update/update.log" <"$out" || true
 	rm -f "$out"

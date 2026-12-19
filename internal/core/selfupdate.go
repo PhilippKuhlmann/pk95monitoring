@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"pk95monitoring/internal/netguard"
@@ -34,6 +35,12 @@ const (
 	keyUpdate        = "update_state"
 	updateCheckEvery = 12 * time.Hour
 	updateLogTail    = 4000 // bytes of update.log shown after a failure
+	// helperVersion of deploy/updater.sh: 2 waits for the new version to start and goes back otherwise.
+	helperVersion = 2
+	// helperRolledBack is the exit code when the new version did not start (3: the previous one runs again).
+	helperRolledBack = 3
+	helperSilent     = 10 * time.Minute // a request not taken by then: the helper does not run
+	helperTimeout    = 90 * time.Minute // a run longer than that has ended without a report
 )
 
 // UpdateInfo is what the settings page shows about updates.
@@ -51,6 +58,9 @@ type UpdateInfo struct {
 	// Helper: the host helper is installed (mode update.sh or compose).
 	Helper     bool   `json:"helper"`
 	HelperMode string `json:"helper_mode,omitempty"`
+	HelperOld  bool   `json:"helper_old,omitempty"` // set up before helperVersion
+	// Auto is the plan for automatic updates.
+	Auto AutoUpdateInfo `json:"auto"`
 	// Phase of the last update: requested (waiting for the helper), running, done, failed.
 	Phase    string `json:"phase,omitempty"`
 	PhaseTag string `json:"phase_tag,omitempty"`
@@ -88,6 +98,7 @@ type helperStatus struct {
 type updateRuntime struct {
 	mu       sync.Mutex
 	checking bool
+	auto     atomic.Bool // a planned update is being looked at
 }
 
 func (c *Core) updateDir() string { return filepath.Join(c.Opt.DataDir, "update") }
@@ -100,10 +111,18 @@ func (c *Core) updateState() updateState {
 	return st
 }
 
-func (c *Core) saveUpdateState(st updateState) {
-	if err := c.St.SetSetting(keyUpdate, st); err != nil {
+// editUpdateState changes the stored state; a check in the background and the settings page
+// must not overwrite each other.
+func (c *Core) editUpdateState(edit func(st *updateState)) error {
+	c.upd.mu.Lock()
+	defer c.upd.mu.Unlock()
+	st := c.updateState()
+	edit(&st)
+	err := c.St.SetSetting(keyUpdate, st)
+	if err != nil {
 		log.Printf("save update state: %v", err)
 	}
+	return err
 }
 
 // NewerVersion reports whether version a ("0.19.0") is newer than b. Unparsable versions (a
@@ -159,16 +178,27 @@ func (c *Core) readHelper() (string, helperStatus, bool) {
 	return mode, st, ok
 }
 
-func (c *Core) requested() (string, bool) {
+// helperOld reports whether the installed helper is older than this server expects.
+func (c *Core) helperOld() bool {
+	var h struct {
+		Version int `json:"version"`
+	}
+	b, err := os.ReadFile(filepath.Join(c.updateDir(), "helper.json"))
+	return err == nil && json.Unmarshal(b, &h) == nil && h.Version < helperVersion
+}
+
+// requested returns the version and time of a request the helper has not taken yet.
+func (c *Core) requested() (string, int64, bool) {
 	b, err := os.ReadFile(filepath.Join(c.updateDir(), "request.json"))
 	if err != nil {
-		return "", false
+		return "", 0, false
 	}
 	var r struct {
-		Tag string `json:"tag"`
+		Tag       string `json:"tag"`
+		Requested int64  `json:"requested"`
 	}
 	_ = json.Unmarshal(b, &r)
-	return r.Tag, true
+	return r.Tag, r.Requested, true
 }
 
 func logTail(path string) string {
@@ -189,18 +219,24 @@ func logTail(path string) string {
 func (c *Core) Update() UpdateInfo {
 	st := c.updateState()
 	info := UpdateInfo{Current: c.Opt.Version, Latest: st.Latest, Tag: st.Tag, Notes: st.Notes, URL: st.URL, Published: st.Published,
-		Checked: st.Checked, Error: st.Error, AutoCheck: !st.AutoOff, Repo: UpdateRepo}
+		Checked: st.Checked, Error: st.Error, AutoCheck: !st.AutoOff, Repo: UpdateRepo, Auto: c.autoUpdateInfo()}
 	info.Available = st.Latest != "" && NewerVersion(st.Latest, c.Opt.Version)
 	mode, hs, ok := c.readHelper()
-	info.Helper, info.HelperMode = mode != "", mode
+	info.Helper, info.HelperMode, info.HelperOld = mode != "", mode, c.helperOld()
+	now := c.Now().Unix()
 	if ok {
 		info.Phase, info.PhaseTag, info.Started, info.Finished = hs.State, hs.Tag, hs.Started, hs.Finished
 		if hs.State == "failed" {
 			info.Log = logTail(filepath.Join(c.updateDir(), "update.log"))
 		}
+		if hs.State == "running" && now-hs.Started > int64(helperTimeout.Seconds()) {
+			info.Phase, info.Log = "failed", "Der Update-Helfer hat kein Ergebnis gemeldet."
+		}
 	}
-	if tag, ok := c.requested(); ok {
+	silent := false
+	if tag, ts, ok := c.requested(); ok {
 		info.Phase, info.PhaseTag = "requested", tag
+		silent = now-ts > int64(helperSilent.Seconds())
 	}
 	switch {
 	case c.Opt.Demo:
@@ -209,6 +245,8 @@ func (c *Core) Update() UpdateInfo {
 		info.Reason = "Der Update-Helfer ist auf dem Docker-Host nicht eingerichtet."
 	case !info.Available:
 		info.Reason = "Es ist keine neuere Version bekannt."
+	case silent:
+		info.Reason = "Der Update-Helfer auf dem Docker-Host reagiert nicht."
 	case info.Phase == "requested" || info.Phase == "running":
 		info.Reason = "Das Update läuft bereits."
 	default:
@@ -219,9 +257,7 @@ func (c *Core) Update() UpdateInfo {
 
 // SetUpdateAutoCheck turns the regular look for new versions on or off.
 func (c *Core) SetUpdateAutoCheck(on bool) error {
-	st := c.updateState()
-	st.AutoOff = !on
-	return c.St.SetSetting(keyUpdate, st)
+	return c.editUpdateState(func(st *updateState) { st.AutoOff = !on })
 }
 
 // CheckUpdate asks GitHub for the newest release.
@@ -238,19 +274,29 @@ func (c *Core) CheckUpdate(ctx context.Context) (UpdateInfo, error) {
 		c.upd.checking = false
 		c.upd.mu.Unlock()
 	}()
-	st := c.updateState()
-	st.Checked = c.Now().Unix()
-	err := c.fetchRelease(ctx, &st)
-	st.Error = ""
-	if err != nil {
-		st.Error = err.Error()
+	checked := c.Now().Unix()
+	var rel updateState
+	err := c.fetchRelease(ctx, &rel)
+	fresh := false
+	_ = c.editUpdateState(func(st *updateState) {
+		st.Checked, st.Error = checked, ""
+		if err != nil {
+			st.Error = err.Error()
+			return
+		}
+		st.Tag, st.Latest, st.Notes, st.URL, st.Published = rel.Tag, rel.Latest, rel.Notes, rel.URL, rel.Published
+		if NewerVersion(st.Latest, c.Opt.Version) && st.Notified != st.Latest {
+			st.Notified, fresh = st.Latest, true
+		}
+	})
+	if fresh {
+		where := "Die neue Version steht unter Einstellungen → Aktualisierung."
+		if c.autoUpdatePlan().Enabled {
+			where = "Sie wird zur geplanten Zeit automatisch installiert."
+		}
+		c.Event("info", "Server", "Version "+rel.Latest+" verfügbar",
+			"Installiert ist "+c.Opt.Version+". "+where, nil, false)
 	}
-	if err == nil && NewerVersion(st.Latest, c.Opt.Version) && st.Notified != st.Latest {
-		st.Notified = st.Latest
-		c.Event("info", "Server", "Version "+st.Latest+" verfügbar",
-			"Installiert ist "+c.Opt.Version+". Die neue Version steht unter Einstellungen → Aktualisierung.", nil, false)
-	}
-	c.saveUpdateState(st)
 	return c.Update(), err
 }
 
@@ -325,7 +371,16 @@ func (c *Core) updateTick(ctx context.Context) {
 		return
 	}
 	st := c.updateState()
-	if !st.AutoOff && c.Now().Unix()-st.Checked >= int64(updateCheckEvery.Seconds()) {
+	if c.autoUpdateDue() && c.upd.auto.CompareAndSwap(false, true) {
+		c.running.Add(1)
+		go func() {
+			defer c.running.Done()
+			defer c.upd.auto.Store(false)
+			cctx, cancel := context.WithTimeout(ctx, time.Minute)
+			defer cancel()
+			c.runAutoUpdate(cctx)
+		}()
+	} else if !st.AutoOff && c.Now().Unix()-st.Checked >= int64(updateCheckEvery.Seconds()) {
 		c.running.Add(1)
 		go func() {
 			defer c.running.Done()
@@ -350,12 +405,10 @@ func (c *Core) updateTick(ctx context.Context) {
 		c.Event("info", "Server", "Auf Version "+version+" aktualisiert", "Der Update-Helfer hat die neue Version installiert.", nil, false)
 	case hs.State == "done":
 		c.Event("warning", "Server", "Update auf "+version+" ohne Wirkung",
-			"Der Update-Helfer meldet Erfolg, es läuft aber weiterhin "+c.Opt.Version+". Steht in der compose-Datei ein festes Image-Tag statt :latest?", nil, false)
+			"Der Update-Helfer meldet Erfolg, es läuft aber weiterhin "+c.Opt.Version+". Steht in der compose-Datei ein festes Image-Tag statt :latest?", nil, true)
 	default:
 		c.Event("warning", "Server", "Update auf "+version+" fehlgeschlagen",
-			"Es läuft weiterhin "+c.Opt.Version+". Das Protokoll steht unter Einstellungen → Aktualisierung.", nil, false)
+			"Es läuft weiterhin "+c.Opt.Version+". Das Protokoll steht unter Einstellungen → Aktualisierung.", nil, true)
 	}
-	st = c.updateState()
-	st.Reported = key
-	c.saveUpdateState(st)
+	_ = c.editUpdateState(func(st *updateState) { st.Reported = key })
 }

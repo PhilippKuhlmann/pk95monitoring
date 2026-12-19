@@ -223,12 +223,21 @@ sudo sh updater.sh install pk95monitoring
 ```
 
 Der Helfer führt im compose-Ordner `./update.sh <version>` aus, wenn es dort eines gibt, sonst
-`docker compose pull` und `docker compose up -d` – das Image muss dafür `:latest` heißen. Ergebnis und Protokoll
-stehen danach auf der Seite. Entfernen: `sudo sh updater.sh uninstall pk95monitoring`.
+`docker compose pull` und `docker compose up -d` – das Image muss dafür `:latest` heißen. Danach wartet er, bis die
+neue Version läuft. Startet sie nicht, startet er wieder die bisherige (nicht mit eigenem `update.sh`). Ergebnis und
+Protokoll stehen danach auf der Seite. Entfernen: `sudo sh updater.sh uninstall pk95monitoring`.
 
 Der Helfer läuft als root, liest und schreibt im Update-Ordner des Containers aber nur mit dessen Benutzer
 (`setpriv` aus util-linux, auf Debian, Ubuntu und RHEL vorhanden). So kann ein übernommener Container über
 Verweise im Ordner keine Dateien des Hosts überschreiben.
+
+**Automatische Updates:** Mit eingerichtetem Helfer kann der Server neue Versionen von selbst installieren –
+**Einstellungen → Aktualisierung → Automatisch → einrichten**, Wochentage und Uhrzeit wählen (Vorschlag: täglich
+04:00 Uhr, Zeitzone aus `TZ`). Ab Werk ist das aus. Klappt ein Update nicht, kommt eine Benachrichtigung, und der Grund
+steht auf der Seite. Eine Version, die nicht startet, versucht der Server nicht noch einmal von selbst.
+
+Wurde der Helfer vor Version 0.63 eingerichtet, die beiden Befehle oben einmal wiederholen: Erst der neue Helfer kehrt
+zur bisherigen Version zurück, wenn eine neue nicht startet.
 
 Von Hand:
 
