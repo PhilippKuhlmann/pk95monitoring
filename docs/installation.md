@@ -244,6 +244,10 @@ Die Datenbank wird beim Start automatisch migriert. Die Agents ziehen mit automa
 - Anmeldung mit Sitzungscookie, ändernde Anfragen brauchen einen eigenen Header (CSRF-Schutz). Nach 10 Fehlversuchen
   (Passwort oder Passkey) ist eine Adresse 15 Minuten gesperrt, nach 10 falschen Passwörtern auch das Konto für die
   Anmeldung mit Passwort.
+- **Automatische Abmeldung:** nach 1 Stunde ohne Benutzung und spätestens 12 Stunden nach der Anmeldung, zwei Minuten
+  vorher mit Nachfrage. Seiten, die sich selbst aktualisieren, zählen nicht als Benutzung. Beide Zeiten stehen unter
+  Einstellungen → Allgemein → Abmeldung; für eine dauerhafte Anzeige an der Wand beides auf „Nie“ stellen (eine neue
+  Anmeldung ist dann erst nach 400 Tagen nötig).
 - Passkeys verlangen immer PIN oder Biometrie des Geräts; der Server speichert nur den öffentlichen Schlüssel.
 - Proxmox und Agents pinnen Zertifikate per **SHA-256-Fingerabdruck**; Agent-Downloads werden per SHA-256 geprüft.
 - Secrets (Proxmox-Token, SNMP-Community und -Passwörter, NUT-Passwort, Benachrichtigungs-Token) werden nie an den Browser

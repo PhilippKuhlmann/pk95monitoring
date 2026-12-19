@@ -158,6 +158,7 @@ type Settings struct {
 	Report   ReportSettings     `json:"report"`
 	Agent    AgentSettings      `json:"agent"`
 	Updates  UpdateSettings     `json:"updates"`
+	Sessions SessionSettings    `json:"sessions"`
 }
 
 // Counts per device state.

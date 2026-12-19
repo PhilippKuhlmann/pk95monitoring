@@ -341,14 +341,15 @@ function checksSummary(c) {
 
 // ---------- API ----------
 async function api(method, path, body) {
-  const opt = { method, headers: { "X-PK95": "1" }, credentials: "same-origin" };
+  const opt = { method, headers: { "X-PK95": "1", ...(personActive() ? { "X-PK95-Active": "1" } : {}) }, credentials: "same-origin" };
   if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   let res;
   try { res = await fetch(path, opt); } catch (e) { throw Object.assign(new Error("Server nicht erreichbar."), { network: true }); }
   let data = {};
   try { data = await res.json(); } catch (e) { /* empty */ }
   if (res.status === 401 && !path.startsWith("/api/login") && !path.startsWith("/api/setup") && !path.startsWith("/api/account")) {
-    state.user = null; render(); throw new Error(data.error || "Bitte anmelden.");
+    if (state.user) sessionEnded();
+    throw new Error(data.error || "Bitte anmelden.");
   }
   if (res.status === 403 && state.demo) { toast(data.error || DEMO_LOCKED, "error"); throw Object.assign(new Error(data.error || DEMO_LOCKED), { demo: true, status: 403 }); }
   if (!res.ok) throw Object.assign(new Error(data.error || `Fehler ${res.status}`), { fields: data.fields || null, status: res.status });
@@ -358,6 +359,67 @@ const GET = (p) => api("GET", p);
 const POST = (p, b) => api("POST", p, b ?? {});
 const PUT = (p, b) => api("PUT", p, b ?? {});
 const DEL = (p) => api("DELETE", p);
+
+// ---------- end of a sign-in (as in PK95 ProxBackup) ----------
+// A sign-in ends after a time without use and at the latest after a maximum duration (settings,
+// "Abmeldung"). The pages refresh themselves; only requests shortly after a click, key or scroll
+// of the person carry X-PK95-Active and count as use.
+let lastInput = Date.now();
+for (const ev of ["pointerdown", "keydown", "wheel", "touchstart"]) addEventListener(ev, () => { lastInput = Date.now(); }, { capture: true, passive: true });
+function personActive() { return Date.now() - lastInput < 60000; }
+const SESSION_WARN = 120; // s before the end
+let sessionDlg = null, maxWarned = false;
+function sessionEnded() {
+  state.user = null; state.expired = true;
+  qsa("dialog[open]").forEach((d) => d.close());
+  render();
+}
+function signedIn(user) {
+  state.user = user; state.expired = maxWarned = false;
+  app.innerHTML = "";
+  render();
+}
+async function signOut() {
+  state.user = null; state.ov = null; // first: a check running meanwhile must not call it expired
+  await POST("/api/logout").catch(() => {});
+  render();
+}
+async function checkSession() {
+  if (!state.user) return;
+  let s;
+  try { s = await GET("/api/session"); } catch (e) { return; } // server away: the next round asks again
+  if (!state.user) return;
+  if (!s.user) return sessionEnded();
+  const ss = s.session;
+  if (ss.left > SESSION_WARN) { if (sessionDlg) sessionDlg.close(); }
+  else if (!ss.max || !maxWarned) sessionWarning(ss);
+}
+setInterval(checkSession, 30000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkSession(); }); // e.g. the computer wakes up
+function sessionWarning(ss) {
+  const end = Date.now() + ss.left * 1000;
+  if (sessionDlg) { sessionDlg.dataset.end = end; return; }
+  if (ss.max) maxWarned = true;
+  const idle = ss.idle_minutes;
+  const why = ss.max ? "Eine Anmeldung gilt nur begrenzt lange." : `Nach ${sessionTime(idle).replace(/^1 Stunde$/, "einer Stunde")} ohne Benutzung endet die Anmeldung.`;
+  const d = sessionDlg = openDialog(`<div class="dlg-head"><span class="dlg-ic">${icon("clock")}</span>
+      <div class="grow"><div class="dlg-title">${ss.max ? "Anmeldung endet bald" : "Abmeldung wegen Inaktivität"}</div><p class="dlg-text">${why} Abmeldung in <b class="mono" data-left></b>.</p></div></div>
+    <div class="dlg-foot" style="margin-top:20px"><button class="btn gray" type="button" data-out>Jetzt abmelden</button><button class="btn" type="button" data-stay autofocus>${ss.max ? "Verstanden" : "Angemeldet bleiben"}</button></div>`);
+  d.dataset.end = end;
+  const out = qs("[data-left]", d);
+  const tick = () => {
+    const left = Math.max(0, Math.ceil((Number(d.dataset.end) - Date.now()) / 1000));
+    out.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+    if (left === 0) { clearInterval(timer); setTimeout(checkSession, 1000); }
+  };
+  const timer = setInterval(tick, 1000);
+  tick();
+  // closing it in any way is a click or key of the person: the check renews the sign-in
+  d.addEventListener("close", () => { clearInterval(timer); sessionDlg = null; checkSession(); });
+  qs("[data-stay]", d).onclick = () => d.close();
+  qs("[data-out]", d).onclick = () => { signOut(); d.close(); };
+}
+const sessionTime = (min) => min < 60 ? `${min} Minuten` : min === 60 ? "1 Stunde" : min < 1440 || min % 1440 ? `${fmtNum(min / 60, 1)} Stunden` : min === 1440 ? "1 Tag" : `${min / 1440} Tage`;
 
 // The public demo (PK95_DEMO=1): the server refuses every change; api() shows its answer.
 const DEMO_LOCKED = "In der Demo nicht möglich.";
@@ -621,7 +683,7 @@ function shell() {
     lsSet("pk95mon-menu", c ? "collapsed" : "open");
   };
   qs("[data-theme-icon]").onclick = setTheme;
-  qs("[data-logout]").onclick = async () => { await POST("/api/logout").catch(() => {}); state.user = null; state.ov = null; render(); };
+  qs("[data-logout]").onclick = signOut;
   drawAlertInd();
   pollOverview();
 }
@@ -840,6 +902,7 @@ function sheet(title, body, foot) {
 }
 function loginPage() {
   app.innerHTML = sheet("Anmeldung", `<form novalidate>
+      ${state.expired ? callout("yellow", "Abgemeldet", "Die Anmeldung ist abgelaufen. Nach dem Anmelden geht es auf dieser Seite weiter.") : ""}
       <div class="form-error" hidden></div>
       ${state.demo ? `<p class="demo-login" data-demo-login>Demo-Modus: Benutzer <b>${esc(state.demo.username)}</b>, Passwort <b>${esc(state.demo.password)}</b></p>` : ""}
       ${field({ name: "username", label: "Benutzername", autocomplete: "username" })}
@@ -851,7 +914,7 @@ function loginPage() {
   form.onsubmit = async (e) => {
     e.preventDefault();
     const v = formValues(form);
-    try { const r = await POST("/api/login", v); state.user = r.user || v.username; app.innerHTML = ""; render(); }
+    try { const r = await POST("/api/login", v); signedIn(r.user || v.username); }
     catch (err) { showErrors(form, err); }
   };
   const pk = qs("[data-passkey]", form);
@@ -861,7 +924,7 @@ function loginPage() {
     try {
       const b = await POST("/api/login/passkey/begin");
       const r = await POST("/api/login/passkey", { id: b.id, credential: await passkeyGet(b.options) });
-      state.user = r.user; app.innerHTML = ""; render();
+      signedIn(r.user);
     } catch (err) { showErrors(form, err); }
     finally { pk.disabled = false; }
   };
@@ -889,7 +952,7 @@ function setupPage() {
   form.onsubmit = async (e) => {
     e.preventDefault();
     const v = formValues(form);
-    try { const r = await POST("/api/setup", v); state.user = r.user || v.username; state.setup = false; app.innerHTML = ""; history.replaceState({}, "", "/"); render(); }
+    try { const r = await POST("/api/setup", v); state.setup = false; history.replaceState({}, "", "/"); signedIn(r.user || v.username); }
     catch (err) { showErrors(form, err); }
   };
 }
@@ -6874,6 +6937,9 @@ PAGES["/settings"] = async (el, token) => {
   const [sys, set, tok, pks] = await Promise.all([GET("/api/system"), GET("/api/settings"), state.demo ? {} : GET("/api/tokens").catch(() => ({})), state.demo ? {} : GET("/api/passkeys").catch(() => ({}))]);
   if (token !== pageToken) return;
   const g = set.general || {}, n = set.notify || {}, cen = set.central || {}, agc = set.agent || {}, rpt = set.report || {};
+  const sess = set.sessions;
+  // the offered times (in units of `unit` minutes), "Nie" and a stored value that is not among them
+  const times = (list, cur, unit) => [...[...new Set([...list, cur])].filter(Boolean).sort((a, b) => a - b).map((x) => [x, sessionTime(x * unit)]), [0, "Nie"]];
   const has = (k) => !!(n["has_" + k] || set["has_" + k]);
   const origin = location.origin;
   const pkProblem = passkeyProblem();
@@ -6904,7 +6970,12 @@ PAGES["/settings"] = async (el, token) => {
           <tr><td>Datenbank</td><td>${esc(fmtBytes(sys.db_size))}</td></tr>
           <tr><td>Datenverzeichnis</td><td class="mono">${esc(sys.data_dir || "—")}</td></tr>
         </table></div>
-
+      <div class="panel"><div class="panel-head"><div class="panel-title">Abmeldung</div></div>
+        <p class="panel-intro">Wann eine Anmeldung von selbst endet. Zwei Minuten vorher fragt die Oberfläche nach.</p>
+        <form class="form" data-sessions novalidate><div class="form-error" hidden></div><div class="form-grid">
+          ${field({ name: "idle_minutes", label: "Ohne Benutzung abmelden nach", type: "select", value: sess.idle_minutes, options: times([15, 30, 60, 120, 240, 480], sess.idle_minutes, 1), hint: "Dass sich eine Seite selbst aktualisiert, zählt nicht als Benutzung." })}
+          ${field({ name: "max_hours", label: "Höchstens angemeldet", type: "select", value: sess.max_hours, options: times([8, 12, 24, 72, 168], sess.max_hours, 60), hint: "Danach ist eine neue Anmeldung nötig, auch bei Benutzung. Für eine dauerhafte Anzeige beides auf „Nie“ stellen." })}
+        </div><div><button class="btn" type="submit">Speichern</button></div></form></div>
     </div></div>
     <div class="set-pane" role="tabpanel" id="spane-notify" aria-labelledby="stab-notify" data-spane="notify" hidden>
       <div class="panel"><div class="panel-head"><div class="panel-title">Benachrichtigungen</div></div>
@@ -7030,6 +7101,13 @@ PAGES["/settings"] = async (el, token) => {
     qs("[data-sys-instance]", el).textContent = inst || "—";
     toast("Gespeichert.");
   }, "general");
+
+  // Abmeldung
+  formSubmit(qs("[data-sessions]", el), async (v) => {
+    await PUT("/api/settings", { sessions: { idle_minutes: Number(v.idle_minutes), max_hours: Number(v.max_hours) } });
+    toast("Gespeichert. Gilt sofort für alle Anmeldungen.");
+    checkSession();
+  }, "sessions");
 
   // Monatsbericht
   const rf = qs("[data-reportset]", el);

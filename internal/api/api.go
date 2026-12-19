@@ -27,7 +27,9 @@ import (
 
 const (
 	cookieName = "pk95mon_session"
-	sessionTTL = 7 * 24 * time.Hour
+	// sessionTTL bounds every session and its cookie (browsers keep none longer); the settings
+	// (core.SessionSettings) normally end a session much sooner.
+	sessionTTL = 400 * 24 * time.Hour
 	csp        = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
 )
 
@@ -47,7 +49,8 @@ type Options struct {
 
 // authStore is the part of the store the auth middlewares need (stubbed in tests).
 type authStore interface {
-	SessionUser(token string) (store.User, error)
+	Session(token string, lim store.SessionLimits) (store.Session, error)
+	TouchSession(token string, lim store.SessionLimits) error
 	CheckAPIToken(plain string) (store.APIToken, error)
 	AgentDevice(token string) (string, error)
 }
@@ -389,7 +392,8 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 			writeErr(w, http.StatusUnauthorized, "Bitte anmelden.")
 			return
 		}
-		u, err := s.auths.SessionUser(c.Value)
+		lim := s.C.SessionLimits()
+		ss, err := s.auths.Session(c.Value, lim)
 		if err != nil {
 			writeErr(w, http.StatusUnauthorized, "Sitzung abgelaufen, bitte neu anmelden.")
 			return
@@ -398,7 +402,10 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 			writeErr(w, http.StatusForbidden, "Anfrage abgelehnt.")
 			return
 		}
-		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
+		if userActive(r) {
+			_ = s.auths.TouchSession(c.Value, lim)
+		}
+		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, ss.User)))
 	})
 }
 
@@ -437,11 +444,23 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		resp["demo"] = map[string]string{"username": DemoUser, "password": DemoPassword}
 	}
 	if c, err := r.Cookie(cookieName); err == nil {
-		if u, err := s.auths.SessionUser(c.Value); err == nil {
-			resp["user"] = u.Username
+		lim := s.C.SessionLimits()
+		if userActive(r) {
+			_ = s.auths.TouchSession(c.Value, lim) // leaves a session alone that has ended
+		}
+		if ss, err := s.auths.Session(c.Value, lim); err == nil {
+			resp["user"] = ss.User.Username
+			resp["session"] = map[string]any{"left": ss.Left, "max": ss.Max, "idle_minutes": s.C.Sessions().IdleMinutes}
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// userActive reports a request the person caused (a change, or a read while they were using
+// the page), as opposed to the page refreshing itself. Only these keep a session from ending
+// for inactivity.
+func userActive(r *http.Request) bool {
+	return (r.Method != http.MethodGet && r.Method != http.MethodHead) || r.Header.Get("X-PK95-Active") == "1"
 }
 
 // maxFails failures within 15 minutes block an address or account.

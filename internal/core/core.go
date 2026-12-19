@@ -68,6 +68,7 @@ func DefaultSettings() Settings {
 		Central:    CentralSettings{Interval: 5},
 		Agent:      AgentSettings{AutoUpdate: true},
 		Updates:    UpdateSettings{Windows: true, Linux: true, Proxmox: true},
+		Sessions:   SessionSettings{IdleMinutes: 60, MaxHours: 12},
 	}
 }
 
@@ -287,7 +288,8 @@ func (c *Core) waitNotify(d time.Duration) {
 
 // prune applies the retention settings.
 func (c *Core) prune() {
-	g := c.Settings().General
+	set := c.Settings()
+	g := set.General
 	now := c.Now()
 	if err := c.St.PruneMetrics(now.Unix(), g.RetentionRawDays, g.Retention5mDays, g.Retention1hDays); err != nil {
 		log.Printf("prune metrics: %v", err)
@@ -300,7 +302,7 @@ func (c *Core) prune() {
 	if err := c.St.PruneEvents(time.Duration(eventDays) * 24 * time.Hour); err != nil {
 		log.Printf("prune events: %v", err)
 	}
-	if err := c.St.PruneSessions(); err != nil {
+	if err := c.St.PruneSessions(set.Sessions.limits()); err != nil {
 		log.Printf("prune sessions: %v", err)
 	}
 }
@@ -458,8 +460,15 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 		}
 	}
 	validateEvents(&ag.EventRules, &ag.EventIgnore, c.Now().Unix(), "agent.", errs)
+	validateSessions(s.Sessions, errs)
 	if len(errs) > 0 {
 		return errs, nil
+	}
+	if s.Sessions != old.Sessions {
+		// What has ended under the old limits must not come back with longer ones.
+		if err := c.St.PruneSessions(old.Sessions.limits()); err != nil {
+			return nil, err
+		}
 	}
 	if err := c.St.SetSetting(keySettings, s); err != nil {
 		return nil, err

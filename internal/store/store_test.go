@@ -124,10 +124,10 @@ func TestUsersSessionsEvents(t *testing.T) {
 	if err := s.SetPassword(id, "h2", "tok1"); err != nil {
 		t.Fatal(err)
 	}
-	if u, err := s.SessionUser("tok1"); err != nil || u.Hash != "h2" {
-		t.Fatalf("kept session: %+v %v", u, err)
+	if ss, err := s.Session("tok1", SessionLimits{}); err != nil || ss.User.Hash != "h2" {
+		t.Fatalf("kept session: %+v %v", ss, err)
 	}
-	if _, err := s.SessionUser("tok2"); !errors.Is(err, ErrNotFound) {
+	if _, err := s.Session("tok2", SessionLimits{}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("other session must end: %v", err)
 	}
 
