@@ -732,7 +732,7 @@ Current state per service (members in maintenance or without status are left out
 Otherwise "Wartungsarbeiten" (any member in maintenance, with `until`), "Betriebsbereit" or "Keine aktuellen
 Daten". `since` = earliest start of the problem. History from the alerts in the bars of the page's range (`statusRanges`): 1h = 30 × 2 min, 24h = 48 × 30 min, 30d = 30 local days; the last bar is the running one. A unit fails during `reach` alerts of its
 member and crit alerts of its check (whole devices: crit alerts with `all` or without a reach check; separate checks
-left out); warn alerts are limitations with `all`. `outage`: all units failing at once (`intersectAll`) is a
+left out); warn alerts are limitations with `all`. Of an alert only its critical time counts as critical, the rest as a warning (`alertSpans`). `outage`: all units failing at once (`intersectAll`) is a
 disruption, the rest of their failures a limitation; `all`: any failing unit is a disruption. Bars before the oldest
 member's creation are `none`. Availability = covered time without disruption. Public
 maintenance: enabled windows with `public: true` that run or start within 14 days, with the services they affect.
