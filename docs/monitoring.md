@@ -152,7 +152,8 @@ entscheiden nur sie – je Regel:
   niemand quittiert.
 - **Eskalation:** nach N Minuten ohne Quittung einmal zusätzlich an andere Empfänger (z. B. den Chef).
 - **Ruhezeit:** z. B. 22–7 Uhr an Werktagen. Meldungen werden zurückgehalten; am Ende kommt eine Zusammenfassung
-  mit allen Alarmen der Nacht, dem Grund und ob sie schon wieder behoben sind. Kritische Alarme auf Wunsch trotzdem sofort.
+  mit allen Alarmen der Nacht, dem Grund und ob sie schon wieder behoben sind. Behobene Alarme stehen darin mit ihrer
+  schlimmsten Stufe. Kritische Alarme auf Wunsch trotzdem sofort.
   Alarme, die innerhalb der Benachrichtigungs-Verzögerung wieder weg waren, fehlen auch in der Zusammenfassung.
 
 **Diagramm in der Mail:** Geht es um einen Messwert (CPU, Arbeitsspeicher, Netzwerk, IO-Wartezeit, Festplatte …),

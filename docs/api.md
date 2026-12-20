@@ -45,6 +45,10 @@ curl -fsS -k -H "Authorization: Bearer pk95_…" https://monitor.example.de:8443
 }
 ```
 
-Zeiten sind Unix-Sekunden. **Push zur Zentrale** (Einstellungen → Zentrale), wenn die Zentrale den Container nicht
+Zeiten sind Unix-Sekunden. `severity` und `message` eines Alarms sind sein aktueller Stand, bei einem beendeten der
+letzte. War er kritisch, stehen in `crit_from`, `crit_to` (fehlt, solange oder falls er bis zum Ende kritisch war) und
+`crit_message` Zeitraum und Meldung dazu.
+
+**Push zur Zentrale** (Einstellungen → Zentrale), wenn die Zentrale den Container nicht
 erreicht: alle N Minuten (Standard 5) geht dieselbe Zusammenfassung per `POST` an die eingetragene URL, mit
 `Authorization: Bearer <Token>`. Schlägt das fehl, steht einmalig eine Warnung unter Ereignisse.

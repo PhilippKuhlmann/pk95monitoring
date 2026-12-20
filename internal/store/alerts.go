@@ -13,15 +13,17 @@ import (
 
 // ---- alerts ----
 
-const alertCols = "id, device_id, device_name, check_key, check_name, severity, message, started, ended, acked_by, acked_at, ack_until, ack_note, held, metrics, counters"
+const alertCols = "id, device_id, device_name, check_key, check_name, severity, message, started, ended, acked_by, acked_at, ack_until, ack_note, held, crit_from, crit_to, crit_message, metrics, counters"
 
 // OpenAlert stores a new active alert (Started 0 = now) and returns its id.
 func (s *Store) OpenAlert(a model.Alert) (int64, error) {
 	if a.Started == 0 {
 		a.Started = time.Now().Unix()
 	}
-	res, err := s.db.Exec(`INSERT INTO alerts (device_id, device_name, check_key, check_name, severity, message, started, ended, held, metrics)
-		VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`, a.DeviceID, a.DeviceName, a.CheckKey, a.CheckName, a.Severity, a.Message, a.Started, a.Held, metricsJSON(a.Metrics))
+	a.SetState(a.Severity, a.Message, a.Started)
+	res, err := s.db.Exec(`INSERT INTO alerts (device_id, device_name, check_key, check_name, severity, message, started, ended, held, crit_from, crit_message, metrics)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`, a.DeviceID, a.DeviceName, a.CheckKey, a.CheckName, a.Severity, a.Message, a.Started, a.Held,
+		a.CritFrom, a.CritMessage, metricsJSON(a.Metrics))
 	if err != nil {
 		return 0, err
 	}
@@ -51,9 +53,11 @@ func affected(res sql.Result, err error) error {
 	return nil
 }
 
-// UpdateAlert changes severity, message and metrics of an alert (e.g. escalation warn → crit).
-func (s *Store) UpdateAlert(id int64, severity, message string, metrics []model.AlertMetric) error {
-	return affected(s.db.Exec("UPDATE alerts SET severity = ?, message = ?, metrics = ? WHERE id = ?", severity, message, metricsJSON(metrics), id))
+// UpdateAlert stores the state (model.Alert.SetState) and the metrics of an alert, e.g. after an
+// escalation warn → crit.
+func (s *Store) UpdateAlert(a model.Alert) error {
+	return affected(s.db.Exec("UPDATE alerts SET severity = ?, message = ?, crit_from = ?, crit_to = ?, crit_message = ?, metrics = ? WHERE id = ?",
+		a.Severity, a.Message, a.CritFrom, a.CritTo, a.CritMessage, metricsJSON(a.Metrics), a.ID))
 }
 
 // SetAlertCounters stores the error counters of an alert as last reported or acknowledged.
@@ -104,7 +108,7 @@ func (s *Store) queryAlerts(ctx context.Context, q string, args ...any) ([]model
 		var a model.Alert
 		var metrics, counters string
 		if err := rows.Scan(&a.ID, &a.DeviceID, &a.DeviceName, &a.CheckKey, &a.CheckName, &a.Severity, &a.Message,
-			&a.Started, &a.Ended, &a.AckedBy, &a.AckedAt, &a.AckUntil, &a.AckNote, &a.Held, &metrics, &counters); err != nil {
+			&a.Started, &a.Ended, &a.AckedBy, &a.AckedAt, &a.AckUntil, &a.AckNote, &a.Held, &a.CritFrom, &a.CritTo, &a.CritMessage, &metrics, &counters); err != nil {
 			return nil, err
 		}
 		if metrics != "" {

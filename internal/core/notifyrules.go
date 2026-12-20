@@ -433,11 +433,13 @@ func (c *Core) sendDigest(r NotifyRule, from, to time.Time) {
 		d, ok := c.devices[a.DeviceID]
 		// a held alert ended within the notification delay (or is still within it and is
 		// notified on its own when the delay is over): it is not summarised either
-		if !ok || a.Held || a.Started < from.Unix() || !atLeast(a.Severity, r.MinSeverity) || !c.ruleMatches(r, d, a.CheckKey) {
+		if !ok || a.Held || a.Started < from.Unix() || !atLeast(a.Worst(), r.MinSeverity) || !c.ruleMatches(r, d, a.CheckKey) {
 			continue
 		}
 		row := notify.Row{Kind: stateWord(a.Severity), ID: a.DeviceName, Name: a.CheckName, Reason: a.Message, Time: a.Started}
 		if a.Ended > 0 {
+			// what it was at its worst, not the little that was left before the end
+			row.Kind, row.Reason = stateWord(a.Worst()), a.WorstMessage()
 			row.Status, row.Duration = "ok", durText(a.Ended-a.Started)
 			row.Info = "Behoben um " + time.Unix(a.Ended, 0).Format("15:04") + " Uhr"
 			if a.Ended-from.Unix() > 86400 { // the time of day alone would be ambiguous
@@ -450,8 +452,11 @@ func (c *Core) sendDigest(r NotifyRule, from, to time.Time) {
 				row.Status = "error"
 			}
 			row.Info = "Noch offen"
+			if a.Worst() != a.Severity {
+				row.Info += ", war zeitweise kritisch"
+			}
 			if a.AckedBy != "" {
-				row.Info = "Noch offen, quittiert von " + a.AckedBy
+				row.Info += ", quittiert von " + a.AckedBy
 			}
 		}
 		rows, shown = append(rows, row), append(shown, a)

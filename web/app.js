@@ -3759,7 +3759,9 @@ function alertSpan(a) {
   if (!a.ended) return `seit ${hm(a.started)}`;
   return `${hm(a.started)} – ${dayLabel(a.started) === dayLabel(a.ended) ? hm(a.ended) : fmtTime(a.ended)}`;
 }
-const alertWord = (a) => (a.check_key === "reach" ? "Offline" : a.severity === "crit" ? "Kritisch" : "Warnung");
+// An ended alert is shown as it was at its worst: a critical one often ends as a warning.
+const alertWorst = (a) => (a.ended && a.crit_from ? { severity: "crit", message: a.crit_message } : a);
+const alertWord = (a) => (a.check_key === "reach" ? "Offline" : alertWorst(a).severity === "crit" ? "Kritisch" : "Warnung");
 
 // alertsTable shows alerts like the problems of the dashboard. opts.mode "open" and "acked" group
 // the active alerts by state (offline, critical, warning), "all" is the history by day. device and
@@ -3774,10 +3776,10 @@ function alertsTable(list, opts) {
     const label = esc(`${a.device_name} · ${off ? "Erreichbarkeit" : name}`), running = mode === "all" && !a.ended;
     const acked = a.acked_by ? `<div>${esc(a.acked_by)}</div><div class="t-sub">${esc(ackWhen(a))}</div>${ackNoteHTML(a)}` : "";
     const cell = {
-      st: pill(alertWord(a), off || a.severity === "crit" ? "rose" : "amber", running, running),
+      st: pill(alertWord(a), off || alertWorst(a).severity === "crit" ? "rose" : "amber", running, running),
       dev: `<a href="/devices/${enc(a.device_id)}" data-go class="dash-dev">${icon(TYPE_ICONS[types.get(a.device_id)] || "box", "sm")}<b>${esc(a.device_name)}</b></a>`,
       name: `<a class="t-main row-main" href="${href}" data-go>${esc(name)}</a>`,
-      msg: `<div class="ds-clamp" title="${esc(a.message || "")}">${esc(a.message || "")}</div>${mode === "all" && a.acked_by ? `<div class="t-sub">Quittiert von ${esc(a.acked_by)} am ${esc(fmtTime(a.acked_at, true))}</div>${ackNoteHTML(a)}` : ""}`,
+      msg: `<div class="ds-clamp" title="${esc(alertWorst(a).message || "")}">${esc(alertWorst(a).message || "")}</div>${mode === "all" && a.acked_by ? `<div class="t-sub">Quittiert von ${esc(a.acked_by)} am ${esc(fmtTime(a.acked_at, true))}</div>${ackNoteHTML(a)}` : ""}`,
       when: `<span title="${esc(`Beginn ${fmtTime(a.started, true)}${a.ended ? `, Ende ${fmtTime(a.ended, true)}` : ""}`)}">${esc(mode === "all" ? alertSpan(a) : fmtSince(a.started))}</span>`,
       dur: running ? `<b>läuft noch</b>` : esc(fmtUptime((a.ended || now) - a.started)),
       ack: `<span title="Quittiert am ${esc(fmtTime(a.acked_at, true))}">${acked}</span>`,

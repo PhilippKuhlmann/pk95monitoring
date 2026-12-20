@@ -181,6 +181,14 @@ CREATE TABLE screens (
 	last_seen  INTEGER NOT NULL DEFAULT 0
 );
 `,
+	// since when, until when and how an alert was critical: severity and message are the last ones.
+	// Of the alerts until now only those that ended as critical are known.
+	`
+ALTER TABLE alerts ADD COLUMN crit_from    INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE alerts ADD COLUMN crit_to      INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE alerts ADD COLUMN crit_message TEXT    NOT NULL DEFAULT '';
+UPDATE alerts SET crit_from = started, crit_message = message WHERE severity = 'crit';
+`,
 }
 
 // ErrNotFound is returned when an object does not exist.

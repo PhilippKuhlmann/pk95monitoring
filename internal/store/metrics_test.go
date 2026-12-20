@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -732,7 +733,12 @@ func TestMigrateNetCheckSeries(t *testing.T) {
 	for _, q := range []string{
 		`INSERT INTO series (device_id, name, instance, unit, check_key) VALUES ('d1', 'ping.rtt', '', 'ms', 'net:aaaaaa')`,
 		`INSERT INTO series (device_id, name, instance, unit, check_key) VALUES ('d1', 'disk.usage', '/', '%', 'disk:/')`,
+		`INSERT INTO alerts (device_id, check_key, severity, message, started, ended) VALUES ('d1', 'cpu', 'crit', 'CPU 99 %', 100, 200)`,
+		`INSERT INTO alerts (device_id, check_key, severity, message, started, ended) VALUES ('d1', 'mem', 'warn', 'RAM 91 %', 100, 200)`,
 		// a version 2 database has no later columns and tables
+		`ALTER TABLE alerts DROP COLUMN crit_from`,
+		`ALTER TABLE alerts DROP COLUMN crit_to`,
+		`ALTER TABLE alerts DROP COLUMN crit_message`,
 		`ALTER TABLE alerts DROP COLUMN counters`,
 		`ALTER TABLE alerts DROP COLUMN metrics`,
 		`ALTER TABLE alerts DROP COLUMN held`,
@@ -757,6 +763,10 @@ func TestMigrateNetCheckSeries(t *testing.T) {
 	list, _ := s.SeriesList("d1")
 	if len(list) != 2 || list[0].Instance != "/" || list[1].Instance != "aaaaaa" {
 		t.Fatalf("series = %+v", list)
+	}
+	al, err := s.Alerts(context.Background(), AlertQuery{})
+	if err != nil || len(al) != 2 || al[0].CritFrom != 0 || al[1].CritFrom != 100 || al[1].WorstMessage() != "CPU 99 %" {
+		t.Fatalf("alerts = %+v %v", al, err)
 	}
 }
 
