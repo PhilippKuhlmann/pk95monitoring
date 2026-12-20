@@ -282,7 +282,8 @@ Seite aktualisiert sich jede Minute.
   ein kritischer Check);
   fehlen nur einige Geräte (oder ausgewählte Checks), heißt es „Teilweise gestört“ – im Verlauf gelb, nur ein
   vollständiger Ausfall ist rot und zählt gegen die Verfügbarkeit. „Alle Probleme“ – jeder kritische Alarm ist eine
-  Störung, jede Warnung eine Einschränkung (auch ein gestoppter Dienst oder eine gestörte AD-Replikation).
+  Störung, jede Warnung eine Einschränkung (auch ein gestoppter Dienst oder eine gestörte AD-Replikation). Als Störung
+  zählt nur die Zeit, in der ein Alarm kritisch war; war er davor oder danach eine Warnung, zählt das als Warnung.
 - **Wartung:** Ein Gerät in Wartung zeigt „Wartungsarbeiten“. Wartungsfenster mit „Auf der Statusseite ankündigen“
   stehen dort ab 14 Tage vorher mit Name, Notiz, Zeit und den betroffenen Diensten.
 - **Hinweis:** ein freier Text (Hinweis, Einschränkung oder Störung) oben auf der Seite, z. B. „Der Internetanbieter

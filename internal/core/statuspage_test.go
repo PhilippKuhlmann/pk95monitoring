@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -339,6 +340,69 @@ func TestIntersectAll(t *testing.T) {
 	}
 	if intersectAll([][]span{{{0, 10}}, nil}) != nil {
 		t.Error("a unit without failures")
+	}
+}
+
+// Of an alert only the time it was critical is a disruption: one that ended as a warning was one, too, and one
+// that is critical now was not from its start.
+func TestStatusHistoryCritTime(t *testing.T) {
+	e := newEnv(t, Options{})
+	now := e.clk.Now().Unix()
+	srv := e.agentDevice(t, "srv", func(d *model.Device) { d.Created = now - 60*86400 })
+	e.report(t, srv, model.Check{Key: "svc", Name: "Dienst", State: model.StateOK}, model.Check{Key: "web", Name: "Web", State: model.StateOK})
+	// minutes ago: start, then each change of the state, at last the end (0 = open)
+	add := func(key string, start int64, end int64, states ...any) {
+		t.Helper()
+		a := model.Alert{DeviceID: srv, DeviceName: "srv", CheckKey: key, Severity: model.StateWarn, Started: now - start*60}
+		id, err := e.st.OpenAlert(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.ID = id
+		for i := 0; i < len(states); i += 2 {
+			a.SetState(states[i].(string), "", now-int64(states[i+1].(int))*60)
+			if err := e.st.UpdateAlert(a); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if end > 0 {
+			if err := e.st.CloseAlert(id, now-end*60); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	add("svc", 600, 480, model.StateCrit, 570, model.StateWarn, 500) // warning 30 min, critical 70, warning 20
+	add("svc", 120, 0, model.StateCrit, 30)                          // warning 90 min, critical for 30 until now
+	add("web", 300, 290)                                             // only a warning: 10 min
+
+	svc := []StatusCheck{{Device: srv, Key: "svc"}}
+	for _, tc := range []struct {
+		name          string
+		cp            StatusComponent
+		down, limited int64 // minutes
+	}{
+		{"device, all problems", StatusComponent{Mode: StatusAll}, 100, 150},
+		{"device, outages", StatusComponent{Mode: StatusOutage}, 0, 0},
+		{"check, all problems", StatusComponent{Mode: StatusAll, Checks: svc}, 100, 140},
+		{"check, outages", StatusComponent{Mode: StatusOutage, Checks: svc}, 100, 0},
+	} {
+		tc.cp.Name, tc.cp.Devices = "Server", []string{srv}
+		s, err := e.c.StatusPreview(context.Background(), StatusPage{Range: StatusDay24, Components: []StatusComponent{tc.cp}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var down, limited int64
+		h := s.Components[0].History
+		for _, b := range h {
+			down, limited = down+b.Down, limited+b.Limited
+		}
+		if down != tc.down*60 || limited != tc.limited*60 {
+			t.Errorf("%s: down %d min, limited %d min, want %d and %d", tc.name, down/60, limited/60, tc.down, tc.limited)
+		}
+		covered := now - h[0].From
+		if av := s.Components[0].Availability; av == nil || math.Abs(*av-100*float64(covered-tc.down*60)/float64(covered)) > 1e-9 {
+			t.Errorf("%s: availability %v", tc.name, av)
+		}
 	}
 }
 

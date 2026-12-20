@@ -753,6 +753,7 @@ func (c *Core) componentNow(cp StatusComponent, ms []member, now int64) PublicCo
 // whole device – while it is critical with StatusAll (or has no reachability check).
 // StatusOutage: all units failing at once is a disruption, some of them a limitation
 // ("teilweise gestört"). StatusAll: any failing unit is a disruption, warnings limitations.
+// Of an alert only the time it was critical fails, the rest is a warning.
 // The availability counts the disruptions.
 func componentHistory(cp StatusComponent, ms []member, edges []time.Time, days bool, now int64) ([]StatusBar, *float64) {
 	hist := make([]StatusBar, len(edges)-1)
@@ -763,35 +764,45 @@ func componentHistory(cp StatusComponent, ms []member, edges []time.Time, days b
 		}
 	}
 	from := max(edges[0].Unix(), start)
-	clip := func(a model.Alert) (span, bool) {
+	rate := func(a model.Alert) (crit, warn []span) {
 		end := a.Ended
 		if end == 0 {
 			end = now
 		}
-		s := span{max(a.Started, from), min(end, now)}
-		return s, s.to > s.from
+		for _, x := range alertSpans(a, end) {
+			s := span{max(x.From, from), min(x.To, now)}
+			switch {
+			case s.to <= s.from:
+			case x.Crit:
+				crit = append(crit, s)
+			default:
+				warn = append(warn, s)
+			}
+		}
+		return crit, warn
 	}
 	var units [][]span // failing spans per unit
 	var limited []span
 	for _, m := range ms {
 		var reach []span
 		for _, a := range m.alerts {
-			if s, ok := clip(a); ok && a.CheckKey == reachKey {
-				reach = append(reach, s)
+			if a.CheckKey == reachKey {
+				crit, warn := rate(a)
+				reach = append(append(reach, crit...), warn...)
 			}
 		}
 		if len(cp.Checks) == 0 {
 			fail := slices.Clone(reach)
 			for _, a := range m.alerts {
-				s, ok := clip(a)
-				if !ok || a.CheckKey == reachKey || model.SeparateCheck(a.CheckKey) {
+				if a.CheckKey == reachKey || model.SeparateCheck(a.CheckKey) {
 					continue // updates, event logs and backups have their own pages
 				}
-				switch {
-				case a.Severity == model.StateCrit && (cp.Mode == StatusAll || !m.reach):
-					fail = append(fail, s)
-				case cp.Mode == StatusAll:
-					limited = append(limited, s)
+				crit, warn := rate(a)
+				if cp.Mode == StatusAll || !m.reach {
+					fail = append(fail, crit...)
+				}
+				if cp.Mode == StatusAll {
+					limited = append(limited, warn...)
 				}
 			}
 			units = append(units, fail)
@@ -800,12 +811,13 @@ func componentHistory(cp StatusComponent, ms []member, edges []time.Time, days b
 		for _, k := range m.units {
 			fail := slices.Clone(reach)
 			for _, a := range m.alerts {
-				if s, ok := clip(a); ok && a.CheckKey == k {
-					if a.Severity == model.StateCrit {
-						fail = append(fail, s)
-					} else if cp.Mode == StatusAll {
-						limited = append(limited, s)
-					}
+				if a.CheckKey != k {
+					continue
+				}
+				crit, warn := rate(a)
+				fail = append(fail, crit...)
+				if cp.Mode == StatusAll {
+					limited = append(limited, warn...)
 				}
 			}
 			units = append(units, fail)
@@ -822,6 +834,7 @@ func componentHistory(cp StatusComponent, ms []member, edges []time.Time, days b
 			limited = append(limited, u...)
 		}
 	}
+	affected := slices.Concat(down, limited)
 	for i := range hist {
 		bar := StatusBar{From: edges[i].Unix(), To: edges[i+1].Unix(), State: PubNone}
 		if days {
@@ -830,7 +843,7 @@ func componentHistory(cp StatusComponent, ms []member, edges []time.Time, days b
 		if len(ms) > 0 && bar.To > start && bar.From <= now {
 			lo, hi := max(bar.From, from), min(bar.To, now)
 			bar.Down = overlap(down, lo, hi)
-			bar.Limited = max(overlap(limited, lo, hi)-bar.Down, 0)
+			bar.Limited = overlap(affected, lo, hi) - bar.Down // limited, but not down at the same time
 			switch {
 			case bar.Down > 0:
 				bar.State = PubCrit
