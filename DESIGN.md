@@ -849,7 +849,9 @@ run automatically on start), plus:
   separate series (migration 3 moved older series; before, such checks shared one series)
 - `samples(series_id, ts, value, PRIMARY KEY(series_id, ts)) WITHOUT ROWID` – raw, default 2 days
 - `rollups(series_id, res, ts, min, max, avg, cnt, PRIMARY KEY(series_id,res,ts)) WITHOUT ROWID` – res 300 (default 35 days) and 3600 (default 400 days)
-- `alerts(id PK, device_id, device_name, check_key, check_name, severity, message, started, ended, acked_by, acked_at, ack_until, ack_note)` (`ack_until`/`ack_note`: migration 2)
+- `alerts(id PK, device_id, device_name, check_key, check_name, severity, message, started, ended, acked_by, acked_at, ack_until, ack_note, crit_from, crit_to, crit_message)` (`ack_until`/`ack_note`: migration 2).
+  `severity`/`message` are the current state, of an ended alert the last one; `crit_*` keep from when to when and with
+  which message it was critical (`Alert.SetState`, `Worst`, `CritSpan`), because a critical alert often ends as a warning
 - `statuses(device_id PK, data TEXT)` – persisted DeviceStatus JSON
 - `api_tokens(id PK, name, token_hash UNIQUE, prefix, created, last_used)`
 - `agent_tokens(device_id PK, token_hash UNIQUE, created)`
@@ -1349,7 +1351,7 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
 - Alerts table (`alertsTable`, also in the device tab and on the check page): the look of the dashboard table. Offen and
   Quittiert load every alert, grouped Offline, Kritisch, Warnung, newest first within a group; the history is grouped
   by the day an alert began, with period and duration, in pages of 100 (`pagedList`; "Zum Datum" jumps to a day, the
-  address keeps the page, only the first page refreshes itself). On the
+  address keeps the page, only the first page refreshes itself). An ended alert is shown as it was at its worst. On the
   alerts page the list scrolls inside the table, on narrow screens the page does.
 - Retention of events (default 180 days, 7 to 3650) and ended alerts (400 days, 90 to 3650: the status page and the
   monthly report need them) is set under Einstellungen → Allgemein and applied hourly (`Core.prune`).
@@ -1359,7 +1361,7 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
 - Reports `/reports` (`GET /api/report?from=&to=`, unix seconds, default the last 30 days, at most 400 days; also
   `GET /api/v1/report` for API tokens; `core.Report`): from the alerts in the period – availability per device
   = share of its covered time (from its creation) without a reach alert, outages (count, total, longest), alerts,
-  problem time (union of the other checks' alerts) and per check alerts, crit/warn time (by the alert's severity)
+  problem time (union of the other checks' alerts) and per check alerts, crit/warn time (`Alert.CritSpan` is critical, the rest of the alert a warning)
   and longest alert; devices least available first, totals weighted by covered time. Maintenance raises no
   alerts and counts as available. Periods: 7 days, 30 days, this month, last month, custom days (`?p=…&from=&to=`).
   "Drucken / PDF" prints a clean report (print CSS: no navigation, details of every device with problems).

@@ -148,11 +148,10 @@ func (c *Core) Report(ctx context.Context, from, to int64) (Report, error) {
 			}
 			rc.Alerts++
 			rc.Longest = max(rc.Longest, dur)
-			if a.Severity == model.StateCrit {
-				rc.Crit += dur
-			} else {
-				rc.Warn += dur
-			}
+			critFrom, critTo := a.CritSpan(end)
+			crit := max(0, min(critTo, s.to)-max(critFrom, s.from))
+			rc.Crit += crit
+			rc.Warn += dur - crit
 		}
 		rd.Downtime = unionLen(down)
 		rd.ProblemTime = unionLen(problems)

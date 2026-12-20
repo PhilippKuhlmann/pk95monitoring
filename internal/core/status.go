@@ -392,8 +392,8 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 				// with a notification delay the alert is shown at once, but notified only when
 				// it is still open after the delay (releaseHeld)
 				a := model.Alert{DeviceID: d.ID, DeviceName: name, CheckKey: cs.Key, CheckName: cs.Name,
-					Severity: cs.State, Message: body, Started: now, Held: c.Settings().General.NotifyDelayMin > 0,
-					Metrics: rt.detail[cs.Key].metrics}
+					Started: now, Held: c.Settings().General.NotifyDelayMin > 0, Metrics: rt.detail[cs.Key].metrics}
+				a.SetState(cs.State, body, now)
 				id, err := c.St.OpenAlert(a)
 				if err != nil {
 					log.Printf("open alert: %v", err)
@@ -435,11 +435,14 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 				}
 				escalate = true
 			}
-			if err := c.St.UpdateAlert(oa.a.ID, cs.State, body, rt.detail[cs.Key].metrics); err != nil {
+			next := oa.a
+			next.SetState(cs.State, body, now)
+			next.Metrics = rt.detail[cs.Key].metrics
+			if err := c.St.UpdateAlert(next); err != nil {
 				log.Printf("update alert: %v", err)
 				continue
 			}
-			oa.a.Severity, oa.a.Message, oa.a.Metrics = cs.State, body, rt.detail[cs.Key].metrics
+			oa.a = next
 			if escalate {
 				oa.reported = now
 				if err := c.noteCounters(oa, rt.errs[cs.Key]); err != nil {

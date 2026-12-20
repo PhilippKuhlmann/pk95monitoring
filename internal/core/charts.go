@@ -68,7 +68,7 @@ func alertJobs(a model.Alert, now int64) []chartJob {
 		end = now
 	}
 	base := chartJob{device: a.DeviceID, check: a.CheckKey, checkName: a.CheckName, to: now,
-		spans: []chart.Span{{From: a.Started, To: end, Crit: a.Severity == model.StateCrit}}}
+		spans: alertSpans(a, end)}
 	if len(a.Metrics) == 0 {
 		return []chartJob{base}
 	}
@@ -81,6 +81,22 @@ func alertJobs(a model.Alert, now int64) []chartJob {
 		}
 	}
 	return out
+}
+
+// alertSpans marks an alert until end: the time it was critical, and the rest as a warning.
+func alertSpans(a model.Alert, end int64) []chart.Span {
+	from, to := a.CritSpan(end)
+	if from == 0 {
+		return []chart.Span{{From: a.Started, To: end}}
+	}
+	var out []chart.Span
+	if a.Started < from {
+		out = append(out, chart.Span{From: a.Started, To: from})
+	}
+	if to < end {
+		out = append(out, chart.Span{From: to, To: end})
+	}
+	return append(out, chart.Span{From: from, To: to, Crit: true})
 }
 
 // alertPictures returns the charts of an alert for notify.Message.Pictures. Caller holds c.mu.
@@ -109,7 +125,7 @@ func (c *Core) digestPictures(alerts []model.Alert, from, to int64) func() notif
 	index := map[string]int{}
 	rank := map[string]int{}
 	for _, a := range alerts {
-		r := model.Rank(a.Severity)
+		r := model.Rank(a.Worst())
 		if a.Ended == 0 {
 			r += 100
 		}

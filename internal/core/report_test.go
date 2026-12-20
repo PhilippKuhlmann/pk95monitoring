@@ -33,6 +33,21 @@ func TestReport(t *testing.T) {
 	add(web, "disk:/", "Festplatte /", model.StateWarn, 3*h, 5*h)   // problems 3–5 h …
 	add(web, "cpu", "CPU", model.StateCrit, 4*h, 6*h)               // … and 4–6 h: 3 h together
 	add(web, "cpu", "CPU", model.StateCrit, -5*h, -4*h)             // before the period
+	// a warning from 7 h, critical from 7:30 to 8 h, a warning again until 8:30
+	worse := model.Alert{DeviceID: web, DeviceName: web, CheckKey: "mem", CheckName: "RAM", Severity: model.StateWarn, Started: t0 + 7*h}
+	worse.ID, _ = e.st.OpenAlert(worse)
+	for _, x := range []struct {
+		state string
+		at    int64
+	}{{model.StateCrit, 7*h + h/2}, {model.StateWarn, 8 * h}} {
+		worse.SetState(x.state, "", t0+x.at)
+		if err := e.st.UpdateAlert(worse); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.st.CloseAlert(worse.ID, t0+8*h+h/2); err != nil {
+		t.Fatal(err)
+	}
 	e.clk.Add(10 * time.Hour)
 
 	r, err := e.c.Report(context.Background(), t0-5*h, t0+20*h) // starts before the devices, ends after now
@@ -43,19 +58,20 @@ func TestReport(t *testing.T) {
 		t.Fatalf("report %+v", r)
 	}
 	d := r.Devices[0] // least available first
-	if d.ID != web || d.Covered != 10*h || d.Downtime != 2*h || d.Outages != 2 || d.Longest != h || d.Alerts != 4 || d.ProblemTime != 3*h {
+	if d.ID != web || d.Covered != 10*h || d.Downtime != 2*h || d.Outages != 2 || d.Longest != h || d.Alerts != 5 || d.ProblemTime != 4*h+h/2 {
 		t.Fatalf("web01 %+v", d)
 	}
 	if math.Abs(d.Availability-80) > 1e-9 {
 		t.Fatalf("availability %v", d.Availability)
 	}
-	if len(d.Checks) != 2 || d.Checks[0].Key != "cpu" || d.Checks[0].Crit != 2*h || d.Checks[1].Key != "disk:/" || d.Checks[1].Warn != 2*h || d.Checks[1].Longest != 2*h {
+	if len(d.Checks) != 3 || d.Checks[0].Key != "cpu" || d.Checks[0].Crit != 2*h || d.Checks[2].Key != "disk:/" || d.Checks[2].Warn != 2*h || d.Checks[2].Longest != 2*h ||
+		d.Checks[1].Key != "mem" || d.Checks[1].Crit != h/2 || d.Checks[1].Warn != h {
 		t.Fatalf("checks %+v", d.Checks)
 	}
 	if db := r.Devices[1]; db.Availability != 100 || db.Alerts != 0 || len(db.Checks) != 0 {
 		t.Fatalf("db01 %+v", db)
 	}
-	if r.Availability == nil || math.Abs(*r.Availability-90) > 1e-9 || r.Outages != 2 || r.Downtime != 2*h || r.Alerts != 4 {
+	if r.Availability == nil || math.Abs(*r.Availability-90) > 1e-9 || r.Outages != 2 || r.Downtime != 2*h || r.Alerts != 5 {
 		t.Fatalf("totals %+v", r)
 	}
 

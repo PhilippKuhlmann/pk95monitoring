@@ -828,7 +828,7 @@ type Alert struct {
 	DeviceName string `json:"device_name"`
 	CheckKey   string `json:"check_key"`
 	CheckName  string `json:"check_name"`
-	Severity   string `json:"severity"` // warn or crit (the worst state seen while open)
+	Severity   string `json:"severity"` // warn or crit: the current state, of an ended alert the last one (see Worst)
 	Message    string `json:"message"`
 	Started    int64  `json:"started"`
 	Ended      int64  `json:"ended,omitempty"` // 0 = still active
@@ -841,6 +841,11 @@ type Alert struct {
 	// Held: nobody was notified yet – the notification waits for the notification delay and
 	// is dropped when the alert ends before.
 	Held bool `json:"held,omitempty"`
+	// CritFrom and CritTo are the first and the last time the alert was critical (0 = never, and 0 =
+	// still critical or critical until it ended); CritMessage is its last message as critical.
+	CritFrom    int64  `json:"crit_from,omitempty"`
+	CritTo      int64  `json:"crit_to,omitempty"`
+	CritMessage string `json:"crit_message,omitempty"`
 	// Metrics broke their threshold when the alert got its severity (charts in the
 	// notifications); empty for a state reported by the collector.
 	Metrics []AlertMetric `json:"-"`
@@ -848,6 +853,49 @@ type Alert struct {
 	// reported or acknowledged: a higher value reports the alert again. nil = not known (an
 	// alert from before this field).
 	Counters map[string]float64 `json:"-"`
+}
+
+// SetState changes severity and message at time at and keeps since when and how it was critical.
+func (a *Alert) SetState(severity, message string, at int64) {
+	switch {
+	case severity == StateCrit:
+		if a.CritFrom == 0 {
+			a.CritFrom = at
+		}
+		a.CritTo, a.CritMessage = 0, message
+	case a.Severity == StateCrit:
+		a.CritTo = at
+	}
+	a.Severity, a.Message = severity, message
+}
+
+// Worst is the worst state the alert has had: most alerts get better before they end, a critical
+// one often ends as a warning.
+func (a Alert) Worst() string {
+	if a.CritFrom > 0 {
+		return StateCrit
+	}
+	return a.Severity
+}
+
+// WorstMessage is the message that belongs to Worst.
+func (a Alert) WorstMessage() string {
+	if a.CritFrom > 0 {
+		return a.CritMessage
+	}
+	return a.Message
+}
+
+// CritSpan is the part of the alert from the first to the last time it was critical (0, 0 = never);
+// end is the end of the alert, for an open one now.
+func (a Alert) CritSpan(end int64) (from, to int64) {
+	if a.CritFrom == 0 {
+		return 0, 0
+	}
+	if a.CritTo > 0 {
+		end = a.CritTo
+	}
+	return a.CritFrom, max(end, a.CritFrom)
 }
 
 // AlertMetric is a metric that raised an alert, with the threshold of that time.

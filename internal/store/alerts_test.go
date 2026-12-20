@@ -19,7 +19,9 @@ func TestAlertLifecycle(t *testing.T) {
 	}
 	limit := 95.0
 	metrics := []model.AlertMetric{{Name: "disk.usage", Instance: "/", Unit: "%", Crit: &limit}}
-	if err := s.UpdateAlert(id, model.StateCrit, "Festplatte / 97 % ≥ 95 %", metrics); err != nil {
+	a.ID, a.Metrics = id, metrics
+	a.SetState(model.StateCrit, "Festplatte / 97 % ≥ 95 %", 1050)
+	if err := s.UpdateAlert(a); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.AckAlert(id, "admin", 1100, 0, ""); err != nil {
@@ -30,10 +32,15 @@ func TestAlertLifecycle(t *testing.T) {
 		t.Fatalf("ActiveAlerts = %v %v", active, err)
 	}
 	want := a
-	want.Metrics = metrics
-	want.ID, want.Severity, want.Message, want.AckedBy, want.AckedAt = id, model.StateCrit, "Festplatte / 97 % ≥ 95 %", "admin", 1100
+	want.Severity, want.Message, want.AckedBy, want.AckedAt = model.StateCrit, "Festplatte / 97 % ≥ 95 %", "admin", 1100
+	want.CritFrom, want.CritMessage = 1050, want.Message
 	if !reflect.DeepEqual(active[0], want) {
 		t.Fatalf("alert = %+v\nwant  %+v", active[0], want)
+	}
+	// back to a warning before the end: the worst state stays known
+	a.SetState(model.StateWarn, "Festplatte / 90 % ≥ 85 %", 1150)
+	if err := s.UpdateAlert(a); err != nil {
+		t.Fatal(err)
 	}
 	if err := s.CloseAlert(id, 1200); err != nil {
 		t.Fatal(err)
@@ -48,7 +55,10 @@ func TestAlertLifecycle(t *testing.T) {
 	if len(all) != 1 || all[0].Ended != 1200 {
 		t.Fatalf("closed alert = %+v", all)
 	}
-	for _, err := range []error{s.UpdateAlert(999, "crit", "", nil), s.AckAlert(999, "x", 1, 0, "")} {
+	if got := all[0]; got.Severity != model.StateWarn || got.Worst() != model.StateCrit || got.WorstMessage() != "Festplatte / 97 % ≥ 95 %" || got.CritFrom != 1050 || got.CritTo != 1150 {
+		t.Fatalf("worst state = %+v", got)
+	}
+	for _, err := range []error{s.UpdateAlert(model.Alert{ID: 999, Severity: "crit"}), s.AckAlert(999, "x", 1, 0, "")} {
 		if !errors.Is(err, ErrNotFound) {
 			t.Errorf("unknown alert: %v", err)
 		}

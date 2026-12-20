@@ -185,7 +185,7 @@ func New(st *store.Store, opt Options) (*Core, error) {
 			_ = st.CloseAlert(a.ID, 0)
 			continue
 		}
-		c.open[k] = &openAlert{a: a, notified: a.Started, reported: a.Started, peak: a.Severity}
+		c.open[k] = &openAlert{a: a, notified: a.Started, reported: a.Started, peak: a.Worst()}
 	}
 	// Before the first report or poll: without the growth rates the open forecast alerts would be
 	// resolved and raised again after every restart.
