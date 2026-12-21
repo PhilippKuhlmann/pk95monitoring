@@ -2188,17 +2188,21 @@ PAGES["/devices/:id"] = async (el, token) => {
     // a parent shows the worst state of itself and its attached agents (as in the device list)
     if (s !== "disabled" && s !== "maintenance") for (const a of att) { const x = devState({ ...a.device, state: a.status.state }); if (RANK[x] > RANK[s] && STATES[x]) s = x; }
     const ag = dv.agent || {};
-    // attached devices: one device – the sources next to the name, each with a link to its settings
-    const srcs = att.map((a) => `${esc(SRC_LABELS[a.device.type] || TYPE_LABELS[a.device.type] || a.device.type)} <a href="/devices/${enc(a.device.id)}" data-go title="Details und Einstellungen">${esc(a.device.name)}</a>${a.device.agent && a.device.agent.version ? ` <span class="mono">${esc(a.device.agent.version)}</span>` : ""}`);
-    const sub = [
-      `<span class="flex" style="gap:6px;display:inline-flex">${icon(TYPE_ICONS[dv.type] || "box", "sm")}${esc(TYPE_LABELS[dv.type] || dv.type)}</span>`,
-      dv.host ? `<span class="mono">${esc(dv.host)}</span>` : "",
-      dv.group ? esc(dv.group) : "",
-      dv.type === "agent" && ag.platform ? esc([ag.platform, ag.platform_version].filter(Boolean).join(" ")) : "",
-      `letzter Kontakt <span title="${esc(fmtTime(st.last_poll, true))}">${esc(fmtAgo(st.last_poll))}</span>`,
-      ...srcs,
-      (data.windows || []).length ? `<a href="/maintenance" data-go title="${esc(data.windows.map((w) => w.name + ": " + w.schedule).join("\n"))}">${icon("wrench", "ic-inline")}${data.windows.length === 1 ? esc(data.windows[0].name) : `${data.windows.length} Wartungsfenster`}${data.windows[0].next ? `, nächstes ${esc(fmtTime(data.windows[0].next))}` : ""}</a>` : "",
-    ].filter(Boolean).join(" · ");
+    // the facts under the name: one item each, with an icon and a label for screen readers; an
+    // item wraps as a whole, never in the middle
+    const mi = (ic, label, html, tip = label) => `<li title="${esc(tip)}">${icon(ic)}<span class="sr-only">${esc(label)}: </span><span>${html}</span></li>`;
+    const os = dv.type === "agent" && ag.platform ? [ag.platform, ag.platform_version].filter(Boolean).join(" ") : "";
+    const wins = data.windows || [];
+    const sub = `<ul class="dev-meta">${[
+      mi(TYPE_ICONS[dv.type] || "box", "Typ", esc(TYPE_LABELS[dv.type] || dv.type)),
+      dv.host ? mi("globe", "Adresse", `<span class="mono">${esc(dv.host)}</span>`) : "",
+      dv.group ? mi("folder", "Gruppe", esc(dv.group)) : "",
+      os ? mi(/windows/i.test(os) ? "desktop" : "terminal", "Betriebssystem", esc(os)) : "",
+      mi("clock", "Letzter Kontakt", st.last_poll ? `Kontakt ${esc(fmtAgo(st.last_poll))}` : "noch kein Kontakt", st.last_poll ? `Letzter Kontakt ${fmtTime(st.last_poll, true)}` : "Letzter Kontakt"),
+      // attached devices: one device – the sources next to the name, each with a link to its settings
+      ...att.map((a) => mi("link", "Angehängt", `${esc(SRC_LABELS[a.device.type] || TYPE_LABELS[a.device.type] || a.device.type)} <a href="/devices/${enc(a.device.id)}" data-go title="Details und Einstellungen">${esc(a.device.name)}</a>${a.device.agent && a.device.agent.version ? ` <span class="mono">${esc(a.device.agent.version)}</span>` : ""}`)),
+      wins.length ? mi("wrench", "Wartungsfenster", `<a href="/maintenance" data-go>${wins.length === 1 ? esc(wins[0].name) : `${wins.length} Wartungsfenster`}</a>${wins[0].next ? ` <span class="dm-next">nächstes ${esc(fmtTime(wins[0].next))}</span>` : ""}`, wins.map((w) => w.name + ": " + w.schedule).join("\n")) : "",
+    ].join("")}</ul>`;
     const mt = dv.maintenance && dv.maintenance.until > nowSec();
     let notes = "";
     if (par) notes += callout("", `Gehört zu ${par.name}`, `${dv.type === "agent" ? "Dieser Agent" : "Dieses Gerät"} ergänzt <a href="/devices/${enc(par.id)}" data-go>${esc(par.name)}</a>${dv.node ? ` als Host <b>${esc(dv.node)}</b>` : ""}. Seine Checks stehen dort in der Liste wie die eigenen von ${esc(par.name)}; Werte, Schwellwerte und Regeln bleiben hier, Alarme heißen „${esc(attLabel(dv, par) ? `${par.name} / ${attLabel(dv, par)}` : par.name)}“.`,
