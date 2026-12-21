@@ -7962,6 +7962,8 @@ async function updatePanel(box, alive) {
     let phase = "";
     if (restarting) phase = callout("", "Der Server startet neu …", "Die Seite lädt in der neuen Version, sobald er wieder antwortet.");
     else if (i.phase === "requested") phase = callout("", `Update auf ${esc(i.phase_tag)} angefordert`, "Wartet auf den Update-Helfer des Docker-Hosts – das dauert nur Sekunden. Passiert nichts, läuft der Helfer nicht (systemctl status pk95mon-update-pk95monitoring.path).");
+    // the new version already answers while the helper still waits for its health check
+    else if (i.phase === "running" && i.phase_tag === "v" + i.current) phase = callout("", `Version ${esc(i.current)} ist gestartet`, "Der Update-Helfer prüft noch, ob sie stabil läuft – das dauert meist unter einer Minute.");
     else if (i.phase === "running") phase = callout("", `Update auf ${esc(i.phase_tag)} läuft`, "Der Helfer lädt bzw. baut die neue Version. Danach startet der Server neu; die Seite lädt dann von selbst.");
     else if (i.phase === "failed") phase = callout("red", `Update auf ${esc(i.phase_tag)} fehlgeschlagen`, `Es läuft weiterhin ${esc(i.current)}.${i.log ? `<pre class="upd-log">${esc(i.log)}</pre>` : ""}`);
     box.innerHTML = `<div class="panel"><div class="panel-head"><div class="panel-title">Aktualisierung</div></div>
@@ -7970,7 +7972,7 @@ async function updatePanel(box, alive) {
         <tr><td>Neueste Version</td><td>${i.latest ? `${esc(i.latest)} ${i.available ? pill("neu", "green", true) : pill("aktuell")}${i.published ? ` <span class="muted small">vom ${esc(fmtTime(i.published, true))}</span>` : ""}${/^https:\/\//.test(i.url || "") ? ` · <a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Versionshinweise</a>` : ""}` : '<span class="muted">noch nicht nachgesehen</span>'}</td></tr>
         <tr><td>Zuletzt nachgesehen</td><td>${i.checked ? esc(fmtTime(i.checked, true)) : "—"}${i.error ? `<div class="bad small">${esc(i.error)}</div>` : ""}</td></tr>
         <tr><td>Update-Helfer</td><td>${i.helper ? `${pill("eingerichtet", "green", true)} <span class="muted small">${i.helper_mode === "update.sh" ? "mit update.sh (baut aus dem Repository)" : "mit docker compose pull"}</span>` : pill("nicht eingerichtet")}</td></tr>
-        <tr><td>Automatisch</td><td>${i.auto.enabled ? `${pill("ein", "green", true)} <span class="muted small">nächstes Mal ${esc(fmtTime(i.auto.next, true))}</span>` : pill("aus")} <button class="btn gray sm" type="button" data-upd-auto ${i.helper || i.auto.enabled ? "" : "disabled"}>${i.auto.enabled ? "ändern" : "einrichten"}</button>${i.helper || i.auto.enabled ? "" : ' <span class="muted small">braucht den Update-Helfer</span>'}</td></tr>
+        <tr><td>Automatisch</td><td>${i.auto.enabled ? `${pill("ein", "green", true)} <span class="muted small">nächstes Mal ${esc(fmtTime(i.auto.next, true))}</span>` : pill("aus")}${i.helper || i.auto.enabled ? "" : ' <span class="muted small">braucht den Update-Helfer</span>'}</td></tr>
       </table>
       ${phase}
       ${i.auto.note ? callout("yellow", "Letztes automatisches Update nicht ausgeführt", esc(i.auto.note)) : ""}
@@ -7978,6 +7980,7 @@ async function updatePanel(box, alive) {
       <div class="flex mt">
         ${i.available ? `<button class="btn" type="button" data-upd-install ${i.can_install && !restarting ? "" : "disabled"}>${icon("download")} Version ${esc(i.latest)} installieren</button>` : ""}
         <button class="btn gray" type="button" data-upd-check ${busy || restarting ? "disabled" : ""}>${icon("refresh")} Nach Updates suchen</button>
+        <button class="btn gray" type="button" data-upd-auto ${i.helper || i.auto.enabled ? "" : "disabled"}>${icon("clock")} Automatische Updates ${i.auto.enabled ? "ändern" : "einrichten"}</button>
         ${i.available && !i.can_install && i.reason && !busy ? `<span class="muted small">${esc(i.reason)}</span>` : ""}
       </div>
       <div class="mt">${field({ name: "auto_check", label: "Alle 12 Stunden nach neuen Versionen sehen", type: "checkbox", value: i.auto_check, wide: true, hint: "Eine neue Version erscheint als Ereignis. Dabei geht nur die Versionsnummer an GitHub." })}</div>
