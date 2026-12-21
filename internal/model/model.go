@@ -100,6 +100,10 @@ type Device struct {
 	// Removable marks checks of removable media (USB disks, removable datastores) and says
 	// what their absence means (see AbsentMode).
 	Removable []RemovableRule `json:"removable,omitempty"`
+	// Impact marks checks as business-critical or not, apart from the default by kind (see
+	// Critical): only the critical time of business-critical checks counts against the
+	// availability in reports.
+	Impact []ImpactRule `json:"impact,omitempty"`
 	// Maintenance mutes alerts until the given time.
 	Maintenance *Maintenance `json:"maintenance,omitempty"`
 
@@ -161,6 +165,7 @@ func (d Device) Clone() Device {
 	d.Thresholds = slices.Clone(d.Thresholds) // Warn/Crit pointers are never mutated in place
 	d.Rules = slices.Clone(d.Rules)
 	d.Removable = slices.Clone(d.Removable)
+	d.Impact = slices.Clone(d.Impact)
 	return d
 }
 
@@ -254,6 +259,76 @@ func normAbsent(m string) string {
 		return m
 	}
 	return AbsentOK
+}
+
+// Business impact of a check (ImpactRule.Impact).
+const (
+	ImpactHigh = "high" // business-critical: its critical time is an impairment in reports
+	ImpactLow  = "low"  // not business-critical: shown in reports as a note only
+)
+
+// ImpactRule says whether the checks matching Match (key or pattern, as CheckRule) are
+// business-critical.
+type ImpactRule struct {
+	Match  string `json:"match"`
+	Impact string `json:"impact"` // ImpactHigh or ImpactLow
+}
+
+// criticalKinds are the checks that are business-critical by default: what people notice
+// at work when it is critical – reachability, services, databases servers, VMs and
+// containers, links, internet and VPN. Resources (disks, memory), updates, backups,
+// certificates, hardware sensors and the virus scanner warn ahead and are not.
+var criticalKinds = []string{"reach", "if:*", "svc:*", "services", "systemd", "ad:dc", "ad:sysvol", "ad:services", "ad:time",
+	"mssql:*", "hv:host", "hv:vm:*", "docker", "docker:ct:*", "pve:cluster", "pve:node:*", "pve:vm:*", "pve:ct:*", "pve:ha",
+	"pve:ceph", "rf:vol:*", "unifi:wan:*", "unifi:dev:*", "opn:gw:*", "opn:ipsec:*", "opn:wg:*", "opn:svc:*", "m365:health",
+	"snmp:if:*", "snmp:raid:*", "net:*"}
+
+// uncriticalKinds are exceptions within criticalKinds: SQL Server databases are critical
+// mostly for their backup age, agent jobs run at night.
+var uncriticalKinds = []string{"mssql:db:*", "mssql:job:*"}
+
+// DefaultCritical reports whether a check is business-critical by its kind; network checks of
+// certificates and domains (expiry ahead) are not.
+func (d Device) DefaultCritical(key string) bool {
+	for _, p := range uncriticalKinds {
+		if GlobMatch(p, key) {
+			return false
+		}
+	}
+	if id, ok := strings.CutPrefix(key, "net:"); ok {
+		for _, n := range d.Checks {
+			if n.ID == id {
+				return n.Type != NetTLS && n.Type != NetDomain
+			}
+		}
+	}
+	for _, p := range criticalKinds {
+		if GlobMatch(p, key) {
+			return true
+		}
+	}
+	return false
+}
+
+// Critical reports whether a check is business-critical: a rule decides like in CheckMode
+// (exact before the longest pattern), else the kind (DefaultCritical). Reachability always is.
+func (d Device) Critical(key string) bool {
+	if key == ReachKey {
+		return true
+	}
+	impact, best := "", -1
+	for _, r := range d.Impact {
+		if r.Match == key {
+			return r.Impact != ImpactLow
+		}
+		if strings.Contains(r.Match, "*") && len(r.Match) >= best && GlobMatch(r.Match, key) {
+			impact, best = r.Impact, len(r.Match)
+		}
+	}
+	if best >= 0 {
+		return impact != ImpactLow
+	}
+	return d.DefaultCritical(key)
 }
 
 // HasRule reports whether a rule decides the mode of a check key (exact or pattern).

@@ -212,3 +212,30 @@ func validateRemovable(list []model.RemovableRule, errs map[string]string) {
 		}
 	}
 }
+
+// validateImpact checks the business-impact rules of a device (key or pattern, high or low).
+func validateImpact(list []model.ImpactRule, errs map[string]string) {
+	if len(list) > maxRules {
+		errs["impact"] = fmt.Sprintf("Höchstens %d Einstufungen pro Gerät.", maxRules)
+	}
+	seen := map[string]bool{}
+	for i := range list {
+		r := &list[i]
+		key := func(f string) string { return fmt.Sprintf("impact.%d.%s", i, f) }
+		r.Match = strings.TrimSpace(r.Match)
+		switch {
+		case r.Match == "" || r.Match == reachKey:
+			errs[key("match")] = "Check oder Muster angeben."
+		case len([]rune(r.Match)) > maxRuleMatch:
+			errs[key("match")] = fmt.Sprintf("Höchstens %d Zeichen.", maxRuleMatch)
+		case strings.ContainsAny(r.Match, "\n\r\t"):
+			errs[key("match")] = "Keine Zeilenumbrüche oder Tabulatoren."
+		case seen[r.Match]:
+			errs[key("match")] = "Doppelt."
+		}
+		seen[r.Match] = true
+		if r.Impact != model.ImpactHigh && r.Impact != model.ImpactLow {
+			errs[key("impact")] = "Betriebskritisch oder nicht betriebskritisch auswählen."
+		}
+	}
+}

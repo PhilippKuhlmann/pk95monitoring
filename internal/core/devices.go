@@ -380,6 +380,7 @@ func (c *Core) validateDevice(d *model.Device, old *model.Device) map[string]str
 	}
 	validateRules(d.Rules, errs)
 	validateRemovable(d.Removable, errs)
+	validateImpact(d.Impact, errs)
 	c.validateParent(d, old, errs)
 	return errs
 }

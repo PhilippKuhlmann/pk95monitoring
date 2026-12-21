@@ -91,7 +91,7 @@ func (c *Core) ReportMessage(ctx context.Context, month time.Time) (notify.Messa
 	devs := rep.Devices
 	var withOutages, belowCrit int
 	for _, d := range devs {
-		if d.Outages > 0 {
+		if d.Outages > 0 || d.Impairments > 0 {
 			withOutages++
 		}
 		if d.Availability < 99 {
@@ -100,7 +100,7 @@ func (c *Core) ReportMessage(ctx context.Context, month time.Time) (notify.Messa
 	}
 	last := to.AddDate(0, 0, -1)
 	d := &notify.Details{Status: "ok", Link: fmt.Sprintf("/reports?p=custom&from=%s&to=%s", from.Format("2006-01-02"), last.Format("2006-01-02")),
-		RowsTitle: "Geräte mit Ausfällen oder Alarmen", CountWords: [3]string{"ohne Ausfall", "mit Ausfällen", "unter 99 %"}}
+		RowsTitle: "Geräte mit Ausfällen, Beeinträchtigungen oder Hinweisen", CountWords: [3]string{"ohne Ausfall", "mit Ausfällen oder Beeinträchtigungen", "unter 99 %"}}
 	switch {
 	case belowCrit > 0:
 		d.Status = "error"
@@ -116,7 +116,8 @@ func (c *Core) ReportMessage(ctx context.Context, month time.Time) (notify.Messa
 		{Label: "Verfügbarkeit", Value: avail + " über alle Geräte"},
 		{Label: "Geräte", Value: strconv.Itoa(len(devs))},
 		{Label: "Ausfälle", Value: fmt.Sprintf("%d (zusammen %s)", rep.Outages, durText(rep.Downtime))},
-		{Label: "Alarme", Value: strconv.Itoa(rep.Alerts)},
+		{Label: "Beeinträchtigungen", Value: fmt.Sprintf("%d (zusammen %s)", rep.Impairments, durText(rep.Impaired))},
+		{Label: "Hinweise", Value: strconv.Itoa(rep.Notes) + " (Warnungen, nicht betriebskritische Checks – ohne Einfluss)"},
 	}
 	quiet := 0
 	for _, dv := range devs {
@@ -128,30 +129,26 @@ func (c *Core) ReportMessage(ctx context.Context, month time.Time) (notify.Messa
 		switch {
 		case dv.Availability < 99:
 			st = "error"
-		case dv.Outages > 0:
+		case dv.Outages > 0 || dv.Impairments > 0:
 			st = "warning"
 		}
 		info := []string{"Verfügbarkeit " + pctText(dv.Availability)}
 		if dv.Outages > 0 {
 			info = append(info, fmt.Sprintf("%d %s, zusammen %s, längster %s", dv.Outages, plural1(dv.Outages, "Ausfall", "Ausfälle"), durText(dv.Downtime), durText(dv.Longest)))
 		}
-		if dv.Alerts > 0 {
-			line := fmt.Sprintf("%d %s", dv.Alerts, plural1(dv.Alerts, "Alarm", "Alarme"))
-			if dv.ProblemTime > 0 {
-				line += ", Problemzeit " + durText(dv.ProblemTime)
+		var impaired, notes []ReportCheck
+		for _, ck := range dv.Checks {
+			if ck.Critical && ck.Crit > 0 {
+				impaired = append(impaired, ck)
+			} else {
+				notes = append(notes, ck)
 			}
-			if len(dv.Checks) > 0 {
-				names := make([]string, 0, 4)
-				for i, ck := range dv.Checks {
-					if i == 3 {
-						names = append(names, "…")
-						break
-					}
-					names = append(names, ck.Name)
-				}
-				line += " (" + strings.Join(names, ", ") + ")"
-			}
-			info = append(info, line)
+		}
+		if dv.Impairments > 0 {
+			info = append(info, fmt.Sprintf("%d %s, zusammen %s (%s)", dv.Impairments, plural1(dv.Impairments, "Beeinträchtigung", "Beeinträchtigungen"), durText(dv.Impaired), checkNames(impaired)))
+		}
+		if dv.Notes > 0 {
+			info = append(info, fmt.Sprintf("%d %s (%s)", dv.Notes, plural1(dv.Notes, "Hinweis", "Hinweise"), checkNames(notes)))
 		}
 		d.Rows = append(d.Rows, notify.Row{Kind: typeLabel(dv.Type), ID: dv.Name, Status: st, Info: strings.Join(info, " · ")})
 	}
@@ -167,7 +164,7 @@ func (c *Core) ReportMessage(ctx context.Context, month time.Time) (notify.Messa
 	if quiet > 0 && len(d.Rows) > 0 {
 		body += fmt.Sprintf(" %d %s ohne Ausfall und ohne Alarm.", quiet, plural1(quiet, "weiteres Gerät lief", "weitere Geräte liefen"))
 	}
-	d.Note = "Die vollständige Liste aller Geräte hängt als CSV-Datei an."
+	d.Note = "Verfügbarkeit: erreichbar und kein betriebskritischer Check kritisch. Warnungen und nicht betriebskritische Checks sind Hinweise ohne Einfluss. Die vollständige Liste aller Geräte hängt als CSV-Datei an."
 	m := c.message("info", "Monatsbericht", "Verfügbarkeitsbericht "+MonthLabel(month), body, d)
 	m.Attachments = []notify.Attachment{{Name: "verfuegbarkeit-" + month.Format("2006-01") + ".csv", ContentType: "text/csv; charset=utf-8", Data: reportCSV(rep)}}
 	return m, nil
@@ -188,11 +185,11 @@ func reportCSV(rep Report) []byte {
 	b.WriteString("\ufeff") // BOM: spreadsheets open UTF-8 correctly
 	w := csv.NewWriter(&b)
 	w.Comma = ';'
-	_ = w.Write([]string{"Gerät", "Typ", "Gruppe", "Verfügbarkeit %", "Ausfälle", "Ausfallzeit (Min.)", "Längster Ausfall (Min.)", "Alarme", "Problemzeit (Min.)"})
+	_ = w.Write([]string{"Gerät", "Typ", "Gruppe", "Verfügbarkeit %", "Ausfälle", "Ausfallzeit (Min.)", "Längster Ausfall (Min.)", "Beeinträchtigungen", "Beeinträchtigt (Min.)", "Hinweise", "Alarme", "Problemzeit (Min.)"})
 	minutes := func(s int64) string { return strconv.FormatInt((s+30)/60, 10) }
 	for _, d := range rep.Devices {
 		_ = w.Write([]string{csvCell(d.Name), typeLabel(d.Type), csvCell(d.Group), strings.Replace(strconv.FormatFloat(d.Availability, 'f', 3, 64), ".", ",", 1),
-			strconv.Itoa(d.Outages), minutes(d.Downtime), minutes(d.Longest), strconv.Itoa(d.Alerts), minutes(d.ProblemTime)})
+			strconv.Itoa(d.Outages), minutes(d.Downtime), minutes(d.Longest), strconv.Itoa(d.Impairments), minutes(d.Impaired), strconv.Itoa(d.Notes), strconv.Itoa(d.Alerts), minutes(d.ProblemTime)})
 	}
 	w.Flush()
 	return b.Bytes()
@@ -290,4 +287,17 @@ func plural1(n int, one, many string) string {
 		return one
 	}
 	return many
+}
+
+// checkNames lists the first three check names, "…" for more.
+func checkNames(list []ReportCheck) string {
+	names := make([]string, 0, 4)
+	for i, ck := range list {
+		if i == 3 {
+			names = append(names, "…")
+			break
+		}
+		names = append(names, ck.Name)
+	}
+	return strings.Join(names, ", ")
 }

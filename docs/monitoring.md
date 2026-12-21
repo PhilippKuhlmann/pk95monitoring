@@ -63,6 +63,27 @@ weiter wie zuvor.
   muss), „Wechseldatenträger – Fehlen melden“ wählen: Solange sie fehlt, ist der Check eine Warnung mit Alarm;
   er endet, sobald sie wieder angesteckt ist.
 
+### Betriebskritisch oder nicht (für Berichte)
+
+Nicht jeder Alarm stört den Arbeitsalltag: Ist der Speicher fast voll, kann trotzdem jeder arbeiten. Steht der
+SQL-Dienst, nicht. Deshalb ist jeder Check **betriebskritisch** oder **nicht betriebskritisch**. Das bestimmt, wie er
+im Bericht zählt – Alarme und Benachrichtigungen bleiben, wie sie sind.
+
+- **Betriebskritisch** sind von sich aus: Erreichbarkeit, Dienste und Systemd-Units, Active Directory,
+  SQL-Server-Instanzen, Hyper-V und Proxmox mit ihren VMs und Containern, Docker-Container, Netzwerk-Ports und
+  RAID-Volumes, Internet (UniFi-WAN, Gateways), VPN-Tunnel, UniFi-Geräte, der Microsoft-Dienststatus und die
+  Netzwerk-Checks (Ping, HTTP, TCP, DNS).
+- **Nicht betriebskritisch** ist alles, was nur vorwarnt: Festplatten und Speicher, CPU und Arbeitsspeicher,
+  Updates, Sicherungen, Zertifikate und Domains, SMART, Temperaturen, Lüfter, Netzteile, der Virenschutz,
+  SQL-Datenbanken und -Aufträge.
+- **Ändern:** Auf der Seite eines Checks oben den Knopf „Betriebskritisch“ / „Nicht betriebskritisch“ anklicken und
+  „Vorgabe“, „Betriebskritisch“ oder „Nicht betriebskritisch“ wählen – z. B. ist der Druckerdienst eines
+  Fileservers selten betriebskritisch, eine bestimmte Datenplatte vielleicht doch.
+
+Im **Bericht** zählt gegen die Verfügbarkeit nur, was den Alltag stört: ein **Ausfall** (Gerät nicht erreichbar)
+oder eine **Beeinträchtigung** (ein betriebskritischer Check war kritisch). Warnungen und Alarme von Checks, die nicht
+betriebskritisch sind, stehen als **Hinweise** im Bericht, ohne die Verfügbarkeit zu senken.
+
 ## Schwellwerte und Alarme
 
 Jeder Check hat einen Zustand: OK, Warnung, Kritisch oder Unbekannt. Gemessene Werte werden mit Schwellwerten

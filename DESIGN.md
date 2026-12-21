@@ -1398,15 +1398,24 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
 - Layout: `.wrap` max 1600 px, centred (as in ProxBackup).
 - Reports `/reports` (`GET /api/report?from=&to=`, unix seconds, default the last 30 days, at most 400 days; also
   `GET /api/v1/report` for API tokens; `core.Report`): from the alerts in the period – availability per device
-  = share of its covered time (from its creation) without a reach alert, outages (count, total, longest), alerts,
-  problem time (union of the other checks' alerts) and per check alerts, crit/warn time (`Alert.CritSpan` is critical, the rest of the alert a warning)
-  and longest alert; devices least available first, totals weighted by covered time. Maintenance raises no
-  alerts and counts as available. Periods: 7 days, 30 days, this month, last month, custom days (`?p=…&from=&to=`).
+  = share of its covered time (from its creation) without a reach alert and without an impairment, outages
+  (count, total, longest), `impaired`/`impairments` (critical time of business-critical checks while reachable,
+  `Alert.CritSpan`), `notes` (all other alerts: warnings, checks that are not business-critical – they never lower the
+  availability), alerts, problem time (union of the other checks' alerts) and per check `critical`, alerts,
+  crit/warn time (the rest of the alert a warning) and longest alert, impairments first; devices least available
+  first, totals weighted by covered time. Maintenance raises no alerts and counts as available. Business-critical
+  (`model.Device.Critical`): `Device.Impact` (`[{match, impact}]`, match like a check rule, impact `high` or `low`;
+  validation `impact.N.match` / `impact.N.impact`, ≤ 200), else by kind (`DefaultCritical`): reach, interfaces,
+  services, systemd, AD, SQL Server instances (not databases and jobs), Hyper-V host and VMs, Docker and containers,
+  PVE cluster/nodes/guests/HA/Ceph, Redfish volumes, UniFi WAN and devices, OPNsense gateways/VPN/services,
+  Microsoft service health, SNMP ports and RAID, network checks except TLS and domain. `GET /api/devices/{id}`
+  adds `critical_default` (check key → bool) for the setting on the check page. Periods: 7 days, 30 days, this month, last month, custom days (`?p=…&from=&to=`).
   "Drucken / PDF" prints a clean report (print CSS: no navigation, details of every device with problems).
 - Monthly report (`core/report_mail.go`, settings `report: {enabled, mail_to}`): from the 1st of a month at 06:00
   local time (checked hourly) the report of the previous month is mailed once (setting `report.last` = "YYYY-MM")
   with the SMTP settings of the notifications – also when mail notifications are off – to `report.mail_to` (empty
-  = `notify.mail_to`): facts (period, availability, devices, outages, alerts), the devices with outages or alerts,
+  = `notify.mail_to`): facts (period, availability, devices, outages, impairments, notes), the devices with outages,
+  impairments or notes,
   a CSV of all devices (semicolons, decimal commas, BOM). `GET /api/report/mail?month=YYYY-MM` shows the mail as a
   page (default last month), `POST /api/report/send {month?}` sends it now (502 with the SMTP error). Events
   "Monatsbericht verschickt" / "Monatsbericht nicht verschickt". Saving `enabled` needs SMTP host, sender and a
