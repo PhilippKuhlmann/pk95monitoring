@@ -11,10 +11,13 @@ import (
 
 // Availability reports are derived from the alerts (kept 400 days): a device is down while
 // its reach check has an alert (unreachable, agent silent) and impaired while a
-// business-critical check (model.Device.Critical) is critical – both count against its
-// availability. Warnings and checks that are not business-critical are notes: they do not
-// lower it. Maintenance raises no alerts, so it counts as available. An alert counts as
-// critical from the first to the last time it was (model.Alert.CritSpan).
+// business-critical check (model.Device.Critical) is critical by the device's own report – both
+// count against its availability. Warnings, critical values above a threshold (CPU, memory,
+// disk: model.Alert.CritThreshold) and checks that are not business-critical are notes: they
+// do not lower it. Virtual machines and containers (model.GuestCheck) are rows of their own:
+// a business-critical guest is down while its check is critical (stopped, failed), and the
+// host does not count it. Maintenance raises no alerts, so it counts as available. An alert
+// counts as critical from the first to the last time it was (model.Alert.CritSpan).
 
 // MaxReportDays is the longest period a report covers (the default alert retention).
 const MaxReportDays = 400
@@ -25,9 +28,12 @@ type ReportCheck struct {
 	Name     string `json:"name"`
 	Critical bool   `json:"critical"` // business-critical: its critical time lowers the availability
 	Alerts   int    `json:"alerts"`
-	Crit     int64  `json:"crit"`    // seconds with a critical alert
-	Warn     int64  `json:"warn"`    // seconds with a warning
-	Longest  int64  `json:"longest"` // longest alert, seconds
+	// Counted is the critical time that lowered the availability (an outage of a guest, else an
+	// impairment): business-critical and reported by the device, not by a threshold.
+	Counted int64 `json:"counted"`
+	Crit    int64 `json:"crit"`    // seconds with a critical alert
+	Warn    int64 `json:"warn"`    // seconds with a warning
+	Longest int64 `json:"longest"` // longest alert, seconds
 }
 
 // ReportDevice is the availability of one device in the period.
@@ -38,11 +44,15 @@ type ReportDevice struct {
 	Group    string `json:"group,omitempty"`
 	ParentID string `json:"parent_id,omitempty"`
 	Enabled  bool   `json:"enabled"`
+	// Guest is the check key of a virtual machine or container on the device ID (model.GuestCheck);
+	// Name is then the check's name and Host the device's.
+	Guest string `json:"guest,omitempty"`
+	Host  string `json:"host,omitempty"`
 	// Covered is the part of the period the device existed (seconds).
 	Covered int64 `json:"covered"`
 	// Availability is the percentage of Covered without an outage or impairment.
 	Availability float64 `json:"availability"`
-	Downtime     int64   `json:"downtime"` // seconds unreachable
+	Downtime     int64   `json:"downtime"` // seconds unreachable (a guest: stopped or failed)
 	Outages      int     `json:"outages"`
 	Longest      int64   `json:"longest"` // longest outage, seconds
 	// Impaired is the time a business-critical check was critical while the device was
@@ -125,75 +135,7 @@ func (c *Core) Report(ctx context.Context, from, to int64) (Report, error) {
 
 	rep := Report{From: from, To: to, Instance: c.InstanceName(), Devices: []ReportDevice{}}
 	var covSum, upSum int64
-	for _, d := range devs {
-		start := max(from, d.Created)
-		if start >= to {
-			continue // created after the period
-		}
-		rd := ReportDevice{ID: d.ID, Name: names[d.ID], Type: d.Type, Group: d.Group, ParentID: d.ParentID, Enabled: d.Enabled,
-			Covered: to - start, Checks: []ReportCheck{}}
-		checks := map[string]*ReportCheck{}
-		var down, impaired, problems []span
-		for _, a := range byDev[d.ID] {
-			end := a.Ended
-			if end == 0 {
-				end = now
-			}
-			s := span{max(a.Started, start), min(end, to)}
-			if s.to <= s.from {
-				continue
-			}
-			dur := s.to - s.from
-			rd.Alerts++
-			if a.CheckKey == reachKey {
-				down = append(down, s)
-				rd.Outages++
-				rd.Longest = max(rd.Longest, dur)
-				continue
-			}
-			problems = append(problems, s)
-			rc := checks[a.CheckKey]
-			if rc == nil {
-				rc = &ReportCheck{Key: a.CheckKey, Name: a.CheckName, Critical: d.Critical(a.CheckKey)}
-				checks[a.CheckKey] = rc
-			}
-			rc.Alerts++
-			rc.Longest = max(rc.Longest, dur)
-			critFrom, critTo := a.CritSpan(end)
-			cs := span{max(critFrom, s.from), min(critTo, s.to)}
-			crit := max(0, cs.to-cs.from)
-			rc.Crit += crit
-			rc.Warn += dur - crit
-			if rc.Critical && crit > 0 {
-				impaired = append(impaired, cs)
-				rd.Impairments++
-			} else {
-				rd.Notes++
-			}
-		}
-		rd.Downtime = unionLen(down)
-		rd.ProblemTime = unionLen(problems)
-		lost := unionLen(append(slices.Clone(down), impaired...))
-		rd.Impaired = lost - rd.Downtime // impairments while unreachable count as the outage
-		rd.Availability = 100 * float64(rd.Covered-lost) / float64(rd.Covered)
-		for _, rc := range checks {
-			rd.Checks = append(rd.Checks, *rc)
-		}
-		slices.SortFunc(rd.Checks, func(a, b ReportCheck) int {
-			if ai, bi := a.Critical && a.Crit > 0, b.Critical && b.Crit > 0; ai != bi {
-				if ai {
-					return -1
-				}
-				return 1
-			}
-			if a.Crit != b.Crit {
-				return int(b.Crit - a.Crit)
-			}
-			if a.Warn != b.Warn {
-				return int(b.Warn - a.Warn)
-			}
-			return strings.Compare(a.Name, b.Name)
-		})
+	add := func(rd ReportDevice) {
 		rep.Devices = append(rep.Devices, rd)
 		covSum += rd.Covered
 		upSum += rd.Covered - rd.Downtime - rd.Impaired
@@ -203,6 +145,44 @@ func (c *Core) Report(ctx context.Context, from, to int64) (Report, error) {
 		rep.Impairments += rd.Impairments
 		rep.Notes += rd.Notes
 		rep.Alerts += rd.Alerts
+	}
+	for _, d := range devs {
+		start := max(from, d.Created)
+		if start >= to {
+			continue // created after the period
+		}
+		// the guests: those the device has now and those with alerts in the period
+		guests := map[string][]model.Alert{}
+		var guestKeys []string
+		guestNames := map[string]string{}
+		for _, cs := range c.Status(d.ID).Checks {
+			if model.GuestCheck(cs.Key) && guests[cs.Key] == nil {
+				guests[cs.Key], guestNames[cs.Key] = []model.Alert{}, cs.Name
+				guestKeys = append(guestKeys, cs.Key)
+			}
+		}
+		var own []model.Alert
+		for _, a := range byDev[d.ID] {
+			if !model.GuestCheck(a.CheckKey) {
+				own = append(own, a)
+				continue
+			}
+			if _, ok := guests[a.CheckKey]; !ok {
+				guestKeys = append(guestKeys, a.CheckKey)
+			}
+			guests[a.CheckKey] = append(guests[a.CheckKey], a)
+			if guestNames[a.CheckKey] == "" {
+				guestNames[a.CheckKey] = a.CheckName
+			}
+		}
+		base := ReportDevice{ID: d.ID, Name: names[d.ID], Type: d.Type, Group: d.Group, ParentID: d.ParentID, Enabled: d.Enabled,
+			Covered: to - start, Checks: []ReportCheck{}}
+		add(reportRow(base, d, own, start, to, now))
+		for _, key := range guestKeys {
+			g := base
+			g.Guest, g.Name, g.Host, g.ParentID, g.Checks = key, guestNames[key], names[d.ID], "", []ReportCheck{}
+			add(reportRow(g, d, guests[key], start, to, now))
+		}
 	}
 	if covSum > 0 {
 		av := 100 * float64(upSum) / float64(covSum)
@@ -220,4 +200,79 @@ func (c *Core) Report(ctx context.Context, from, to int64) (Report, error) {
 		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 	})
 	return rep, nil
+}
+
+// reportRow computes one row of the report from the alerts of its checks in [start, to): a
+// device (its reach check is the outage) or a guest (rd.Guest: its critical time is the outage).
+func reportRow(rd ReportDevice, d model.Device, alerts []model.Alert, start, to, now int64) ReportDevice {
+	checks := map[string]*ReportCheck{}
+	var down, impaired, problems []span
+	for _, a := range alerts {
+		end := a.Ended
+		if end == 0 {
+			end = now
+		}
+		s := span{max(a.Started, start), min(end, to)}
+		if s.to <= s.from {
+			continue
+		}
+		dur := s.to - s.from
+		rd.Alerts++
+		if a.CheckKey == reachKey {
+			down = append(down, s)
+			rd.Outages++
+			rd.Longest = max(rd.Longest, dur)
+			continue
+		}
+		problems = append(problems, s)
+		rc := checks[a.CheckKey]
+		if rc == nil {
+			rc = &ReportCheck{Key: a.CheckKey, Name: a.CheckName, Critical: d.Critical(a.CheckKey)}
+			checks[a.CheckKey] = rc
+		}
+		rc.Alerts++
+		rc.Longest = max(rc.Longest, dur)
+		critFrom, critTo := a.CritSpan(end)
+		cs := span{max(critFrom, s.from), min(critTo, s.to)}
+		crit := max(0, cs.to-cs.from)
+		rc.Crit += crit
+		rc.Warn += dur - crit
+		switch {
+		case !rc.Critical || crit == 0 || a.CritThreshold:
+			rd.Notes++
+		case rd.Guest != "":
+			rc.Counted += crit
+			down = append(down, cs)
+			rd.Outages++
+			rd.Longest = max(rd.Longest, crit)
+		default:
+			rc.Counted += crit
+			impaired = append(impaired, cs)
+			rd.Impairments++
+		}
+	}
+	rd.Downtime = unionLen(down)
+	rd.ProblemTime = unionLen(problems)
+	lost := unionLen(append(slices.Clone(down), impaired...))
+	rd.Impaired = lost - rd.Downtime // impairments while unreachable count as the outage
+	rd.Availability = 100 * float64(rd.Covered-lost) / float64(rd.Covered)
+	for _, rc := range checks {
+		rd.Checks = append(rd.Checks, *rc)
+	}
+	slices.SortFunc(rd.Checks, func(a, b ReportCheck) int {
+		if ai, bi := a.Counted > 0, b.Counted > 0; ai != bi {
+			if ai {
+				return -1
+			}
+			return 1
+		}
+		if a.Crit != b.Crit {
+			return int(b.Crit - a.Crit)
+		}
+		if a.Warn != b.Warn {
+			return int(b.Warn - a.Warn)
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return rd
 }

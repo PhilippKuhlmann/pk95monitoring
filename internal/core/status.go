@@ -394,6 +394,7 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 				a := model.Alert{DeviceID: d.ID, DeviceName: name, CheckKey: cs.Key, CheckName: cs.Name,
 					Started: now, Held: c.Settings().General.NotifyDelayMin > 0, Metrics: rt.detail[cs.Key].metrics}
 				a.SetState(cs.State, body, now)
+				a.NoteCritCause(false)
 				id, err := c.St.OpenAlert(a)
 				if err != nil {
 					log.Printf("open alert: %v", err)
@@ -436,8 +437,10 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 				escalate = true
 			}
 			next := oa.a
+			wasCrit := next.CritFrom != 0
 			next.SetState(cs.State, body, now)
 			next.Metrics = rt.detail[cs.Key].metrics
+			next.NoteCritCause(wasCrit)
 			if err := c.St.UpdateAlert(next); err != nil {
 				log.Printf("update alert: %v", err)
 				continue

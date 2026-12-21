@@ -736,6 +736,7 @@ func TestMigrateNetCheckSeries(t *testing.T) {
 		`INSERT INTO alerts (device_id, check_key, severity, message, started, ended) VALUES ('d1', 'cpu', 'crit', 'CPU 99 %', 100, 200)`,
 		`INSERT INTO alerts (device_id, check_key, severity, message, started, ended) VALUES ('d1', 'mem', 'warn', 'RAM 91 %', 100, 200)`,
 		// a version 2 database has no later columns and tables
+		`ALTER TABLE alerts DROP COLUMN crit_threshold`,
 		`ALTER TABLE alerts DROP COLUMN crit_from`,
 		`ALTER TABLE alerts DROP COLUMN crit_to`,
 		`ALTER TABLE alerts DROP COLUMN crit_message`,

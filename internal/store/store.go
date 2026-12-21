@@ -200,6 +200,12 @@ CREATE TABLE totp_recovery (
 	PRIMARY KEY (user_id, code_hash)
 );
 `,
+	// whether an alert was critical only by thresholds (reports count it as a note); of the alerts
+	// until now the metrics of the last state tell
+	`
+ALTER TABLE alerts ADD COLUMN crit_threshold INTEGER NOT NULL DEFAULT 0;
+UPDATE alerts SET crit_threshold = 1 WHERE crit_from > 0 AND metrics != '';
+`,
 }
 
 // ErrNotFound is returned when an object does not exist.

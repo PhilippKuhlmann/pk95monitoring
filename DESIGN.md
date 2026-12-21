@@ -876,7 +876,9 @@ run automatically on start), plus:
   separate series (migration 3 moved older series; before, such checks shared one series)
 - `samples(series_id, ts, value, PRIMARY KEY(series_id, ts)) WITHOUT ROWID` – raw, default 2 days
 - `rollups(series_id, res, ts, min, max, avg, cnt, PRIMARY KEY(series_id,res,ts)) WITHOUT ROWID` – res 300 (default 35 days) and 3600 (default 400 days)
-- `alerts(id PK, device_id, device_name, check_key, check_name, severity, message, started, ended, acked_by, acked_at, ack_until, ack_note, crit_from, crit_to, crit_message)` (`ack_until`/`ack_note`: migration 2).
+- `alerts(id PK, device_id, device_name, check_key, check_name, severity, message, started, ended, acked_by, acked_at, ack_until, ack_note, crit_from, crit_to, crit_message, crit_threshold)` (`ack_until`/`ack_note`: migration 2;
+  `crit_threshold`: migration 13, true while every critical state of the alert came from a threshold – the alert's
+  metrics name broken thresholds –, set by `Alert.NoteCritCause`; older alerts from their stored metrics).
   `severity`/`message` are the current state, of an ended alert the last one; `crit_*` keep from when to when and with
   which message it was critical (`Alert.SetState`, `Worst`, `CritSpan`), because a critical alert often ends as a warning
 - `statuses(device_id PK, data TEXT)` – persisted DeviceStatus JSON
@@ -1400,10 +1402,14 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   `GET /api/v1/report` for API tokens; `core.Report`): from the alerts in the period – availability per device
   = share of its covered time (from its creation) without a reach alert and without an impairment, outages
   (count, total, longest), `impaired`/`impairments` (critical time of business-critical checks while reachable,
-  `Alert.CritSpan`), `notes` (all other alerts: warnings, checks that are not business-critical – they never lower the
-  availability), alerts, problem time (union of the other checks' alerts) and per check `critical`, alerts,
-  crit/warn time (the rest of the alert a warning) and longest alert, impairments first; devices least available
-  first, totals weighted by covered time. Maintenance raises no alerts and counts as available. Business-critical
+  `Alert.CritSpan`, not `crit_threshold`), `notes` (all other alerts: warnings, critical values above a threshold,
+  checks that are not business-critical – they never lower the availability), alerts, problem time (union of the
+  other checks' alerts) and per check `critical`, `counted` (critical time that lowered the availability), alerts,
+  crit/warn time (the rest of the alert a warning) and longest alert, counted first. Guests (`model.GuestCheck`:
+  `pve:vm:`, `pve:ct:`, `hv:vm:`, `docker:ct:`, `unifi:dev:`) are rows of their own (`guest` = check key, `host` = device name,
+  `id` = device; those the device has now and those with alerts): the critical time of a business-critical guest
+  by itself is its outage, the host row leaves guests out. Rows least available first, totals weighted by covered
+  time. Maintenance raises no alerts and counts as available. Business-critical
   (`model.Device.Critical`): `Device.Impact` (`[{match, impact}]`, match like a check rule, impact `high` or `low`;
   validation `impact.N.match` / `impact.N.impact`, ≤ 200), else by kind (`DefaultCritical`): reach, interfaces,
   services, systemd, AD, SQL Server instances (not databases and jobs), Hyper-V host and VMs, Docker and containers,

@@ -48,7 +48,7 @@ func TestMonthlyReportMail(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := m.Details
-	if m.Title != "Verfügbarkeitsbericht Oktober 2026" || d.Status != "warning" || !strings.HasPrefix(m.Body, "1 von 2 Geräten hatten Ausfälle, zusammen 2 Std.") ||
+	if m.Title != "Verfügbarkeitsbericht Oktober 2026" || d.Status != "warning" || !strings.HasPrefix(m.Body, "1 von 2 Geräten und VMs hatten Ausfälle oder Beeinträchtigungen (Ausfälle zusammen 2 Std.).") ||
 		!strings.Contains(m.Body, "1 weiteres Gerät lief ohne Ausfall und ohne Alarm.") {
 		t.Fatalf("message %q %q %s", m.Title, m.Body, d.Status)
 	}

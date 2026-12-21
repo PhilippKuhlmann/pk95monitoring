@@ -35,6 +35,19 @@ func TestReport(t *testing.T) {
 	add(web, "cpu", "CPU", model.StateCrit, -5*h, -4*h)             // before the period
 	// a business-critical service, stopped from 1:30 to 3 h: impaired only after the outage (2–3 h)
 	add(web, "svc:W3SVC", "Dienst WWW", model.StateCrit, h+h/2, 3*h)
+	// a container stopped 6–7 h: its own row, the host does not count it
+	add(web, "docker:ct:app", "Container app", model.StateCrit, 6*h, 7*h)
+	// a business-critical check critical only by a threshold (e.g. CPU of a Hyper-V host): a note
+	thr := model.Alert{DeviceID: web, DeviceName: web, CheckKey: "hv:host", CheckName: "Hyper-V", Severity: model.StateCrit, Started: t0 + 5*h,
+		Metrics: []model.AlertMetric{{Name: "cpu.usage"}}}
+	thr.NoteCritCause(false)
+	if !thr.CritThreshold {
+		t.Fatal("threshold cause not noted")
+	}
+	thr.ID, _ = e.st.OpenAlert(thr)
+	if err := e.st.CloseAlert(thr.ID, t0+6*h); err != nil {
+		t.Fatal(err)
+	}
 	// a warning from 7 h, critical from 7:30 to 8 h, a warning again until 8:30
 	worse := model.Alert{DeviceID: web, DeviceName: web, CheckKey: "mem", CheckName: "RAM", Severity: model.StateWarn, Started: t0 + 7*h}
 	worse.ID, _ = e.st.OpenAlert(worse)
@@ -56,38 +69,51 @@ func TestReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.To != t0+10*h || len(r.Devices) != 2 {
+	if r.To != t0+10*h || len(r.Devices) != 3 {
 		t.Fatalf("report %+v", r)
 	}
 	d := r.Devices[0] // least available first
-	if d.ID != web || d.Covered != 10*h || d.Downtime != 2*h || d.Outages != 2 || d.Longest != h || d.Alerts != 6 || d.ProblemTime != 6*h ||
-		d.Impaired != h || d.Impairments != 1 || d.Notes != 3 {
+	if d.ID != web || d.Guest != "" || d.Covered != 10*h || d.Downtime != 2*h || d.Outages != 2 || d.Longest != h || d.Alerts != 7 || d.ProblemTime != 6*h ||
+		d.Impaired != h || d.Impairments != 1 || d.Notes != 4 {
 		t.Fatalf("web01 %+v", d)
 	}
 	if math.Abs(d.Availability-70) > 1e-9 { // 2 h down, 1 h impaired: a critical CPU or a full-ish disk do not count
 		t.Fatalf("availability %v", d.Availability)
 	}
-	if len(d.Checks) != 4 || d.Checks[0].Key != "svc:W3SVC" || !d.Checks[0].Critical || d.Checks[0].Crit != h+h/2 ||
-		d.Checks[1].Key != "cpu" || d.Checks[1].Critical || d.Checks[1].Crit != 2*h || d.Checks[3].Key != "disk:/" || d.Checks[3].Warn != 2*h || d.Checks[3].Longest != 2*h ||
-		d.Checks[2].Key != "mem" || d.Checks[2].Crit != h/2 || d.Checks[2].Warn != h {
+	if len(d.Checks) != 5 || d.Checks[0].Key != "svc:W3SVC" || !d.Checks[0].Critical || d.Checks[0].Crit != h+h/2 || d.Checks[0].Counted != h+h/2 ||
+		d.Checks[1].Key != "cpu" || d.Checks[1].Critical || d.Checks[1].Crit != 2*h || d.Checks[1].Counted != 0 ||
+		d.Checks[2].Key != "hv:host" || !d.Checks[2].Critical || d.Checks[2].Crit != h || d.Checks[2].Counted != 0 ||
+		d.Checks[3].Key != "mem" || d.Checks[3].Crit != h/2 || d.Checks[3].Warn != h ||
+		d.Checks[4].Key != "disk:/" || d.Checks[4].Warn != 2*h || d.Checks[4].Longest != 2*h {
 		t.Fatalf("checks %+v", d.Checks)
 	}
-	if db := r.Devices[1]; db.Availability != 100 || db.Alerts != 0 || len(db.Checks) != 0 {
+	ct := r.Devices[1] // the container: 1 h stopped of 10 h
+	if ct.ID != web || ct.Guest != "docker:ct:app" || ct.Name != "Container app" || ct.Host != "web01" || ct.Downtime != h || ct.Outages != 1 ||
+		ct.Impaired != 0 || math.Abs(ct.Availability-90) > 1e-9 || len(ct.Checks) != 1 || ct.Checks[0].Counted != h {
+		t.Fatalf("container %+v", ct)
+	}
+	if db := r.Devices[2]; db.Availability != 100 || db.Alerts != 0 || len(db.Checks) != 0 {
 		t.Fatalf("db01 %+v", db)
 	}
-	if r.Availability == nil || math.Abs(*r.Availability-85) > 1e-9 || r.Outages != 2 || r.Downtime != 2*h || r.Alerts != 6 ||
-		r.Impaired != h || r.Impairments != 1 || r.Notes != 3 {
+	if r.Availability == nil || math.Abs(*r.Availability-(70+90+100)/3.0) > 1e-9 || r.Outages != 3 || r.Downtime != 3*h || r.Alerts != 8 ||
+		r.Impaired != h || r.Impairments != 1 || r.Notes != 4 {
 		t.Fatalf("totals %+v", r)
 	}
 
 	// marked as not business-critical, the stopped service is only a note
 	dev, _ := e.c.Device(web)
-	dev.Impact = []model.ImpactRule{{Match: "svc:*", Impact: model.ImpactLow}}
+	dev.Impact = []model.ImpactRule{{Match: "svc:*", Impact: model.ImpactLow}, {Match: "docker:ct:app", Impact: model.ImpactLow}}
 	if _, errs, err := e.c.SaveDevice(dev); err != nil || len(errs) > 0 {
 		t.Fatal(err, errs)
 	}
-	if r, _ := e.c.Report(context.Background(), t0-5*h, t0+20*h); r.Devices[0].Impaired != 0 || r.Devices[0].Notes != 4 || math.Abs(r.Devices[0].Availability-80) > 1e-9 {
-		t.Fatalf("not critical %+v", r.Devices[0])
+	r, _ = e.c.Report(context.Background(), t0-5*h, t0+20*h)
+	if d := r.Devices[0]; d.Guest != "" || d.Impaired != 0 || d.Notes != 5 || math.Abs(d.Availability-80) > 1e-9 {
+		t.Fatalf("not critical %+v", d)
+	}
+	for _, d := range r.Devices[1:] { // the test container: a note, 100 %
+		if d.Guest == "docker:ct:app" && (d.Availability != 100 || d.Notes != 1 || d.Outages != 0) {
+			t.Fatalf("test container %+v", d)
+		}
 	}
 
 	// A device created after the period is left out; bad periods are errors.
