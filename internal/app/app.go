@@ -28,8 +28,11 @@ import (
 
 // Config is the runtime configuration (from the environment, see DESIGN.md).
 type Config struct {
-	Version      string
-	Listen       string // HTTPS listener (HTTP with NoTLS)
+	Version string
+	Listen  string // HTTPS listener (HTTP with NoTLS)
+	// Listener, when set, is served instead of listening on Listen (tests: a port that is
+	// never released, so no other test can take it in between). Listen still names it.
+	Listener     net.Listener
 	HTTPRedirect string // plain HTTP listener that redirects to HTTPS ("" = off)
 	DataDir      string
 	AgentDir     string // agent binaries
@@ -129,9 +132,14 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	errc := make(chan error, 1)
 	go func() {
-		if cfg.NoTLS {
+		switch {
+		case cfg.Listener != nil && cfg.NoTLS:
+			errc <- srv.Serve(cfg.Listener)
+		case cfg.Listener != nil:
+			errc <- srv.ServeTLS(cfg.Listener, "", "")
+		case cfg.NoTLS:
 			errc <- srv.ListenAndServe()
-		} else {
+		default:
 			errc <- srv.ListenAndServeTLS("", "")
 		}
 	}()
