@@ -111,8 +111,24 @@ func TestReport(t *testing.T) {
 		t.Fatalf("not critical %+v", d)
 	}
 	for _, d := range r.Devices[1:] { // the test container: a note, 100 %
-		if d.Guest == "docker:ct:app" && (d.Availability != 100 || d.Notes != 1 || d.Outages != 0) {
+		if d.Guest == "docker:ct:app" && (d.Availability != 100 || d.Notes != 1 || d.Outages != 0 || !d.Test) {
 			t.Fatalf("test container %+v", d)
+		}
+	}
+
+	// a test system: not even its outages count
+	dev, _ = e.c.Device(web)
+	dev.Impact, dev.Test = nil, true
+	if _, errs, err := e.c.SaveDevice(dev); err != nil || len(errs) > 0 {
+		t.Fatal(err, errs)
+	}
+	r, _ = e.c.Report(context.Background(), t0-5*h, t0+20*h)
+	for _, d := range r.Devices {
+		if d.ID == web && (d.Availability != 100 || d.Outages != 0 || d.Impairments != 0 || !d.Test) {
+			t.Fatalf("test system %+v", d)
+		}
+		if d.ID == web && d.Guest == "" && d.Notes != 7 {
+			t.Fatalf("test system notes %+v", d)
 		}
 	}
 

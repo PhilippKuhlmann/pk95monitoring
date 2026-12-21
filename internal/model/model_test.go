@@ -68,4 +68,10 @@ func TestCritical(t *testing.T) {
 			t.Errorf("rule %s: %v", key, got)
 		}
 	}
+	d.Test = true
+	for _, key := range []string{"reach", "svc:MSSQLSERVER", "pve:vm:100"} {
+		if d.Critical(key) {
+			t.Errorf("test system %s is critical", key)
+		}
+	}
 }

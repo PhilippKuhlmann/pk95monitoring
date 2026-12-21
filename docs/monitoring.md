@@ -76,9 +76,16 @@ im Bericht zählt – Alarme und Benachrichtigungen bleiben, wie sie sind.
 - **Nicht betriebskritisch** ist alles, was nur vorwarnt: Festplatten und Speicher, CPU und Arbeitsspeicher,
   Updates, Sicherungen, Zertifikate und Domains, SMART, Temperaturen, Lüfter, Netzteile, der Virenschutz,
   SQL-Datenbanken und -Aufträge.
-- **Ändern:** Auf der Seite eines Checks oben den Knopf „Betriebskritisch“ / „Nicht betriebskritisch“ anklicken und
-  „Vorgabe“, „Betriebskritisch“ oder „Nicht betriebskritisch“ wählen – z. B. ist der Druckerdienst eines
-  Fileservers selten betriebskritisch, eine bestimmte Datenplatte vielleicht doch.
+- **Ändern:** Auf der Seite eines Checks oben den Knopf „Betriebskritisch“ / „Testsystem“ anklicken und „Vorgabe“,
+  „Betriebskritisch“ oder „Testsystem / nicht betriebskritisch“ wählen – z. B. für eine Test-VM, einen Testdienst
+  oder den Druckerdienst eines Fileservers; eine bestimmte Datenplatte ist dagegen vielleicht doch betriebskritisch.
+- **Ganzes Gerät als Testsystem:** Unter „Bearbeiten“ das Häkchen **Testsystem** setzen. Dann ist nichts davon
+  betriebskritisch, auch nicht die Erreichbarkeit: Ausfälle und Fehler stehen nur als Hinweis im Bericht. Alarme und
+  Benachrichtigungen gibt es weiter (dafür ist „Keine Alarme“ da).
+- **Aus dem Bericht:** In den Details einer Zeile **Als Testsystem markieren** (bzw. „Doch betriebskritisch“) –
+  bei einer VM, einem Container oder UniFi-Gerät gilt das für diese eine, sonst für das ganze Gerät.
+
+Quittieren allein ändert den Bericht nicht: Ein quittierter Ausfall war trotzdem ein Ausfall – man wusste nur davon.
 
 Im **Bericht** zählt gegen die Verfügbarkeit nur, was den Alltag stört: ein **Ausfall** (Gerät nicht erreichbar)
 oder eine **Beeinträchtigung** (ein betriebskritischer Check war durch einen Fehler kritisch, z. B. ein Dienst
