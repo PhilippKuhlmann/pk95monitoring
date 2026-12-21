@@ -188,8 +188,7 @@ func TestRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := l.Addr().String()
-	l.Close()
+	addr := l.Addr().String() // Run serves l: the port is never free for another test
 	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	errc := make(chan error, 1)
@@ -199,7 +198,7 @@ func TestRun(t *testing.T) {
 				errc <- fmt.Errorf("panic: %v", r)
 			}
 		}()
-		errc <- Run(ctx, Config{Version: "1.0.0", Listen: addr, DataDir: dir, AgentDir: dir})
+		errc <- Run(ctx, Config{Version: "1.0.0", Listen: addr, Listener: l, DataDir: dir, AgentDir: dir})
 	}()
 	hc := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
 	var resp *http.Response
@@ -253,15 +252,14 @@ func TestRunPublicDemo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := l.Addr().String()
-	l.Close()
+	addr := l.Addr().String() // Run serves l: the port is never free for another test
 	dir, tmp := t.TempDir(), t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	errc := make(chan error, 1)
 	go func() {
-		errc <- Run(ctx, Config{Version: "1.0.0", Listen: addr, DataDir: dir, AgentDir: dir, NoTLS: true, PublicDemo: true})
+		errc <- Run(ctx, Config{Version: "1.0.0", Listen: addr, Listener: l, DataDir: dir, AgentDir: dir, NoTLS: true, PublicDemo: true})
 	}()
 	var body string
 	for range 1200 { // the race detector makes the back-fill slow
