@@ -48,6 +48,9 @@ type ReportDevice struct {
 	// Name is then the check's name and Host the device's.
 	Guest string `json:"guest,omitempty"`
 	Host  string `json:"host,omitempty"`
+	// Test: a test system (model.Device.Test) or a guest that is not business-critical – none of
+	// its problems lowers the availability.
+	Test bool `json:"test,omitempty"`
 	// Covered is the part of the period the device existed (seconds).
 	Covered int64 `json:"covered"`
 	// Availability is the percentage of Covered without an outage or impairment.
@@ -176,11 +179,12 @@ func (c *Core) Report(ctx context.Context, from, to int64) (Report, error) {
 			}
 		}
 		base := ReportDevice{ID: d.ID, Name: names[d.ID], Type: d.Type, Group: d.Group, ParentID: d.ParentID, Enabled: d.Enabled,
-			Covered: to - start, Checks: []ReportCheck{}}
+			Covered: to - start, Test: d.Test, Checks: []ReportCheck{}}
 		add(reportRow(base, d, own, start, to, now))
 		for _, key := range guestKeys {
 			g := base
 			g.Guest, g.Name, g.Host, g.ParentID, g.Checks = key, guestNames[key], names[d.ID], "", []ReportCheck{}
+			g.Test = !d.Critical(key)
 			add(reportRow(g, d, guests[key], start, to, now))
 		}
 	}
@@ -203,7 +207,8 @@ func (c *Core) Report(ctx context.Context, from, to int64) (Report, error) {
 }
 
 // reportRow computes one row of the report from the alerts of its checks in [start, to): a
-// device (its reach check is the outage) or a guest (rd.Guest: its critical time is the outage).
+// device (its reach check is the outage, of a test system a note) or a guest (rd.Guest: its
+// critical time is the outage).
 func reportRow(rd ReportDevice, d model.Device, alerts []model.Alert, start, to, now int64) ReportDevice {
 	checks := map[string]*ReportCheck{}
 	var down, impaired, problems []span
@@ -218,7 +223,7 @@ func reportRow(rd ReportDevice, d model.Device, alerts []model.Alert, start, to,
 		}
 		dur := s.to - s.from
 		rd.Alerts++
-		if a.CheckKey == reachKey {
+		if a.CheckKey == reachKey && d.Critical(reachKey) {
 			down = append(down, s)
 			rd.Outages++
 			rd.Longest = max(rd.Longest, dur)

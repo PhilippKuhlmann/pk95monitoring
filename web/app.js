@@ -1694,6 +1694,7 @@ function deviceForm(dev, type, done, pre) {
     { name: "notes", label: "Notizen", type: "textarea", value: d0.notes, wide: true, rows: 2, placeholder: "z. B. Standort, Ansprechpartner, Besonderheiten" },
     { name: "enabled", label: "Aktiv", type: "checkbox", value: d0.enabled !== false, hint: "Ausgeschaltet wird nichts abgefragt." },
     { name: "no_alerts", label: "Keine Alarme", type: "checkbox", value: d0.no_alerts, hint: "Zustände werden angezeigt, aber es gibt keine Alarme und Benachrichtigungen." },
+    { name: "test", label: "Testsystem", type: "checkbox", value: d0.test, hint: "Nichts davon ist betriebskritisch: Ausfälle und Fehler stehen im Bericht nur als Hinweis, die Verfügbarkeit bleibt unberührt. Alarme gibt es weiter." },
     { name: "auto_accept", label: "Neue Dienste automatisch überwachen", type: "checkbox", value: d0.auto_accept, hint: "Sonst erscheinen später gefundene Dienste unter „Neu gefunden“ und lösen erst nach dem Übernehmen Alarme aus." },
   ];
   if (type === "m365") fields.splice(fields.findIndex((f) => f.name === "host"), 1); // a cloud tenant has no host
@@ -2104,6 +2105,7 @@ function deviceForm(dev, type, done, pre) {
       out.interval = Number(v.interval) || 0;
       out.enabled = !!v.enabled;
       out.no_alerts = !!v.no_alerts;
+      out.test = !!v.test;
       out.auto_accept = !!v.auto_accept;
       out.checks = nc.read();
       out.thresholds = out.thresholds || [];
@@ -2244,6 +2246,7 @@ PAGES["/devices/:id"] = async (el, token) => {
     if (dv.enabled === false) notes += callout("yellow", "Deaktiviert", "Dieses Gerät wird nicht abgefragt." + (can("admin") ? " Unter „Bearbeiten“ schaltest du es wieder ein." : ""));
     if (st.error && dv.enabled !== false) notes += callout("red", "Nicht erreichbar", esc(st.error) + (st.last_ok ? ` · zuletzt erreichbar ${esc(fmtAgo(st.last_ok))} (${esc(fmtTime(st.last_ok, true))})` : ""));
     if (dv.no_alerts) notes += callout("", "Keine Alarme", "Für dieses Gerät gibt es keine Alarme und Benachrichtigungen – die Zustände werden nur angezeigt.");
+    if (dv.test) notes += callout("", "Testsystem", "Ausfälle und Fehler dieses Geräts stehen im Bericht nur als Hinweis und senken die Verfügbarkeit nicht." + (can("admin") ? " Unter „Bearbeiten“ änderst du das." : ""));
     // problems that live on other pages (system logs, updates, backups) do not show below; the
     // dashboard links the device, so its page says where they are
     const srcDevs = [[dv, data.status], ...(data.attached || []).filter((a) => a && a.device && a.device.enabled !== false).map((a) => [a.device, a.status])];
@@ -2757,12 +2760,12 @@ function setImpact(list, key, mode) {
 }
 const IMPACT_SUB = {
   high: "Fällt er aus, kann man nicht normal arbeiten: zählt im Bericht als Beeinträchtigung (eine VM: als Ausfall) und senkt die Verfügbarkeit",
-  low: "Beeinflusst den Arbeitsalltag nicht, z. B. ein Testsystem: im Bericht nur ein Hinweis",
+  low: "Beeinflusst den Arbeitsalltag nicht, z. B. eine Test-VM oder ein Testdienst: im Bericht nur ein Hinweis",
 };
 const impactModes = (def) => [
   ["", `Vorgabe (${def ? "betriebskritisch" : "nicht betriebskritisch"})`, "sparkles", "Nach Art des Checks: Erreichbarkeit, Dienste, Datenbankserver, VMs, Container, Verbindungen, Internet und VPN sind betriebskritisch"],
   ["high", "Betriebskritisch", "warn", IMPACT_SUB.high],
-  ["low", "Nicht betriebskritisch", "info", IMPACT_SUB.low],
+  ["low", "Testsystem / nicht betriebskritisch", "info", IMPACT_SUB.low],
 ];
 
 // groupPlan derives rules for all checks of a group: one pattern per key family ("snmp:if:*"),
@@ -5192,8 +5195,8 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     const remB = removableCheck(dv, key, c) ? `<button class="btn gray" type="button" data-ck-removable data-fk="removable" aria-haspopup="menu" aria-expanded="false" aria-label="Datenträger: ${esc(ABSENT_SHORT[absM])} – ändern">${icon(absM ? "usb" : "disk")} ${esc(ABSENT_SHORT[absM])}</button>` : "";
     // business-critical or not: decides how the check counts in reports
     const impM = impactMode(dv.impact || [], key), impDef = !!(data.critical_default || {})[key];
-    const crit = key === REACH_KEY || (impM ? impM === "high" : impDef);
-    const impL = crit ? "Betriebskritisch" : "Nicht betriebskritisch";
+    const crit = !dv.test && (key === REACH_KEY || (impM ? impM === "high" : impDef));
+    const impL = crit ? "Betriebskritisch" : dv.test || impM === "low" ? "Testsystem" : "Nicht betriebskritisch";
     const impB = c && key !== REACH_KEY ? `<button class="btn gray" type="button" data-ck-impact data-fk="impact" aria-haspopup="menu" aria-expanded="false" title="${esc(crit ? IMPACT_SUB.high : IMPACT_SUB.low)}" aria-label="Für Berichte: ${esc(impL)}${impM ? "" : " (Vorgabe)"} – ändern">${icon(crit ? "warn" : "info")} ${esc(impL)}</button>` : "";
     const pillH = c ? ckPill(c) : hidden ? pill("Ausgeblendet") : pill("Nicht vorhanden");
     // the open alert of this check: "Quittieren" stops reminders until it gets worse
@@ -5238,7 +5241,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     const ib = qs("[data-ck-impact]", head);
     if (ib) ib.onclick = () => {
       const r = ruleFor(dv.impact || [], key);
-      const hint = !r ? "Für Berichte: nur kritische Zeit betriebskritischer Checks senkt die Verfügbarkeit." : r.match === key ? "Eigene Einstellung für diesen Check." : `Zurzeit durch das Muster <code>${esc(r.match)}</code>.`;
+      const hint = dv.test ? "Das ganze Gerät ist als Testsystem markiert (unter „Bearbeiten“): für Berichte zählt keiner seiner Checks." : !r ? "Für Berichte: nur kritische Zeit betriebskritischer Checks senkt die Verfügbarkeit." : r.match === key ? "Eigene Einstellung für diesen Check." : `Zurzeit durch das Muster <code>${esc(r.match)}</code>.`;
       modeMenu(ib, { title: name, current: impM, hint, options: impactModes(impDef), onPick: (mo) => saveImpact(ib, (l) => setImpact(l, key, mo)) });
     };
     const ab = qs("[data-ack-alert]", head);
@@ -5521,6 +5524,9 @@ PAGES["/reports"] = async (el, token) => {
       const detail = d.checks.length ? `<table class="rp-checks"><thead><tr><th>Check</th><th>Einstufung</th><th class="num">Alarme</th><th class="num">Kritisch</th><th class="num">Warnung</th><th class="num">Längster</th></tr></thead><tbody>
           ${d.checks.map((c) => `<tr><td><a href="${checkPath(d.id, c.key)}" data-go>${esc(c.name)}</a></td><td>${kind(c)}</td><td class="num">${c.alerts}</td><td class="num">${durOrDash(c.crit)}</td><td class="num">${durOrDash(c.warn)}</td><td class="num">${durOrDash(c.longest)}</td></tr>`).join("")}</tbody></table>`
         : `<p class="muted small" style="margin:0">Keine Alarme der Checks – ${d.outages ? "nur Ausfälle der Erreichbarkeit." : "alles in Ordnung."}</p>`;
+      // a test system's problems are notes: mark the device (model.Device.Test) or the guest (Impact)
+      const testB = `<div class="rp-detail-act"><button class="btn gray sm" type="button" data-rp-test="${i}">${icon(d.test ? "warn" : "info")} ${d.test ? "Doch betriebskritisch" : "Als Testsystem markieren"}</button>
+        <span class="muted small">${d.test ? "Zählt zurzeit nur als Hinweis." : d.guest ? `Dann zählt ein Stillstand dieser ${esc(guestLabel(d.guest))} nur als Hinweis.` : "Dann zählen Ausfälle und Fehler des Geräts nur als Hinweis."}</span></div>`;
       return `<tr class="rp-row ${has ? "rp-has" : ""}" data-i="${i}">
           <td data-l="Gerät" class="rp-name"><a class="t-main" href="${d.guest ? checkPath(d.id, d.guest) : `/devices/${enc(d.id)}`}" data-go>${esc(d.name)}</a><div class="t-sub">${esc([d.guest ? `${guestLabel(d.guest)} auf ${d.host}` : TYPE_LABELS[d.type] || d.type, d.guest ? "" : d.group, d.enabled ? "" : "deaktiviert", d.covered < r.to - r.from - 60 ? `erfasst seit ${fmtDay(r.to - d.covered)}` : ""].filter(Boolean).join(" · "))}</div></td>
           <td data-l="Verfügbarkeit" class="bar-cell">${availBar(d.availability)}</td>
@@ -5530,7 +5536,7 @@ PAGES["/reports"] = async (el, token) => {
           <td data-l="Beeinträchtigt" class="num" title="Zeit, in der ein betriebskritischer Check kritisch war, während das Gerät erreichbar war">${durOrDash(d.impaired)}${d.impairments ? `<div class="t-sub">${d.impairments}×</div>` : ""}</td>
           <td data-l="Hinweise" class="num" title="Warnungen und Alarme von Checks, die nicht betriebskritisch sind – ohne Einfluss auf die Verfügbarkeit">${d.notes || '<span class="muted">0</span>'}</td>
           <td class="act rp-act">${has ? `<button class="ib sm-ib rp-toggle" type="button" data-toggle="${i}" aria-expanded="false" aria-controls="rp-d-${i}" aria-label="Details zu ${esc(d.name)}">${icon("chevron-down")}</button>` : ""}</td></tr>
-        ${has ? `<tr class="rp-detail" id="rp-d-${i}" hidden><td colspan="8">${detail}</td></tr>` : ""}`;
+        ${has ? `<tr class="rp-detail" id="rp-d-${i}" hidden><td colspan="8">${detail}${testB}</td></tr>` : ""}`;
     }).join("");
     const worst = devs.filter((d) => d.availability < 100).length, nGuests = devs.filter((d) => d.guest).length, nDevs = devs.length - nGuests;
     const impaired = r.impaired > 0 ? esc(fmtUptime(r.impaired)) : "0";
@@ -5545,6 +5551,17 @@ PAGES["/reports"] = async (el, token) => {
       ${devs.length ? `<div class="panel flush"><div class="table-wrap"><table class="resp resp-grid rp-table"><thead><tr><th>Gerät</th><th>Verfügbarkeit</th><th class="num">Ausfälle</th><th class="num">Ausfallzeit</th><th class="num">Längster Ausfall</th><th class="num">Beeinträchtigt</th><th class="num">Hinweise</th><th><span class="sr-only">Details</span></th></tr></thead><tbody>${rows}</tbody></table></div></div>`
         : empty("Keine Geräte im Zeitraum", "Geräte erscheinen ab dem Tag, an dem sie angelegt wurden.", "", "chart")}
       <p class="rp-note muted small">Verfügbarkeit: Anteil der Zeit, in der das Gerät erreichbar war und kein betriebskritischer Check durch einen Fehler kritisch war (Beeinträchtigung). VMs, Container und UniFi-Geräte stehen in eigenen Zeilen: Ist eine betriebskritische VM gestoppt oder ein Access Point getrennt, ist das ihr Ausfall – nicht der des Hosts. Betriebskritisch sind von sich aus Erreichbarkeit, Dienste, Datenbankserver, VMs, Container, Verbindungen, Internet und VPN; Testsysteme und Unwichtiges stellt man auf der Seite des Checks auf „Nicht betriebskritisch“. Warnungen (z. B. Speicher fast voll), Werte über einem Schwellwert (CPU, Arbeitsspeicher, Platte) und Checks, die nicht betriebskritisch sind, stehen als Hinweise im Bericht, senken die Verfügbarkeit aber nicht. Wartungszeiten zählen als verfügbar. Alarme werden 400 Tage aufbewahrt.</p>`;
+    qsa("[data-rp-test]", box).forEach((b) => b.onclick = () => run(b, async () => {
+      const d = devs[+b.dataset.rpTest], cur = (await GET(`/api/devices/${enc(d.id)}`)).device;
+      if (d.guest) {
+        // back to the default (guests are business-critical by kind), unless a pattern says otherwise
+        const rest = setImpact(cur.impact || [], d.guest, "");
+        cur.impact = !d.test ? setImpact(rest, d.guest, "low") : impactMode(rest, d.guest) === "low" ? setImpact(rest, d.guest, "high") : rest;
+      }
+      else cur.test = !d.test;
+      await PUT(`/api/devices/${enc(d.id)}`, cur);
+      await load();
+    }, "Gespeichert."));
     qsa("[data-toggle]", box).forEach((b) => b.onclick = () => {
       const row = qs("#rp-d-" + b.dataset.toggle, box), open = row.hidden;
       row.hidden = !open;

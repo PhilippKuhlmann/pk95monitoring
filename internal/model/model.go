@@ -65,6 +65,9 @@ type Device struct {
 	Enabled  bool   `json:"enabled"`
 	Interval int    `json:"interval"`  // seconds between polls; 0 = default of the type (see PollInterval)
 	NoAlerts bool   `json:"no_alerts"` // states are shown, but no alerts/notifications are raised
+	// Test marks a test system: none of its checks is business-critical, not even reachability,
+	// so reports list its problems as notes (see Critical).
+	Test bool `json:"test,omitempty"`
 	// AutoAccept monitors checks found after the first inventory at once instead of listing
 	// them as new (undecided) checks.
 	AutoAccept bool `json:"auto_accept,omitempty"`
@@ -325,9 +328,13 @@ func (d Device) DefaultCritical(key string) bool {
 	return false
 }
 
-// Critical reports whether a check is business-critical: a rule decides like in CheckMode
-// (exact before the longest pattern), else the kind (DefaultCritical). Reachability always is.
+// Critical reports whether a check is business-critical: nothing of a test system is, else a
+// rule decides like in CheckMode (exact before the longest pattern), else the kind
+// (DefaultCritical). Reachability always is (of a device that is no test system).
 func (d Device) Critical(key string) bool {
+	if d.Test {
+		return false
+	}
 	if key == ReachKey {
 		return true
 	}

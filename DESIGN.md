@@ -1410,7 +1410,8 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   `id` = device; those the device has now and those with alerts): the critical time of a business-critical guest
   by itself is its outage, the host row leaves guests out. Rows least available first, totals weighted by covered
   time. Maintenance raises no alerts and counts as available. Business-critical
-  (`model.Device.Critical`): `Device.Impact` (`[{match, impact}]`, match like a check rule, impact `high` or `low`;
+  (`model.Device.Critical`): nothing of a test system (`Device.Test`, "Testsystem" in the device form and in the
+  report details, which also toggle a guest's `Impact`), else `Device.Impact` (`[{match, impact}]`, match like a check rule, impact `high` or `low`;
   validation `impact.N.match` / `impact.N.impact`, ≤ 200), else by kind (`DefaultCritical`): reach, interfaces,
   services, systemd, AD, SQL Server instances (not databases and jobs), Hyper-V host and VMs, Docker and containers,
   PVE cluster/nodes/guests/HA/Ceph, Redfish volumes, UniFi WAN and devices, OPNsense gateways/VPN/services,
