@@ -2,11 +2,12 @@
 
 # Agent für Linux und Windows
 
-Installation des PK95-Agents und was er von selbst erkennt: Active Directory, Hyper-V, SQL Server, SMART-Werte, Docker und Podman.
+Installation des PK95-Agents und was er von selbst erkennt: Active Directory, Hyper-V, SQL Server, Virenschutz (Microsoft Defender, Securepoint), SMART-Werte, Docker und Podman.
 
 - [Active Directory](#active-directory)
 - [Hyper-V](#hyper-v)
 - [SQL Server](#sql-server)
+- [Virenschutz](#virenschutz)
 - [SMART-Werte der Platten](#smart-werte-der-platten)
 - [Docker und Podman](#docker-und-podman)
 - [Agent und API kombinieren](#agent-und-api-kombinieren)
@@ -148,6 +149,39 @@ Fehlen die Rechte, sagt es der Check der Instanz und zeigt das T-SQL in seinen F
 
 Sicherungen mit Veeam (anwendungsgesteuert) oder einem Wartungsplan stehen in msdb und zählen. Einzelne Datenbanken
 oder Aufträge schaltest du mit einer Check-Regel ab (`mssql:db:<instanz>/<datenbank>`, `mssql:job:*`).
+
+## Virenschutz
+
+Auf Windows-Servern prüft der Agent den Virenschutz von selbst, ohne Einstellung: **Microsoft Defender** und
+**Securepoint Antivirus Pro** (alle 15 Minuten; einen Server ohne den jeweiligen Virenschutz fragt er nur alle sechs
+Stunden). Die Checks stehen in der Gruppe **Virenschutz**. Das Alter der Virensignaturen (`av.signature_age`) warnt
+bei beiden ab 3 und ist kritisch ab 7 Tagen – beide aktualisieren mehrmals am Tag; sind die Signaturen alt, klemmt das
+Update (Internet, Proxy, WSUS).
+
+### Microsoft Defender
+
+- **Microsoft Defender:** Virenschutz oder Echtzeitschutz ausgeschaltet = kritisch, dazu das Alter der Signaturen. Als
+  Fakten: Versionen, letzter Schnell- und vollständiger Scan, Manipulationsschutz und Verhaltensüberwachung.
+- **Bedrohungen:** die Funde der letzten 30 Tage. Ein Fund, der noch da ist (nicht entfernt, Quarantäne
+  fehlgeschlagen), ist kritisch. Ein Fund, den Defender in den letzten 24 Stunden entfernt oder in Quarantäne
+  verschoben hat, warnt – jemand sollte wissen, dass auf dem Server Schadsoftware war. Danach steht er nur noch in den
+  Fakten. Funde, die ein Administrator zugelassen hat, zählen nicht.
+
+Ist ein anderer Virenschutz zuständig, ist ein abgeschalteter Defender kein Fehler: Im **passiven Modus** sagt der
+Check nur „Passiver Modus“, neben Securepoint Antivirus „Nicht aktiv – zuständig ist Securepoint Antivirus“. Ist
+Defender ganz entfernt, legt der Agent keine Defender-Checks an.
+
+### Securepoint Antivirus Pro
+
+Der Check **Securepoint Antivirus** liest den Dienst **GuardX**, den Echtzeitschutz aus `conf\guardx.conf` und die
+Einträge von Securepoint im Anwendungsprotokoll:
+
+- Dienst GuardX läuft nicht oder Echtzeitschutz ausgeschaltet = kritisch.
+- Signaturen: seit dem letzten Update-Lauf (Securepoint prüft alle 20 Minuten) bzw. der letzten neuen Virendatenbank.
+- Als Fakten: Version, Virendatenbank und IKARUS-Engine, letzte Aktualisierung, Infektionsliste.
+
+Gefundene Schadsoftware wertet der Agent bei Securepoint noch nicht aus – das kommt, sobald klar ist, wie Securepoint
+einen Fund protokolliert.
 
 ## SMART-Werte der Platten
 

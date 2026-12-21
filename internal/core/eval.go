@@ -86,6 +86,7 @@ var metricLabels = map[string][2]string{
 	"mssql.log_backup_age": {"Letzte Protokollsicherung vor", "h"},
 	"mssql.express_usage":  {"Express-Grenze (10 GB) belegt", "%"},
 	"ad.time_offset":       {"Zeitabweichung zum PDC", "s"},
+	"av.signature_age":     {"Virensignaturen alt", "d"},
 	"fan.rpm":              {"Lüfter", "rpm"},
 	"printer.toner":        {"Toner", "%"},
 	"printer.pages":        {"Gedruckte Seiten", ""},

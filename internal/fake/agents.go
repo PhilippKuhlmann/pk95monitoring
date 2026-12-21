@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"pk95monitoring/internal/addc"
+	"pk95monitoring/internal/antivirus"
 	"pk95monitoring/internal/core"
 	"pk95monitoring/internal/docker"
 	"pk95monitoring/internal/hyperv"
@@ -198,6 +199,40 @@ func demoAgents(now time.Time) []*simAgent {
 		a.ref = t
 	}
 	return list
+}
+
+// defenderReport is the Microsoft Defender state of a demo Windows host at t (what
+// antivirus.DefenderScript would print): signatures every three hours, a quick scan each night at 02:00
+// and on fs01 a trojan in a share that went into quarantine four days ago.
+func (a *simAgent) defenderReport(t int64) antivirus.Defender {
+	now := time.Unix(t, 0).Local()
+	scan := time.Date(now.Year(), now.Month(), now.Day(), 2, 0, 0, 0, now.Location()).Add(time.Duration(a.seed*600) * time.Second)
+	if scan.After(now) {
+		scan = scan.AddDate(0, 0, -1)
+	}
+	sig := t - (t+int64(a.seed*1000))%(3*3600) - 300
+	r := antivirus.Defender{Available: true, Read: true, Mode: "Normal", Service: true, Antivirus: true, Realtime: true, Behavior: true,
+		Tamper: true, Product: "4.18.25110.5", Engine: "1.1.25110.1", Signature: fmt.Sprintf("1.443.%d.0", 300+sig/(3*3600)%900),
+		SignatureUpdated: sig, QuickScan: scan.Unix(), FullScan: scan.Unix() - 6*86400}
+	if a.name == "fs01" {
+		r.Detections = []antivirus.Detection{{Name: "Trojan:Win32/Wacatac.B!ml", Severity: 5, Status: 3, Success: true, Time: t - 4*86400 - 5*3600,
+			Resources: []string{`file:_E:\Freigabe\Buchhaltung\Rechnung_2026-12.pdf.exe`}}}
+	}
+	return r
+}
+
+// securepointReport is Securepoint Antivirus Pro on a demo host at t (what
+// antivirus.SecurepointScript would print): the updater runs every 20 minutes, a new virus
+// database comes every six hours.
+func (a *simAgent) securepointReport(t int64) antivirus.Securepoint {
+	run := t - t%1200 - 30
+	vdb := t - t%(6*3600) - 1500
+	return antivirus.Securepoint{Available: true, Service: "Running", Start: "Automatic", Product: "Securepoint Antivirus Pro",
+		Version: "3.8.14", Realtime: "yes", VDBTime: vdb,
+		Update: &antivirus.SPEvent{Time: run, Message: "Update completed ([UPDATE] Update completed: (0) All up to date.)"},
+		Versions: &antivirus.SPEvent{Time: vdb, Message: fmt.Sprintf("Installed versions: \r\nVirus database: %d (%s)\r\nScan engine: 6.6.5\r\nUpdater: 4.4.23",
+			109000+vdb/(6*3600)%1000, time.Unix(vdb, 0).Local().Format("02.01.2006 15:04"))},
+		Infections: &antivirus.SPEvent{Time: vdb, Message: "No infection in list!"}}
 }
 
 // sqlReport is the SQL Server state of a demo host at t (what mssql.Script would print):
@@ -554,6 +589,11 @@ func (a *simAgent) checks(c *core.Core, t int64, services []string) []model.Chec
 	out = append(out, up)
 	if a.os == "windows" || a.os == "linux" {
 		out = append(out, a.eventChecks(c, t)...)
+	}
+	if a.os == "windows" && a.name == "sql01" { // Securepoint instead of Defender, which was removed
+		out = append(out, antivirus.SecurepointChecks(a.securepointReport(t), nil, time.Unix(t, 0))...)
+	} else if a.os == "windows" {
+		out = append(out, antivirus.DefenderChecks(a.defenderReport(t), nil, time.Unix(t, 0))...)
 	}
 	if len(a.hyperV) > 0 {
 		out = append(out, hyperv.Checks(a.hyperVReport(t), nil, time.Unix(t, 0))...)

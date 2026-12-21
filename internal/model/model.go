@@ -800,6 +800,8 @@ func DefaultThresholds() []Threshold {
 		// files close to the 10 GB limit
 		{Metric: "mssql.log_backup_age", Warn: f(24), Crit: f(72)},
 		{Metric: "mssql.express_usage", Warn: f(80), Crit: f(95)},
+		// Microsoft Defender: signatures update several times a day; three days old means updates fail
+		{Metric: "av.signature_age", Warn: f(3), Crit: f(7)},
 		{Metric: "m365.cred_days", Warn: f(30), Crit: f(7), Below: true},
 		{Metric: "m365.sub_days", Warn: f(14), Crit: f(3), Below: true},
 		// firewall subscriptions (Sophos): a month to renew, crit in the last week

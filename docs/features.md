@@ -15,7 +15,8 @@
   SSH-Anmeldeversuche …). Harmlose Meldungen blendet „Ignorieren“ für ein Gerät oder alle aus. Der Agent schickt seine Werte per HTTPS an den Server – auch hinter einer Firewall, ohne
   offene Ports beim Kunden-Server. Ist der Server kurz nicht erreichbar, puffert er und liefert nach.
   Unter Windows erkennt er außerdem Domänencontroller (Active Directory), Hyper-V-Hosts und **SQL Server**
-  (Instanzen, Datenbanken, Sicherungen, SQL-Agent-Aufträge) und überwacht sie von selbst; unter Linux ebenso
+  (Instanzen, Datenbanken, Sicherungen, SQL-Agent-Aufträge) und überwacht sie von selbst, ebenso den **Virenschutz**
+  (Microsoft Defender und Securepoint Antivirus: Echtzeitschutz, Alter der Signaturen, bei Defender auch Funde); unter Linux ebenso
   **Docker- und Podman-Container** (läuft er, Healthcheck, Neustartschleifen, CPU, Arbeitsspeicher, Netzwerk).
 - **SNMP-Geräte (v1, v2c, v3):** Switches (Ports, Verkehr, Fehler, LLDP-Nachbarn, PoE; Diagramme je Port),
   UniFi-Switches mit eigenem Profil (CPU, Arbeitsspeicher, Temperaturen, Lüfter, Netzteile, PoE-Budget), USV
