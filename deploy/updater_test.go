@@ -31,6 +31,17 @@ case "$1 $2" in
 esac
 `
 
+// fakeSetpriv runs the command like setpriv, but only inside the data directory $DATA and without
+// a path through it: the volume's owner may not pass the directories above a named volume
+// (/var/lib/docker is 0710 root), so an absolute path would fail there.
+const fakeSetpriv = `#!/bin/sh
+while [ "$1" != -- ]; do shift; done
+shift
+[ "$(pwd -P)" = "$(cd "$DATA" && pwd -P)" ] || { echo "setpriv: not in the data directory: $(pwd)" >&2; exit 98; }
+for a; do case "$a" in "$DATA"*) echo "setpriv: path through the data directory: $a" >&2; exit 98 ;; esac; done
+exec "$@"
+`
+
 func TestUpdaterRun(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script for Linux")
@@ -67,7 +78,7 @@ func TestUpdaterRun(t *testing.T) {
 				}
 			}
 			write(filepath.Join(bin, "docker"), fakeDocker, 0o755)
-			write(filepath.Join(bin, "setpriv"), "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n", 0o755)
+			write(filepath.Join(bin, "setpriv"), fakeSetpriv, 0o755)
 			write(filepath.Join(bin, "stat"), "#!/bin/sh\necho 10001\n", 0o755)
 			write(filepath.Join(bin, "sleep"), "#!/bin/sh\n", 0o755)
 			write(filepath.Join(root, "image"), "old\n", 0o644)
@@ -79,7 +90,7 @@ func TestUpdaterRun(t *testing.T) {
 			write(filepath.Join(data, "update", "request.json"), `{"requested":1,"tag":"`+c.tag+`"}`, 0o644)
 
 			cmd := exec.Command("sh", script, "run", "mon", data, dir, "mon")
-			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "STATE="+root, "BROKEN="+c.broken, "PULL_FAILS="+c.pullFails)
+			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "STATE="+root, "DATA="+data, "BROKEN="+c.broken, "PULL_FAILS="+c.pullFails)
 			out, err := cmd.CombinedOutput()
 			if err != nil && c.code != 2 {
 				t.Fatalf("%v: %s", err, out)

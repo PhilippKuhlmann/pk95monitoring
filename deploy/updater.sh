@@ -27,12 +27,15 @@ die() { echo "updater: $*" >&2; exit 1; }
 
 inspect() { docker inspect -f "$2" "$1" 2>/dev/null || true; }
 
-owner_of() { # sets OWNER_UID/OWNER_GID to the owner of the data directory
-	OWNER_UID=$(stat -c %u "$1") OWNER_GID=$(stat -c %g "$1")
+owner_of() { # sets OWNER_UID/OWNER_GID to the owner of the data directory, OWNER_DIR to it
+	OWNER_DIR="$1" OWNER_UID=$(stat -c %u "$1") OWNER_GID=$(stat -c %g "$1")
 }
 
-asowner() { # run a command as the owner of the data directory (the container's uid)
-	setpriv --reuid="$OWNER_UID" --regid="$OWNER_GID" --clear-groups -- "$@"
+# asowner runs a command as the owner of the data directory (the container's uid), inside that
+# directory: paths are relative to it. The owner may not pass the directories above it (a named
+# volume lies under /var/lib/docker, mode 0710 root), so root changes into it first.
+asowner() {
+	(cd "$OWNER_DIR" && setpriv --reuid="$OWNER_UID" --regid="$OWNER_GID" --clear-groups -- "$@")
 }
 
 install_units() {
@@ -54,7 +57,7 @@ install_units() {
 	chmod 0755 "$LIB/updater.sh"
 	# the container (uid 10001) writes the request; the directory belongs to it
 	owner_of "$data"
-	asowner sh -c 'mkdir -p "$1" && chmod 0755 "$1"' sh "$data/update"
+	asowner sh -c 'mkdir -p "$1" && chmod 0755 "$1"' sh update
 
 	unit="pk95mon-update-$container"
 	cat >"$UNITS/$unit.path" <<EOF
@@ -78,7 +81,7 @@ ExecStart=$LIB/updater.sh run "$container" "$data" "$dir" "$service"
 TimeoutStartSec=60min
 EOF
 	printf '{"version":2,"mode":"%s","installed":%s}\n' "$mode" "$(date +%s)" |
-		asowner sh -c 'umask 022; cat >"$1.tmp" && mv -f "$1.tmp" "$1"' sh "$data/update/helper.json"
+		asowner sh -c 'umask 022; cat >"$1.tmp" && mv -f "$1.tmp" "$1"' sh update/helper.json
 	systemctl daemon-reload
 	systemctl enable --now "$unit.path" >/dev/null
 	echo "Eingerichtet für $container ($mode in $dir). Updates lassen sich jetzt im Monitoring unter Einstellungen → Aktualisierung installieren."
@@ -93,14 +96,14 @@ uninstall_units() {
 	data=$(inspect "$container" '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}')
 	if [ -n "$data" ]; then
 		owner_of "$data"
-		asowner rm -f "$data/update/helper.json" || true
+		asowner rm -f update/helper.json || true
 	fi
 	echo "Entfernt für $container."
 }
 
 status() { # state tag started [finished code]
 	printf '{"state":"%s","tag":"%s","started":%s,"finished":%s,"code":%s}\n' "$1" "$2" "$3" "${4:-0}" "${5:-0}" |
-		asowner sh -c 'umask 022; cat >"$1.tmp" && mv -f "$1.tmp" "$1"' sh "$DATA/update/status.json"
+		asowner sh -c 'umask 022; cat >"$1.tmp" && mv -f "$1.tmp" "$1"' sh update/status.json
 }
 
 wait_ready() { # container – until it is healthy; fails when it keeps restarting or takes 10 minutes
@@ -145,7 +148,7 @@ run_update() {
 	[ $# -eq 4 ] || die "Aufruf: updater.sh run CONTAINER DATA DIR SERVICE"
 	container="$1" DATA="$2" dir="$3" service="$4"
 	owner_of "$DATA"
-	req="$DATA/update/request.json"
+	req=update/request.json
 	asowner test -f "$req" || exit 0
 	tag=$(asowner sh -c 'sed -n "s/.*\"tag\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$1" | head -n 1; rm -f "$1"' sh "$req")
 	started=$(date +%s)
@@ -162,7 +165,7 @@ run_update() {
 	else
 		compose_update "$container" "$service" >"$out" 2>&1 || code=$?
 	fi
-	asowner sh -c 'umask 022; cat >"$1.tmp" && mv -f "$1.tmp" "$1"' sh "$DATA/update/update.log" <"$out" || true
+	asowner sh -c 'umask 022; cat >"$1.tmp" && mv -f "$1.tmp" "$1"' sh update/update.log <"$out" || true
 	rm -f "$out"
 	if [ "$code" = 0 ]; then
 		status done "$tag" "$started" "$(date +%s)" 0
