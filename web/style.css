@@ -111,6 +111,16 @@ main { margin-left: 256px; padding: 64px 0 40px; min-height: 100vh; }
 .page-head .sub { margin-top: 2px; font-size: 14px; color: var(--muted); max-width: 90ch; }
 .page-head h1, .page-head .sub, .back { overflow-wrap: anywhere; } /* long host names */
 .page-head .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* device page: the facts under the name, one item each; an item wraps as a whole, the buttons stay
+   beside the name while there is room */
+.page-head:has(.dev-meta) > div:first-child { flex: 1 1 440px; }
+.dev-meta { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 6px 0 0; padding: 0; list-style: none; }
+.dev-meta li { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink-2); }
+.dev-meta li > .icon { width: 16px; height: 16px; color: var(--muted); }
+.dev-meta .mono { font-size: 13px; }
+.dev-meta a { color: inherit; text-decoration: underline dotted var(--faint); text-underline-offset: 3px; }
+.dev-meta a:hover { color: var(--accent-ink); text-decoration: underline solid; }
+.dev-meta .dm-next { color: var(--muted); }
 .back { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; color: var(--muted); text-decoration: none; margin-bottom: 4px; }
 .back:hover { color: var(--accent); }
 .back .icon { width: 16px; height: 16px; stroke-width: 2; }
