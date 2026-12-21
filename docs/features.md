@@ -8,7 +8,7 @@
   Leserechten auf einem Knoten genügt, auch für einen ganzen Cluster.
 - **Linux- und Windows-Server mit dem PK95-Agent:** CPU, Arbeitsspeicher, Auslagerung, Festplatten, Netzwerk,
   Dienste (systemd-Units bzw. Windows-Dienste, auf Wunsch alle automatisch startenden), fehlgeschlagene
-  systemd-Units, SMART-Werte der Platten (Linux, auch USB), Updates (apt, dnf, Windows Update; Neustart nötig = Warnung; unter Windows auch letzte
+  systemd-Units, SMART-Werte der Platten (Linux auch USB, Windows ohne Zusatzsoftware), Updates (apt, dnf, Windows Update; Neustart nötig = Warnung; unter Windows auch letzte
   Installation und fehlgeschlagene Updates) und unter Windows das Ereignisprotokoll – nach Regeln (Festplattenfehler,
   Bluescreen, fehlgeschlagene Sicherung, abgestürzte Dienste, Anmeldeversuche …) statt jeder Fehlermeldung; unter
   Linux ebenso das systemd-Journal (OOM-Killer, E/A- und Dateisystemfehler, SMART, Programmabstürze,

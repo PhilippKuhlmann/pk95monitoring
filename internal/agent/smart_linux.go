@@ -12,10 +12,6 @@ import (
 	"pk95monitoring/internal/smart"
 )
 
-// smartWait is how long the first report waits for the disks: without them an agent restart
-// would drop their checks for one report and close their alerts.
-const smartWait = 45 * time.Second
-
 // smartChecks reports the SMART values of the physical disks, read with smartctl
 // (smartmontools) every 30 minutes and when a disk was attached or removed. Nothing is
 // reported without smartctl, on Proxmox VE nodes (the server reads their disks over the API)

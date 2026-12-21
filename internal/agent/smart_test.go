@@ -42,3 +42,22 @@ func TestDiskHealthChecks(t *testing.T) {
 		t.Error("a USB stick inherits the values of the disk before it")
 	}
 }
+
+func TestWindowsDisks(t *testing.T) {
+	temp := func(v float64) *float64 { return &v }
+	nvme := smart.WinDisk{Number: "0", Model: "Samsung SSD 980 PRO 1TB", Serial: "S5GX", Bus: 17, Health: 0, Temp: temp(38), Wear: temp(3)}
+	usb := smart.WinDisk{Number: "2", Model: "WD Elements 25A3", Serial: "WX12", Media: 3, Bus: 7, Temp: temp(30)}
+	vm := smart.WinDisk{Number: "1", Model: "Virtual Disk", Serial: "", Bus: 10}
+	known := mergeWinDisks(nil, []smart.WinDisk{nvme, usb, vm})
+	ch := diskHealthChecks(known)
+	if len(ch) != 2 || ch[0].Key != "smart:S5GX" || ch[0].Facts["Gerät"] != "Datenträger 0" || ch[0].Removable ||
+		ch[1].Key != "smart:WX12" || !ch[1].Removable || ch[1].Facts["Wechseldatenträger"] != "USB" {
+		t.Fatalf("checks %+v", ch)
+	}
+	// the NVMe disk answers nothing any more: it stays without values
+	nvme.Temp, nvme.Wear = nil, nil
+	ch = diskHealthChecks(mergeWinDisks(known, []smart.WinDisk{nvme, usb}))
+	if len(ch) != 2 || !ch[0].Unreadable || len(ch[0].Metrics) != 0 {
+		t.Errorf("unreadable %+v", ch)
+	}
+}

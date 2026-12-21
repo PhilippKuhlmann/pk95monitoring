@@ -64,7 +64,7 @@ type simAgent struct {
 	memBase, memAmp     float64
 	swapPct             float64
 	disks               []simDisk
-	smart               []simSmart // linux: physical disks read with smartctl
+	smart               []simSmart // physical disks: smartctl (Linux), storage API (Windows)
 	iface               string
 	rxBase, txBase      float64 // bytes/s
 	services            []string
@@ -180,6 +180,9 @@ func demoAgents(now time.Time) []*simAgent {
 			cpuBase: 21, cpuAmp: 9, memBase: 71, memAmp: 2,
 			disks: []simDisk{{mount: "C:", fs: "NTFS", total: 240 * gib, pct: 38, amp: 0.2},
 				{mount: "D:", fs: "ReFS", total: 7450 * gib, pct: 64, amp: 0.4}},
+			// the boot mirror; D: is a logical drive of the RAID controller, which Windows has no SMART values of
+			smart: []simSmart{{dev: "Datenträger 0", model: "SAMSUNG MZ1L2480HCHQ-00A07", serial: "S665NE0T100231", size: "447 GiB", temp: 41, wear: 4, hours: "9.120 h (1,0 Jahre)"},
+				{dev: "Datenträger 1", model: "SAMSUNG MZ1L2480HCHQ-00A07", serial: "S665NE0T100245", size: "447 GiB", temp: 43, wear: 4, hours: "9.120 h (1,0 Jahre)"}},
 			iface: "vEthernet (LAN)", rxBase: 9.5e6, txBase: 7.2e6, services: []string{"vmms"},
 			known: map[string]simService{"vmms": {"Hyper-V-VM-Verwaltung", true}, "W32Time": {"Windows-Zeitgeber", true},
 				"vmcompute": {"Hyper-V-Hostcomputedienst", true}},
@@ -525,11 +528,16 @@ func (a *simAgent) checks(c *core.Core, t int64, services []string) []model.Chec
 	}
 
 	for i, s := range a.smart {
-		ch := smart.Disk{Key: "smart:" + s.serial, Name: "Platte " + s.model + " (" + s.serial + ")", Instance: s.serial,
+		d := smart.Disk{Key: "smart:" + s.serial, Name: "Platte " + s.model + " (" + s.serial + ")", Instance: s.serial,
 			Model: s.model, Serial: s.serial, Type: "SSD", Size: s.size, Health: "PASSED",
 			Values: smart.Values{Facts: map[string]string{"Betriebsstunden": s.hours}, V: map[string]float64{
 				"disk.temp": math.Round(s.temp + 2*a.wave(t, 9+float64(i))), "disk.wearout": s.wear, "disk.spare": 100,
-				"disk.reallocated": 0, "disk.pending": 0, "disk.uncorrectable": 0, "disk.crc_errors": 0}}}.Check()
+				"disk.reallocated": 0, "disk.pending": 0, "disk.uncorrectable": 0, "disk.crc_errors": 0}}}
+		if a.os == "windows" { // what the storage API of Windows tells of an NVMe disk
+			d.Type, d.Health = "NVME", "OK"
+			d.Values.V = map[string]float64{"disk.temp": d.Values.V["disk.temp"], "disk.wearout": s.wear, "disk.uncorrectable": 0}
+		}
+		ch := d.Check()
 		ch.Facts["Gerät"] = s.dev
 		out = append(out, ch)
 	}

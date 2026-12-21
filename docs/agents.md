@@ -185,8 +185,8 @@ einen Fund protokolliert.
 
 ## SMART-Werte der Platten
 
-Auf Linux-Servern liest der Agent die SMART-Werte aller Platten: Temperatur, Verschleiß, Reserve, defekte Sektoren,
-Medienfehler, Betriebsstunden. Er braucht dafür `smartctl` ab Version 7.0:
+Der Agent liest die SMART-Werte der Platten unter Linux und Windows: Temperatur, Verschleiß, defekte Sektoren,
+Betriebsstunden und mehr. **Linux** braucht dafür `smartctl` ab Version 7.0:
 
 ```bash
 apt install smartmontools
@@ -199,6 +199,19 @@ apt install smartmontools
   [Wechseldatenträger](monitoring.md#wechseldatenträger-usb-festplatten).
 - Gelesen wird alle 30 Minuten und wenn eine Platte dazukommt oder fehlt. Schlafende Platten werden nicht geweckt.
 - Auf Proxmox-VE-Knoten liest der Agent kein SMART: Dort kommen die Werte über die API.
+
+**Windows** braucht keine Zusatzsoftware: Der Agent fragt die Speicherverwaltung von Windows (wie
+`Get-PhysicalDisk` und `Get-StorageReliabilityCounter`) und den Plattentreiber, ab Windows Server 2012.
+
+- Gelesen werden Zustand (gesund, Warnung, fehlerhaft), Temperatur, Verschleiß und Betriebsstunden, bei NVMe-Platten
+  außerdem nicht korrigierbare Lese- und Schreibfehler. Bei SATA-Platten kommen die SMART-Attribute des Treibers dazu:
+  neu zugewiesene und ausstehende Sektoren, nicht korrigierbare Fehler, CRC-Fehler, Einschaltvorgänge – und ob ein
+  Attribut unter der Grenze des Herstellers liegt oder der Treiber einen Ausfall vorhersagt (beides kritisch).
+- Der Check heißt wie unter Linux (`smart:<Seriennummer>`), das Gerät steht wie in der Datenträgerverwaltung da
+  („Datenträger 0“). Gelesen wird alle 30 Minuten.
+- Nicht zu sehen sind Platten hinter einem RAID-Controller: Windows kennt nur dessen logisches Laufwerk. Deren Zustand
+  liefert der Controller selbst, z. B. über [Redfish](devices.md#server-hardware-redfish) (iDRAC, iLO). Virtuelle Platten in VMs und USB-Platten,
+  deren Gehäuse nichts durchreicht, entfallen ebenfalls.
 
 ## Docker und Podman
 
