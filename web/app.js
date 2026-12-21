@@ -302,6 +302,7 @@ const METRIC_LABELS = {
   "forecast.days": ["Voll in", "d"],
   "ad.repl_age": ["Letzte AD-Replikation vor", "h"],
   "ad.time_offset": ["Zeitabweichung zum PDC", "s"],
+  "av.signature_age": ["Virensignaturen alt", "d"],
   "m365.sync_age": ["Letzte Entra-Connect-Synchronisierung vor", "h"],
   "m365.cred_days": ["Restlaufzeit App-Geheimnis", "d"],
   "m365.sub_days": ["Restlaufzeit Abonnement", "d"],
@@ -2981,7 +2982,7 @@ function bindRowLinks(root) {
 }
 
 // ---------- check views ----------
-const GROUP_ORDER = ["Status", "Cluster", "Knoten", "System", "Hochverfügbarkeit", "Gateways", "VPN", "Festplatten", "Speicher", "VMs", "Container", "VMs / Container", "Active Directory", "Microsoft 365", "Lizenzen", "App-Registrierungen", "SQL Server", "SQL-Datenbanken", "SQL-Agent-Aufträge", "UniFi", "UniFi-Geräte", "UniFi Protect", "Kameras", "Hyper-V", "Hyper-V Replikation", "Docker", "Netzteile", "Kühlung", "RAID", "Netzwerk", "Schnittstellen", "PoE", "USV", "Drucker", "Sensoren", "Platten", "Dienste", "Updates", "Sicherungen", "Replikation", "Zertifikate", "Eigene Werte", "Netzwerk-Checks"];
+const GROUP_ORDER = ["Status", "Cluster", "Knoten", "System", "Hochverfügbarkeit", "Gateways", "VPN", "Festplatten", "Speicher", "VMs", "Container", "VMs / Container", "Active Directory", "Microsoft 365", "Lizenzen", "App-Registrierungen", "SQL Server", "SQL-Datenbanken", "SQL-Agent-Aufträge", "UniFi", "UniFi-Geräte", "UniFi Protect", "Kameras", "Hyper-V", "Hyper-V Replikation", "Docker", "Virenschutz", "Netzteile", "Kühlung", "RAID", "Netzwerk", "Schnittstellen", "PoE", "USV", "Drucker", "Sensoren", "Platten", "Dienste", "Updates", "Sicherungen", "Replikation", "Zertifikate", "Eigene Werte", "Netzwerk-Checks"];
 // tableKind: checks of large groups are table rows (Proxmox nodes, guests and storage, switch ports,
 // toner); every other check is a card.
 // FILL_METRICS: fill levels (percent) the core forecasts (forecast.days, see core/forecast.go).
@@ -3262,6 +3263,7 @@ function cardValue(c) {
     return { text: fmtUptime(v("uptime")), sub };
   }
   const m = firstMetric(c, (x) => !SPARK_SKIP.has(x.n) && isNum(x.v));
+  if (has("av.signature_age")) { const d = v("av.signature_age"); return { word: true, text: d < 1 ? "Aktuell" : `${fmtNum(d, 1)} Tage alt`, sub: "Virensignaturen", spark: sp("av.signature_age") }; }
   if (m) return { text: fmtVal(m.v, mUnit(m)), sub: m.i && !String(c.name).includes(m.i) ? instLabel(m.n, m.i) : metricLabel(m.n), spark: { names: [m.n], inst: m.i || "" }, generic: true };
   // SSDs of a Proxmox node (pve:disk:*) have no metrics, only the wear level as a fact
   if (fa["Verschleiß"]) return { word: true, text: `Verschleiß ${fa["Verschleiß"]}`, sub: [fa.Typ, fa["Größe"]].filter(Boolean).join(" · "), generic: true };
@@ -4891,6 +4893,7 @@ const EXPLAIN = {
   "ping.rtt": { what: "Wie lange ein Ping hin und zurück braucht.", why: "Hohe Laufzeiten machen Anwendungen träge.", todo: ["Netzwerkauslastung und Leitung prüfen."] },
   "http.time": { what: "Wie lange die Webseite für die Antwort braucht.", why: "Langsame Antworten ärgern Nutzer und deuten auf Überlast oder Störungen hin.", todo: ["Server-Auslastung und Protokolle der Webanwendung prüfen."] },
   "ups.battery": { what: "Der Ladestand des USV-Akkus.", why: "Fällt der Strom aus, reicht ein leerer Akku nicht, um die Server sauber herunterzufahren.", todo: ["Prüfen, ob die USV gerade auf Batterie läuft.", "Ältere Akkus (meist 3–5 Jahre) tauschen."] },
+  "av.signature_age": { what: "Wie viele Tage die Virensignaturen alt sind – bei Microsoft Defender und Securepoint Antivirus.", why: "Der Virenschutz holt mehrmals am Tag neue Signaturen. Sind sie Tage alt, erkennt er neue Schadsoftware nicht – meist klemmt das Update: Windows Update oder WSUS (Defender), Internet oder Proxy.", todo: ["Defender: auf dem Server „Update-MpSignature“ in einer PowerShell als Administrator ausführen und die Fehlermeldung lesen; beim WSUS die Klassifizierung „Definitionsupdates“ genehmigen.", "Securepoint: in der Oberfläche „Aktualisieren“ starten und „log\\update.log“ im Programmordner lesen.", "Proxy und Firewall für die Update-Server freigeben (Defender: *.update.microsoft.com, Securepoint: mirrorcdn.mailsecurity.at)."] },
   "ups.runtime": { what: "Wie lange die USV die angeschlossenen Geräte noch versorgen kann.", why: "Ist die Restlaufzeit zu kurz, gehen Server bei einem Stromausfall hart aus – Daten können verloren gehen.", todo: ["Last reduzieren oder Akkus tauschen.", "Automatisches Herunterfahren (NUT) prüfen."] },
   "ups.load": { what: "Wie stark die USV belastet ist.", why: "Eine überlastete USV schaltet ab oder hält nur kurz durch.", todo: ["Geräte auf eine weitere USV verteilen."] },
   "printer.toner": { what: "Der Füllstand des Toners.", why: "Ist er leer, druckt der Drucker nicht mehr.", todo: ["Neuen Toner bestellen."] },

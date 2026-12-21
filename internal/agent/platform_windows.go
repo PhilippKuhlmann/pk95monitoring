@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"pk95monitoring/internal/addc"
+	"pk95monitoring/internal/antivirus"
 	"pk95monitoring/internal/eventrules"
 	"pk95monitoring/internal/hyperv"
 	"pk95monitoring/internal/model"
@@ -28,10 +29,12 @@ type platformState struct {
 	hyperv  *periodic[hyperv.Report]
 	ad      *periodic[addc.Report]
 	sql     *periodic[mssql.Report]
+	av      *periodic[antivirus.Defender]
+	spav    *periodic[antivirus.Securepoint]
 	smart   *periodic[map[smart.Device]knownDisk]
 	disks   map[smart.Device]knownDisk // only used by querySMART
 
-	hvRole, adRole, sqlRole roleProbe
+	hvRole, adRole, sqlRole, avRole, spRole roleProbe
 
 	evMu      sync.Mutex
 	evQueries []eventrules.Query
@@ -71,6 +74,8 @@ func (c *Collector) platformChecks(ctx context.Context, cfg Config, h HostInfo) 
 		c.plat.hyperv = newPeriodic(2*time.Minute, 2*time.Minute, 90*time.Second, c.plat.queryHyperV)
 		c.plat.ad = newPeriodic(5*time.Minute, 2*time.Minute, 2*time.Minute, c.plat.queryAD)
 		c.plat.sql = newPeriodic(5*time.Minute, 2*time.Minute, 3*time.Minute, c.plat.querySQL)
+		c.plat.av = newPeriodic(15*time.Minute, 5*time.Minute, 2*time.Minute, c.plat.queryDefender)
+		c.plat.spav = newPeriodic(15*time.Minute, 5*time.Minute, 2*time.Minute, c.plat.querySecurepoint)
 	}
 	out := serviceChecks(cfg, h.Uptime)
 	if !cfg.SkipUpdates {
@@ -89,8 +94,8 @@ func (c *Collector) platformChecks(ctx context.Context, cfg Config, h HostInfo) 
 		res = dropSelfRestarts(res, cfg.SelfRestarts)
 		out = append(out, eventrules.Evaluate(cfg.EventRules, cfg.EventIgnore, res, time.Now())...)
 	}
-	// The first Hyper-V, AD and SQL Server results are waited for: without them an agent restart would
-	// drop their checks for one report and close their alerts. Later reports use the cache.
+	// The first Hyper-V, AD, SQL Server and antivirus results are waited for: without them an agent
+	// restart would drop their checks for one report and close their alerts. Later reports use the cache.
 	if hv, err, ok := firstResult(ctx, c.plat.hyperv); ok {
 		out = append(out, hyperv.Checks(hv, err, time.Now())...)
 	}
@@ -99,6 +104,18 @@ func (c *Collector) platformChecks(ctx context.Context, cfg Config, h HostInfo) 
 	}
 	if sq, err, ok := firstResult(ctx, c.plat.sql); ok {
 		out = append(out, mssql.Checks(sq, err, time.Now())...)
+	}
+	// Defender switched off is fine while Securepoint Antivirus protects the server
+	other := ""
+	if sp, err, ok := firstResult(ctx, c.plat.spav); ok {
+		out = append(out, antivirus.SecurepointChecks(sp, err, time.Now())...)
+		if err == nil && sp.Available {
+			other = antivirus.SecurepointName
+		}
+	}
+	if av, err, ok := firstResult(ctx, c.plat.av); ok {
+		av.Other = other
+		out = append(out, antivirus.DefenderChecks(av, err, time.Now())...)
 	}
 	out = append(out, c.smartChecks(ctx)...)
 	return out
@@ -178,6 +195,40 @@ func (p *platformState) queryAD(ctx context.Context) (addc.Report, error) {
 		return addc.Report{}, fmt.Errorf("unerwartete Ausgabe %q", truncate(out, 100))
 	}
 	p.adRole.set(r.Available)
+	return r, nil
+}
+
+// queryDefender reads Microsoft Defender Antivirus (antivirus.DefenderScript).
+func (p *platformState) queryDefender(ctx context.Context) (antivirus.Defender, error) {
+	if p.avRole.skip() {
+		return antivirus.Defender{}, nil
+	}
+	out, err := powershell(ctx, antivirus.DefenderScript)
+	if err != nil {
+		return antivirus.Defender{}, err
+	}
+	r, err := antivirus.ParseDefender(out)
+	if err != nil {
+		return antivirus.Defender{}, fmt.Errorf("unerwartete Ausgabe %q", truncate(out, 100))
+	}
+	p.avRole.set(r.Available)
+	return r, nil
+}
+
+// querySecurepoint reads Securepoint Antivirus Pro (antivirus.SecurepointScript).
+func (p *platformState) querySecurepoint(ctx context.Context) (antivirus.Securepoint, error) {
+	if p.spRole.skip() {
+		return antivirus.Securepoint{}, nil
+	}
+	out, err := powershell(ctx, antivirus.SecurepointScript)
+	if err != nil {
+		return antivirus.Securepoint{}, err
+	}
+	r, err := antivirus.ParseSecurepoint(out)
+	if err != nil {
+		return antivirus.Securepoint{}, fmt.Errorf("unerwartete Ausgabe %q", truncate(out, 100))
+	}
+	p.spRole.set(r.Available)
 	return r, nil
 }
 
