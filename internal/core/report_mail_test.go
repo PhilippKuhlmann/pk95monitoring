@@ -53,7 +53,7 @@ func TestMonthlyReportMail(t *testing.T) {
 		t.Fatalf("message %q %q %s", m.Title, m.Body, d.Status)
 	}
 	if len(d.Rows) != 1 || d.Rows[0].ID != "web01" || d.Rows[0].Status != "warning" ||
-		!strings.Contains(d.Rows[0].Info, "1 Ausfall, zusammen 2 Std., längster 2 Std.") || !strings.Contains(d.Rows[0].Info, "2 Alarme, Problemzeit 3 Std. (Festplatte /)") {
+		!strings.Contains(d.Rows[0].Info, "1 Ausfall, zusammen 2 Std., längster 2 Std.") || !strings.Contains(d.Rows[0].Info, "1 Hinweis (Festplatte /)") {
 		t.Fatalf("rows %+v", d.Rows)
 	}
 	if d.Link != "/reports?p=custom&from=2026-10-01&to=2026-10-31" || d.Facts[0].Value != "01.10.2026 – 31.10.2026" {
@@ -61,11 +61,11 @@ func TestMonthlyReportMail(t *testing.T) {
 	}
 	csv := string(m.Attachments[0].Data)
 	if m.Attachments[0].Name != "verfuegbarkeit-2026-10.csv" || !strings.HasPrefix(csv, "\ufeffGerät;Typ;Gruppe;Verfügbarkeit %") || strings.Count(csv, "\n") != 3 ||
-		!strings.Contains(csv, "web01;Agent;;99,73") || !strings.Contains(csv, ";1;120;120;2;180\n") { // 744 or 745 h (summer time ends in October)
+		!strings.Contains(csv, "web01;Agent;;99,73") || !strings.Contains(csv, ";1;120;120;0;0;1;2;180\n") { // 744 or 745 h (summer time ends in October)
 		t.Fatalf("csv %q", csv)
 	}
 	html := notify.HTML(m)
-	if !strings.Contains(html, "Geräte mit Ausfällen oder Alarmen") || !strings.Contains(html, "von PK95 Monitoring verschickt") {
+	if !strings.Contains(html, "Geräte mit Ausfällen, Beeinträchtigungen oder Hinweisen") || !strings.Contains(html, "von PK95 Monitoring verschickt") {
 		t.Fatalf("html %s", html)
 	}
 

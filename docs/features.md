@@ -54,7 +54,8 @@
   ([Anleitung](monitoring.md#eigene-dashboards)). Auf dem **Fernseher** laufen sie im Vollbild und ohne Anmeldung über
   einen geheimen Link, z. B. mit einem [Raspberry Pi](installation.md#fernseher-mit-raspberry-pi).
 - **Übersichten:** Update-Stand aller Server, Systemprotokolle (Windows und Linux) mit Regeln und Ausnahmen, Ablaufdaten aller Zertifikate und Domains samt Speicherprognose („voll in 23 Tagen“), Verfügbarkeitsberichte
-  (auch als Monatsbericht per E-Mail).
+  (auch als Monatsbericht per E-Mail): Ausfälle und Beeinträchtigungen betriebskritischer Checks senken die
+  Verfügbarkeit, Warnungen wie „Speicher fast voll“ stehen nur als Hinweis darin.
 - **Alarme und Benachrichtigungen** per E-Mail, Telegram, ntfy, Gotify oder Webhook – mit Schwellwerten,
   Hysterese, Quittieren und Wartung – spontan oder als wiederkehrendes Wartungsfenster für Geräte und Ordner
   (z. B. monatlich zum Patchday). Benachrichtigungsregeln legen fest, wer was bekommt – mit Erinnerung,

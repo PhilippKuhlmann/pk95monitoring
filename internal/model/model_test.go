@@ -49,3 +49,23 @@ func TestCheckMode(t *testing.T) {
 		t.Errorf("default = %q", got)
 	}
 }
+
+func TestCritical(t *testing.T) {
+	d := Device{Checks: []NetCheck{{ID: "web", Type: NetHTTP}, {ID: "crt", Type: NetTLS}, {ID: "dom", Type: NetDomain}}}
+	for key, want := range map[string]bool{
+		"reach": true, "svc:Spooler": true, "mssql:sqlexpress": true, "mssql:db:sql/erp": false, "mssql:job:sql/x": false,
+		"hv:vm:1": true, "hv:repl:1": false, "disk:C:": false, "cpu": false, "updates": false, "smart:S1": false,
+		"pve:vm:100": true, "pve:storage:pve1:local": false, "unifi:wan:default": true, "net:web": true, "net:crt": false,
+		"net:dom": false, "av:defender": false, "snmp:if:Gi1/0/1": true, "rf:vol:1:0": true, "rf:temps": false,
+	} {
+		if got := d.Critical(key); got != want {
+			t.Errorf("%s: %v", key, got)
+		}
+	}
+	d.Impact = []ImpactRule{{Match: "svc:*", Impact: ImpactLow}, {Match: "svc:MSSQL*", Impact: ImpactHigh}, {Match: "disk:D:", Impact: ImpactHigh}}
+	for key, want := range map[string]bool{"svc:Spooler": false, "svc:MSSQLSERVER": true, "disk:D:": true, "disk:C:": false, "reach": true} {
+		if got := d.Critical(key); got != want {
+			t.Errorf("rule %s: %v", key, got)
+		}
+	}
+}

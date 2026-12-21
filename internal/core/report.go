@@ -10,21 +10,24 @@ import (
 )
 
 // Availability reports are derived from the alerts (kept 400 days): a device is down while
-// its reach check has an alert (unreachable, agent silent); a check has a problem while it
-// has an alert. Maintenance raises no alerts, so it counts as available. An alert's time
-// counts with the severity it has (or had when it ended).
+// its reach check has an alert (unreachable, agent silent) and impaired while a
+// business-critical check (model.Device.Critical) is critical – both count against its
+// availability. Warnings and checks that are not business-critical are notes: they do not
+// lower it. Maintenance raises no alerts, so it counts as available. An alert counts as
+// critical from the first to the last time it was (model.Alert.CritSpan).
 
 // MaxReportDays is the longest period a report covers (the default alert retention).
 const MaxReportDays = 400
 
 // ReportCheck is one check with alerts in the period.
 type ReportCheck struct {
-	Key     string `json:"key"`
-	Name    string `json:"name"`
-	Alerts  int    `json:"alerts"`
-	Crit    int64  `json:"crit"`    // seconds with a critical alert
-	Warn    int64  `json:"warn"`    // seconds with a warning
-	Longest int64  `json:"longest"` // longest alert, seconds
+	Key      string `json:"key"`
+	Name     string `json:"name"`
+	Critical bool   `json:"critical"` // business-critical: its critical time lowers the availability
+	Alerts   int    `json:"alerts"`
+	Crit     int64  `json:"crit"`    // seconds with a critical alert
+	Warn     int64  `json:"warn"`    // seconds with a warning
+	Longest  int64  `json:"longest"` // longest alert, seconds
 }
 
 // ReportDevice is the availability of one device in the period.
@@ -37,14 +40,19 @@ type ReportDevice struct {
 	Enabled  bool   `json:"enabled"`
 	// Covered is the part of the period the device existed (seconds).
 	Covered int64 `json:"covered"`
-	// Availability is the percentage of Covered without an outage.
-	Availability float64       `json:"availability"`
-	Downtime     int64         `json:"downtime"` // seconds unreachable
-	Outages      int           `json:"outages"`
-	Longest      int64         `json:"longest"`      // longest outage, seconds
-	Alerts       int           `json:"alerts"`       // alerts of all checks
-	ProblemTime  int64         `json:"problem_time"` // seconds with at least one alert (reach excluded)
-	Checks       []ReportCheck `json:"checks"`       // checks with alerts, worst first
+	// Availability is the percentage of Covered without an outage or impairment.
+	Availability float64 `json:"availability"`
+	Downtime     int64   `json:"downtime"` // seconds unreachable
+	Outages      int     `json:"outages"`
+	Longest      int64   `json:"longest"` // longest outage, seconds
+	// Impaired is the time a business-critical check was critical while the device was
+	// reachable (seconds); Impairments counts those alerts.
+	Impaired    int64         `json:"impaired"`
+	Impairments int           `json:"impairments"`
+	Notes       int           `json:"notes"`        // other alerts: warnings, checks that are not business-critical
+	Alerts      int           `json:"alerts"`       // alerts of all checks
+	ProblemTime int64         `json:"problem_time"` // seconds with at least one alert (reach excluded)
+	Checks      []ReportCheck `json:"checks"`       // checks with alerts, impairments first
 }
 
 // Report is the availability of all devices in [From, To).
@@ -58,6 +66,9 @@ type Report struct {
 	Availability *float64 `json:"availability"`
 	Downtime     int64    `json:"downtime"`
 	Outages      int      `json:"outages"`
+	Impaired     int64    `json:"impaired"`
+	Impairments  int      `json:"impairments"`
+	Notes        int      `json:"notes"`
 	Alerts       int      `json:"alerts"`
 }
 
@@ -122,7 +133,7 @@ func (c *Core) Report(ctx context.Context, from, to int64) (Report, error) {
 		rd := ReportDevice{ID: d.ID, Name: names[d.ID], Type: d.Type, Group: d.Group, ParentID: d.ParentID, Enabled: d.Enabled,
 			Covered: to - start, Checks: []ReportCheck{}}
 		checks := map[string]*ReportCheck{}
-		var down, problems []span
+		var down, impaired, problems []span
 		for _, a := range byDev[d.ID] {
 			end := a.Ended
 			if end == 0 {
@@ -143,23 +154,38 @@ func (c *Core) Report(ctx context.Context, from, to int64) (Report, error) {
 			problems = append(problems, s)
 			rc := checks[a.CheckKey]
 			if rc == nil {
-				rc = &ReportCheck{Key: a.CheckKey, Name: a.CheckName}
+				rc = &ReportCheck{Key: a.CheckKey, Name: a.CheckName, Critical: d.Critical(a.CheckKey)}
 				checks[a.CheckKey] = rc
 			}
 			rc.Alerts++
 			rc.Longest = max(rc.Longest, dur)
 			critFrom, critTo := a.CritSpan(end)
-			crit := max(0, min(critTo, s.to)-max(critFrom, s.from))
+			cs := span{max(critFrom, s.from), min(critTo, s.to)}
+			crit := max(0, cs.to-cs.from)
 			rc.Crit += crit
 			rc.Warn += dur - crit
+			if rc.Critical && crit > 0 {
+				impaired = append(impaired, cs)
+				rd.Impairments++
+			} else {
+				rd.Notes++
+			}
 		}
 		rd.Downtime = unionLen(down)
 		rd.ProblemTime = unionLen(problems)
-		rd.Availability = 100 * float64(rd.Covered-rd.Downtime) / float64(rd.Covered)
+		lost := unionLen(append(slices.Clone(down), impaired...))
+		rd.Impaired = lost - rd.Downtime // impairments while unreachable count as the outage
+		rd.Availability = 100 * float64(rd.Covered-lost) / float64(rd.Covered)
 		for _, rc := range checks {
 			rd.Checks = append(rd.Checks, *rc)
 		}
 		slices.SortFunc(rd.Checks, func(a, b ReportCheck) int {
+			if ai, bi := a.Critical && a.Crit > 0, b.Critical && b.Crit > 0; ai != bi {
+				if ai {
+					return -1
+				}
+				return 1
+			}
 			if a.Crit != b.Crit {
 				return int(b.Crit - a.Crit)
 			}
@@ -170,9 +196,12 @@ func (c *Core) Report(ctx context.Context, from, to int64) (Report, error) {
 		})
 		rep.Devices = append(rep.Devices, rd)
 		covSum += rd.Covered
-		upSum += rd.Covered - rd.Downtime
+		upSum += rd.Covered - rd.Downtime - rd.Impaired
 		rep.Downtime += rd.Downtime
 		rep.Outages += rd.Outages
+		rep.Impaired += rd.Impaired
+		rep.Impairments += rd.Impairments
+		rep.Notes += rd.Notes
 		rep.Alerts += rd.Alerts
 	}
 	if covSum > 0 {

@@ -85,8 +85,14 @@ func (s *Server) getDevice(w http.ResponseWriter, r *http.Request) {
 			return out.withoutAccess()
 		}
 	}
-	out := map[string]any{"device": view(d), "status": s.C.Status(id), "alerts": alertList(alerts),
-		"windows": s.C.DeviceWindows(id)}
+	st := s.C.Status(id)
+	// whether each check is business-critical by its kind, for the setting on the check page
+	critical := map[string]bool{}
+	for _, ck := range st.Checks {
+		critical[ck.Key] = d.DefaultCritical(ck.Key)
+	}
+	out := map[string]any{"device": view(d), "status": st, "alerts": alertList(alerts),
+		"windows": s.C.DeviceWindows(id), "critical_default": critical}
 	if d.Type != model.TypeAgent {
 		list := []attachedOut{}
 		for _, a := range kids {
