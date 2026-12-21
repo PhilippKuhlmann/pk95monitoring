@@ -11,6 +11,7 @@ import (
 
 	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/notify"
+	"pk95monitoring/internal/store"
 )
 
 func cpuCheck(pct float64) model.Check {
@@ -87,6 +88,23 @@ func TestAlertCharts(t *testing.T) {
 	e.wait()
 	if l := s.take(); len(l) != 1 || len(l[0].m.Attachments) != 0 {
 		t.Fatalf("without mail: %+v", l)
+	}
+
+	// the alerts keep where their critical state came from: CPU by its threshold, the service by itself
+	e.clk.Add(time.Minute)
+	e.report(t, id, cpuCheck(99), svcState(model.StateCrit))
+	e.wait()
+	s.take()
+	open, err := e.st.Alerts(context.Background(), store.AlertQuery{ActiveOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	causes := map[string]bool{}
+	for _, a := range open {
+		causes[a.CheckKey] = a.CritThreshold
+	}
+	if len(causes) != 2 || !causes["cpu"] || causes["svc:app"] {
+		t.Fatalf("threshold causes %v", causes)
 	}
 }
 

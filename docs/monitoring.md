@@ -81,8 +81,18 @@ im Bericht zählt – Alarme und Benachrichtigungen bleiben, wie sie sind.
   Fileservers selten betriebskritisch, eine bestimmte Datenplatte vielleicht doch.
 
 Im **Bericht** zählt gegen die Verfügbarkeit nur, was den Alltag stört: ein **Ausfall** (Gerät nicht erreichbar)
-oder eine **Beeinträchtigung** (ein betriebskritischer Check war kritisch). Warnungen und Alarme von Checks, die nicht
-betriebskritisch sind, stehen als **Hinweise** im Bericht, ohne die Verfügbarkeit zu senken.
+oder eine **Beeinträchtigung** (ein betriebskritischer Check war durch einen Fehler kritisch, z. B. ein Dienst
+steht). Als **Hinweise** stehen im Bericht, ohne die Verfügbarkeit zu senken:
+
+- Warnungen, z. B. „Speicher fast voll“,
+- Werte über einem Schwellwert, auch kritische – CPU, Arbeitsspeicher oder Platte eines Knotens am Limit sind kein
+  Ausfall,
+- Alarme von Checks, die nicht betriebskritisch sind.
+
+**VMs und Container** (Proxmox, Hyper-V, Docker) und die **Geräte einer UniFi-Konsole** (Switches, Access Points)
+haben im Bericht eigene Zeilen. Ist eine betriebskritische VM gestoppt oder ein Access Point getrennt, ist das ihr
+Ausfall – der Host bzw. die Konsole bleibt davon unberührt. Testsysteme stellt man auf der Seite
+der VM auf „Nicht betriebskritisch“; dann steht ihr Stillstand nur noch als Hinweis im Bericht.
 
 ## Schwellwerte und Alarme
 

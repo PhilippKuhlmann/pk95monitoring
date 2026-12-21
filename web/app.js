@@ -2745,6 +2745,8 @@ const ABSENT_MODES = [
 const ABSENT_SHORT = { "": "Fest eingebaut", ok: "Wechseldatenträger", warn: "Wechseldatenträger · Fehlen melden" };
 // removableCheck: checks that can be a removable medium – disks of agents and what a device reports as removable.
 const removableCheck = (dv, key, c) => !!(c && c.removable) || (dv.type === "agent" && key.startsWith("disk:"));
+// guestLabel names the kind of a guest check (model.GuestCheck) in reports.
+const guestLabel = (key) => key.startsWith("pve:ct:") ? "Container (LXC)" : key.startsWith("docker:ct:") ? "Container" : key.startsWith("unifi:dev:") ? "UniFi-Gerät" : "VM";
 // ---------- business impact, see model.Device.Critical ----------
 // impactMode: "high" or "low" from a rule (exact or pattern), "" = the default by the kind of check.
 const impactMode = (list, key) => { const r = ruleFor(list, key); return r ? (r.impact === "low" ? "low" : "high") : ""; };
@@ -2754,8 +2756,8 @@ function setImpact(list, key, mode) {
   return !mode ? rest : [...rest, { match: key, impact: mode }];
 }
 const IMPACT_SUB = {
-  high: "Ist der Check kritisch, kann man nicht normal arbeiten: zählt im Bericht als Beeinträchtigung und senkt die Verfügbarkeit",
-  low: "Kritisch oder Warnung beeinflusst den Arbeitsalltag nicht: im Bericht nur ein Hinweis",
+  high: "Fällt er aus, kann man nicht normal arbeiten: zählt im Bericht als Beeinträchtigung (eine VM: als Ausfall) und senkt die Verfügbarkeit",
+  low: "Beeinflusst den Arbeitsalltag nicht, z. B. ein Testsystem: im Bericht nur ein Hinweis",
 };
 const impactModes = (def) => [
   ["", `Vorgabe (${def ? "betriebskritisch" : "nicht betriebskritisch"})`, "sparkles", "Nach Art des Checks: Erreichbarkeit, Dienste, Datenbankserver, VMs, Container, Verbindungen, Internet und VPN sind betriebskritisch"],
@@ -5511,13 +5513,16 @@ PAGES["/reports"] = async (el, token) => {
     const stat = (label, value, sub = "", cls = "") => `<div class="panel rp-stat ${cls}"><div class="rp-stat-l">${esc(label)}</div><div class="rp-stat-v">${value}</div>${sub ? `<div class="t-sub">${sub}</div>` : ""}</div>`;
     const rows = devs.map((d, i) => {
       const has = d.checks.length || d.outages;
-      // impairment: a business-critical check was critical; anything else is a note
-      const kind = (c) => c.critical && c.crit > 0 ? pill("Beeinträchtigung", "red", true) : c.critical ? pill("Hinweis · betriebskritisch") : pill("Hinweis");
+      // counted: a business-critical check was critical by itself (a guest: an outage, else an
+      // impairment); a warning, a value above a threshold or a check that is not business-critical is a note
+      const kind = (c) => c.counted > 0 ? pill(d.guest ? "Ausfall" : "Beeinträchtigung", "red", true)
+        : !c.critical ? `<span title="Nicht betriebskritisch – einstellbar auf der Seite des Checks">${pill("Hinweis")}</span>`
+        : c.crit > 0 ? `<span title="Kritisch nur durch einen Schwellwert (z. B. CPU, Arbeitsspeicher, Platte)">${pill("Hinweis · Schwellwert")}</span>` : pill("Hinweis");
       const detail = d.checks.length ? `<table class="rp-checks"><thead><tr><th>Check</th><th>Einstufung</th><th class="num">Alarme</th><th class="num">Kritisch</th><th class="num">Warnung</th><th class="num">Längster</th></tr></thead><tbody>
           ${d.checks.map((c) => `<tr><td><a href="${checkPath(d.id, c.key)}" data-go>${esc(c.name)}</a></td><td>${kind(c)}</td><td class="num">${c.alerts}</td><td class="num">${durOrDash(c.crit)}</td><td class="num">${durOrDash(c.warn)}</td><td class="num">${durOrDash(c.longest)}</td></tr>`).join("")}</tbody></table>`
         : `<p class="muted small" style="margin:0">Keine Alarme der Checks – ${d.outages ? "nur Ausfälle der Erreichbarkeit." : "alles in Ordnung."}</p>`;
       return `<tr class="rp-row ${has ? "rp-has" : ""}" data-i="${i}">
-          <td data-l="Gerät" class="rp-name"><a class="t-main" href="/devices/${enc(d.id)}" data-go>${esc(d.name)}</a><div class="t-sub">${esc([TYPE_LABELS[d.type] || d.type, d.group, d.enabled ? "" : "deaktiviert", d.covered < r.to - r.from - 60 ? `erfasst seit ${fmtDay(r.to - d.covered)}` : ""].filter(Boolean).join(" · "))}</div></td>
+          <td data-l="Gerät" class="rp-name"><a class="t-main" href="${d.guest ? checkPath(d.id, d.guest) : `/devices/${enc(d.id)}`}" data-go>${esc(d.name)}</a><div class="t-sub">${esc([d.guest ? `${guestLabel(d.guest)} auf ${d.host}` : TYPE_LABELS[d.type] || d.type, d.guest ? "" : d.group, d.enabled ? "" : "deaktiviert", d.covered < r.to - r.from - 60 ? `erfasst seit ${fmtDay(r.to - d.covered)}` : ""].filter(Boolean).join(" · "))}</div></td>
           <td data-l="Verfügbarkeit" class="bar-cell">${availBar(d.availability)}</td>
           <td data-l="Ausfälle" class="num">${d.outages || '<span class="muted">0</span>'}</td>
           <td data-l="Ausfallzeit" class="num">${durOrDash(d.downtime)}</td>
@@ -5527,19 +5532,19 @@ PAGES["/reports"] = async (el, token) => {
           <td class="act rp-act">${has ? `<button class="ib sm-ib rp-toggle" type="button" data-toggle="${i}" aria-expanded="false" aria-controls="rp-d-${i}" aria-label="Details zu ${esc(d.name)}">${icon("chevron-down")}</button>` : ""}</td></tr>
         ${has ? `<tr class="rp-detail" id="rp-d-${i}" hidden><td colspan="8">${detail}</td></tr>` : ""}`;
     }).join("");
-    const worst = devs.filter((d) => d.availability < 100).length;
+    const worst = devs.filter((d) => d.availability < 100).length, nGuests = devs.filter((d) => d.guest).length, nDevs = devs.length - nGuests;
     const impaired = r.impaired > 0 ? esc(fmtUptime(r.impaired)) : "0";
     box.innerHTML = `<div class="rp-print-head"><b>PK95 Monitoring${r.instance ? " · " + esc(r.instance) : ""}</b> – Verfügbarkeitsbericht ${esc(period)}</div>
       <p class="rp-period muted small">Zeitraum ${esc(fmtTime(r.from, true))} bis ${esc(fmtTime(r.to, true))} · erstellt ${esc(fmtTime(nowSec(), true))}${r.instance ? ` · ${esc(r.instance)}` : ""}</p>
       <div class="rp-stats">
-        ${stat("Verfügbarkeit", fmtAvail(r.availability), `${devs.length} ${devs.length === 1 ? "Gerät" : "Geräte"}${worst ? `, ${worst} mit Ausfällen oder Beeinträchtigungen` : ", alle ohne Ausfall"}`, "rp-" + (availCls(r.availability) || "ok"))}
-        ${stat("Ausfälle", String(r.outages || 0), r.outages ? `Gerät nicht erreichbar, zusammen ${esc(fmtUptime(r.downtime))}` : "keine")}
+        ${stat("Verfügbarkeit", fmtAvail(r.availability), `${nDevs} ${nDevs === 1 ? "Gerät" : "Geräte"}${nGuests ? `, ${nGuests} VMs, Container und UniFi-Geräte` : ""}${worst ? `, ${worst} mit Ausfällen oder Beeinträchtigungen` : ", alle ohne Ausfall"}`, "rp-" + (availCls(r.availability) || "ok"))}
+        ${stat("Ausfälle", String(r.outages || 0), r.outages ? `Gerät nicht erreichbar, VM gestoppt oder getrennt, zusammen ${esc(fmtUptime(r.downtime))}` : "keine")}
         ${stat("Beeinträchtigungen", String(r.impairments || 0), r.impairments ? `betriebskritische Checks kritisch, zusammen ${impaired}` : "keine")}
-        ${stat("Hinweise", String(r.notes || 0), "Warnungen und nicht betriebskritische Checks – ohne Einfluss")}
+        ${stat("Hinweise", String(r.notes || 0), "Warnungen, Schwellwerte und nicht betriebskritische Checks – ohne Einfluss")}
       </div>
       ${devs.length ? `<div class="panel flush"><div class="table-wrap"><table class="resp resp-grid rp-table"><thead><tr><th>Gerät</th><th>Verfügbarkeit</th><th class="num">Ausfälle</th><th class="num">Ausfallzeit</th><th class="num">Längster Ausfall</th><th class="num">Beeinträchtigt</th><th class="num">Hinweise</th><th><span class="sr-only">Details</span></th></tr></thead><tbody>${rows}</tbody></table></div></div>`
         : empty("Keine Geräte im Zeitraum", "Geräte erscheinen ab dem Tag, an dem sie angelegt wurden.", "", "chart")}
-      <p class="rp-note muted small">Verfügbarkeit: Anteil der Zeit, in der das Gerät erreichbar war und kein betriebskritischer Check kritisch war (Beeinträchtigung). Betriebskritisch sind von sich aus Erreichbarkeit, Dienste, Datenbankserver, VMs, Container, Verbindungen, Internet und VPN – einstellbar je Check. Warnungen (z. B. Speicher fast voll) und Checks, die nicht betriebskritisch sind, stehen als Hinweise im Bericht, senken die Verfügbarkeit aber nicht. Wartungszeiten zählen als verfügbar. Alarme werden 400 Tage aufbewahrt.</p>`;
+      <p class="rp-note muted small">Verfügbarkeit: Anteil der Zeit, in der das Gerät erreichbar war und kein betriebskritischer Check durch einen Fehler kritisch war (Beeinträchtigung). VMs, Container und UniFi-Geräte stehen in eigenen Zeilen: Ist eine betriebskritische VM gestoppt oder ein Access Point getrennt, ist das ihr Ausfall – nicht der des Hosts. Betriebskritisch sind von sich aus Erreichbarkeit, Dienste, Datenbankserver, VMs, Container, Verbindungen, Internet und VPN; Testsysteme und Unwichtiges stellt man auf der Seite des Checks auf „Nicht betriebskritisch“. Warnungen (z. B. Speicher fast voll), Werte über einem Schwellwert (CPU, Arbeitsspeicher, Platte) und Checks, die nicht betriebskritisch sind, stehen als Hinweise im Bericht, senken die Verfügbarkeit aber nicht. Wartungszeiten zählen als verfügbar. Alarme werden 400 Tage aufbewahrt.</p>`;
     qsa("[data-toggle]", box).forEach((b) => b.onclick = () => {
       const row = qs("#rp-d-" + b.dataset.toggle, box), open = row.hidden;
       row.hidden = !open;

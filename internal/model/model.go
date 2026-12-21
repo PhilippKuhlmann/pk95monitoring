@@ -283,6 +283,21 @@ var criticalKinds = []string{"reach", "if:*", "svc:*", "services", "systemd", "a
 	"pve:ceph", "rf:vol:*", "unifi:wan:*", "unifi:dev:*", "opn:gw:*", "opn:ipsec:*", "opn:wg:*", "opn:svc:*", "m365:health",
 	"snmp:if:*", "snmp:raid:*", "net:*"}
 
+// guestKinds are the checks of virtual machines and containers on a host and of the devices a
+// UniFi console manages (switches, access points).
+var guestKinds = []string{"pve:vm:", "pve:ct:", "hv:vm:", "docker:ct:", "unifi:dev:"}
+
+// GuestCheck reports whether a check is a virtual machine, a container or a managed device on its
+// device: reports list each as its own row, apart from the host.
+func GuestCheck(key string) bool {
+	for _, p := range guestKinds {
+		if strings.HasPrefix(key, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // uncriticalKinds are exceptions within criticalKinds: SQL Server databases are critical
 // mostly for their backup age, agent jobs run at night.
 var uncriticalKinds = []string{"mssql:db:*", "mssql:job:*"}
@@ -923,6 +938,10 @@ type Alert struct {
 	CritFrom    int64  `json:"crit_from,omitempty"`
 	CritTo      int64  `json:"crit_to,omitempty"`
 	CritMessage string `json:"crit_message,omitempty"`
+	// CritThreshold: every critical state of the alert came from a threshold (CPU, memory, disk
+	// above its limit), none from the device itself (offline, stopped, failed). Reports count
+	// such an alert as a note, not as an impairment (see NoteCritCause).
+	CritThreshold bool `json:"crit_threshold,omitempty"`
 	// Metrics broke their threshold when the alert got its severity (charts in the
 	// notifications); empty for a state reported by the collector.
 	Metrics []AlertMetric `json:"-"`
@@ -930,6 +949,21 @@ type Alert struct {
 	// reported or acknowledged: a higher value reports the alert again. nil = not known (an
 	// alert from before this field).
 	Counters map[string]float64 `json:"-"`
+}
+
+// NoteCritCause records, after SetState and with Metrics set for the new state, where a critical
+// state came from: Metrics name the thresholds broken, none means the device reported it.
+// wasCrit tells whether the alert had been critical before this state.
+func (a *Alert) NoteCritCause(wasCrit bool) {
+	if a.Severity != StateCrit {
+		return
+	}
+	byThreshold := len(a.Metrics) > 0
+	if !wasCrit {
+		a.CritThreshold = byThreshold
+	} else if !byThreshold {
+		a.CritThreshold = false
+	}
 }
 
 // SetState changes severity and message at time at and keeps since when and how it was critical.

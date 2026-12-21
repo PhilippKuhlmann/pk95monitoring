@@ -138,7 +138,7 @@ func (c *Core) ReportMessage(ctx context.Context, month time.Time) (notify.Messa
 		}
 		var impaired, notes []ReportCheck
 		for _, ck := range dv.Checks {
-			if ck.Critical && ck.Crit > 0 {
+			if ck.Counted > 0 {
 				impaired = append(impaired, ck)
 			} else {
 				notes = append(notes, ck)
@@ -150,16 +150,16 @@ func (c *Core) ReportMessage(ctx context.Context, month time.Time) (notify.Messa
 		if dv.Notes > 0 {
 			info = append(info, fmt.Sprintf("%d %s (%s)", dv.Notes, plural1(dv.Notes, "Hinweis", "Hinweise"), checkNames(notes)))
 		}
-		d.Rows = append(d.Rows, notify.Row{Kind: typeLabel(dv.Type), ID: dv.Name, Status: st, Info: strings.Join(info, " · ")})
+		d.Rows = append(d.Rows, notify.Row{Kind: rowKind(dv), ID: dv.Name, Status: st, Info: strings.Join(info, " · ")})
 	}
 	var body string
 	switch {
 	case len(devs) == 0:
 		body = "Im Zeitraum wurden keine Geräte überwacht."
 	case withOutages == 0:
-		body = fmt.Sprintf("Alle %d %s den ganzen Monat erreichbar.", len(devs), plural1(len(devs), "Gerät war", "Geräte waren"))
+		body = fmt.Sprintf("Alle %d %s den ganzen Monat verfügbar.", len(devs), plural1(len(devs), "Gerät und VM war", "Geräte und VMs waren"))
 	default:
-		body = fmt.Sprintf("%d von %d Geräten hatten Ausfälle, zusammen %s.", withOutages, len(devs), durText(rep.Downtime))
+		body = fmt.Sprintf("%d von %d Geräten und VMs hatten Ausfälle oder Beeinträchtigungen (Ausfälle zusammen %s).", withOutages, len(devs), durText(rep.Downtime))
 	}
 	if quiet > 0 && len(d.Rows) > 0 {
 		body += fmt.Sprintf(" %d %s ohne Ausfall und ohne Alarm.", quiet, plural1(quiet, "weiteres Gerät lief", "weitere Geräte liefen"))
@@ -188,7 +188,11 @@ func reportCSV(rep Report) []byte {
 	_ = w.Write([]string{"Gerät", "Typ", "Gruppe", "Verfügbarkeit %", "Ausfälle", "Ausfallzeit (Min.)", "Längster Ausfall (Min.)", "Beeinträchtigungen", "Beeinträchtigt (Min.)", "Hinweise", "Alarme", "Problemzeit (Min.)"})
 	minutes := func(s int64) string { return strconv.FormatInt((s+30)/60, 10) }
 	for _, d := range rep.Devices {
-		_ = w.Write([]string{csvCell(d.Name), typeLabel(d.Type), csvCell(d.Group), strings.Replace(strconv.FormatFloat(d.Availability, 'f', 3, 64), ".", ",", 1),
+		group := d.Group
+		if d.Guest != "" {
+			group = d.Host
+		}
+		_ = w.Write([]string{csvCell(d.Name), rowKind(d), csvCell(group), strings.Replace(strconv.FormatFloat(d.Availability, 'f', 3, 64), ".", ",", 1),
 			strconv.Itoa(d.Outages), minutes(d.Downtime), minutes(d.Longest), strconv.Itoa(d.Impairments), minutes(d.Impaired), strconv.Itoa(d.Notes), strconv.Itoa(d.Alerts), minutes(d.ProblemTime)})
 	}
 	w.Flush()
@@ -300,4 +304,19 @@ func checkNames(list []ReportCheck) string {
 		names = append(names, ck.Name)
 	}
 	return strings.Join(names, ", ")
+}
+
+// rowKind is the kind of a report row: the device type, or for a guest "VM", "Container" or "UniFi-Gerät".
+func rowKind(d ReportDevice) string {
+	switch {
+	case strings.HasPrefix(d.Guest, "pve:ct:"):
+		return "Container (LXC)"
+	case strings.HasPrefix(d.Guest, "docker:ct:"):
+		return "Container"
+	case strings.HasPrefix(d.Guest, "unifi:dev:"):
+		return "UniFi-Gerät"
+	case d.Guest != "":
+		return "VM"
+	}
+	return typeLabel(d.Type)
 }
