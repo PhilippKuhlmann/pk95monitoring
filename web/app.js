@@ -7882,8 +7882,12 @@ function formSubmit(form, fn, prefix) {
 async function updatePanel(box, alive) {
   let info = await GET("/api/update");
   let polling = false, restarting = false;
-  const ref = /^\d+\.\d+\.\d+$/.test(info.current) ? "v" + info.current : "main";
-  const helperCmd = `curl -fsSLO https://raw.githubusercontent.com/${info.repo}/${ref}/deploy/updater.sh\nsudo sh updater.sh install pk95monitoring`;
+  // the helper of the newest release (it may fix the one of the running version), else of the
+  // running version; info changes with every check, so per draw
+  const helperCmd = () => {
+    const ver = [info.latest, info.current].find((v) => /^\d+\.\d+\.\d+$/.test(v || ""));
+    return `curl -fsSLO https://raw.githubusercontent.com/${info.repo}/${ver ? "v" + ver : "main"}/deploy/updater.sh\nsudo sh updater.sh install pk95monitoring`;
+  };
   const draw = () => {
     const i = info, busy = i.phase === "requested" || i.phase === "running";
     let phase = "";
@@ -7901,7 +7905,7 @@ async function updatePanel(box, alive) {
       </table>
       ${phase}
       ${i.auto.note ? callout("yellow", "Letztes automatisches Update nicht ausgeführt", esc(i.auto.note)) : ""}
-      ${i.helper && i.helper_old ? callout("yellow", "Update-Helfer erneuern", `Der eingerichtete Helfer kehrt noch nicht zur bisherigen Version zurück, wenn eine neue nicht startet. Vor allem mit automatischen Updates einmalig auf dem Docker-Host ausführen (<code>pk95monitoring</code> = Name des Containers):${codeBlock(helperCmd)}`) : ""}
+      ${i.helper && i.helper_old ? callout("yellow", "Update-Helfer erneuern", `Der eingerichtete Helfer kehrt noch nicht zur bisherigen Version zurück, wenn eine neue nicht startet. Vor allem mit automatischen Updates einmalig auf dem Docker-Host ausführen (<code>pk95monitoring</code> = Name des Containers):${codeBlock(helperCmd())}`) : ""}
       <div class="flex mt">
         ${i.available ? `<button class="btn" type="button" data-upd-install ${i.can_install && !restarting ? "" : "disabled"}>${icon("download")} Version ${esc(i.latest)} installieren</button>` : ""}
         <button class="btn gray" type="button" data-upd-check ${busy || restarting ? "disabled" : ""}>${icon("refresh")} Nach Updates suchen</button>
@@ -7911,7 +7915,7 @@ async function updatePanel(box, alive) {
       ${i.available && i.notes ? `<details class="howto mt"><summary>Was ist neu in ${esc(i.latest)}?</summary><div class="upd-notes">${esc(i.notes)}</div></details>` : ""}
       ${i.helper ? "" : `<div class="section mt"><div class="section-title">Update-Helfer einrichten</div>
         <p class="hint" style="margin:-8px 0 8px">Ein Container kann sich nicht selbst austauschen. Der Update-Helfer ist ein kleines Skript mit einer systemd-Einheit auf dem Docker-Host: „Installieren“ legt eine Anforderung in den Datenordner, der Helfer aktualisiert den Container (mit <code>update.sh</code>, falls im compose-Ordner vorhanden, sonst mit <code>docker compose pull</code>). Der Container braucht dafür keinen Zugriff auf Docker. Einmalig auf dem Docker-Host ausführen – <code>pk95monitoring</code> ist der Name des Containers:</p>
-        ${codeBlock(helperCmd)}
+        ${codeBlock(helperCmd())}
         <p class="muted small mt">Ohne Helfer im compose-Ordner von Hand: <code>docker compose pull && docker compose up -d</code>. In der compose-Datei muss das Image <code>:latest</code> heißen, nicht eine feste Version.</p></div>`}
     </div>`;
     bindCopy(box);
