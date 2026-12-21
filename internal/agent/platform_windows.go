@@ -17,6 +17,7 @@ import (
 	"pk95monitoring/internal/hyperv"
 	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/mssql"
+	"pk95monitoring/internal/smart"
 )
 
 // platformState holds the Windows caches. Update search and event log query run in the
@@ -27,6 +28,8 @@ type platformState struct {
 	hyperv  *periodic[hyperv.Report]
 	ad      *periodic[addc.Report]
 	sql     *periodic[mssql.Report]
+	smart   *periodic[map[smart.Device]knownDisk]
+	disks   map[smart.Device]knownDisk // only used by querySMART
 
 	hvRole, adRole, sqlRole roleProbe
 
@@ -97,6 +100,7 @@ func (c *Collector) platformChecks(ctx context.Context, cfg Config, h HostInfo) 
 	if sq, err, ok := firstResult(ctx, c.plat.sql); ok {
 		out = append(out, mssql.Checks(sq, err, time.Now())...)
 	}
+	out = append(out, c.smartChecks(ctx)...)
 	return out
 }
 

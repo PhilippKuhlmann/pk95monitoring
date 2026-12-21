@@ -3,6 +3,7 @@ package agent
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/smart"
@@ -16,14 +17,23 @@ type knownDisk struct {
 	unread    bool   // smartctl could not read it the last time
 }
 
+// smartWait is how long the first report waits for the disks: without them an agent restart
+// would drop their checks for one report and close their alerts.
+const smartWait = 45 * time.Second
+
 // nextDisk merges the answer of smartctl for dev with what was known of it; false = not a disk
 // with SMART (virtual, USB stick).
 func nextDisk(old knownDisk, dev smart.Device, out string) (knownDisk, bool) {
 	d, res := smart.ParseSmartctl(out)
+	return mergeDisk(old, dev.Label(), d, res)
+}
+
+// mergeDisk merges what was read of a disk (smartctl, Windows) with what was known of it.
+func mergeDisk(old knownDisk, label string, d smart.Disk, res smart.Result) (knownDisk, bool) {
 	known := old.disk.Serial != ""
 	switch {
 	case res == smart.Read:
-		return knownDisk{disk: d, label: dev.Label()}, true
+		return knownDisk{disk: d, label: label}, true
 	case !known || (d.Serial != "" && d.Serial != old.disk.Serial): // never read, or another disk now
 		return knownDisk{}, false
 	case res == smart.NoSMART:
@@ -58,4 +68,21 @@ func diskHealthChecks(known map[smart.Device]knownDisk) []model.Check {
 	}
 	slices.SortFunc(out, func(a, b model.Check) int { return strings.Compare(a.Key, b.Key) })
 	return out
+}
+
+// mergeWinDisks merges a report of the disks of Windows (smart.WindowsScript) with what was
+// known of them.
+func mergeWinDisks(prev map[smart.Device]knownDisk, disks []smart.WinDisk) map[smart.Device]knownDisk {
+	next := map[smart.Device]knownDisk{}
+	for _, w := range disks {
+		dev := smart.Device{Path: w.Label()}
+		d, res := w.Disk()
+		if k, ok := mergeDisk(prev[dev], dev.Label(), d, res); ok {
+			if w.USB() {
+				k.removable = "USB"
+			}
+			next[dev] = k
+		}
+	}
+	return next
 }
