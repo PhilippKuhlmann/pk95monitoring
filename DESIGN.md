@@ -148,6 +148,28 @@ link it). ProxBackup has no passkeys yet; this is the pattern to copy.
   detect that beforehand: the account page shows a note when the server's own certificate is self-signed
   (`self_signed`), and `passkeyFail` in `web/app.js` translates the browser's error.
 
+## Two-factor sign-in (TOTP)
+
+`internal/api/totp.go`, `internal/store/totp.go`; RFC 6238 written out (HMAC-SHA1, 30 s, 6 digits – what every app
+does by default), QR code from `rsc.io/qr` (pure Go) as a PNG data URL (`img-src data:` in the CSP).
+
+- Only for the password: after the right password an account with a secret gets `{totp, ticket}` and no session;
+  `POST /api/login/totp` brings the ticket and a code. A passkey sign-in asks for no code (already two factors).
+- Tickets and open set-ups (`totpWaits`): in memory, 5 minutes, at most 5000 (the oldest go), 5 wrong codes per ticket
+  or set-up and it is gone. A new set-up replaces the open one of the account. A restart drops them.
+- Codes: the current step ±1. `users.totp_last` is the last step used, `UseTOTPStep` sets it only upwards, so a code
+  (and an older one) works once, also with two requests at the same time.
+- Limit: `attempt(client, "totp:"+account)` – the account key counts wrong codes from every address (unlike the
+  password, whose account key only slows down): with the password known, many addresses must not try the million codes.
+  That can lock the owner out for 15 minutes; passkeys still work.
+- Recovery codes: 10 × 10 characters (`a–z`, `2–9` without l, o, 0, 1; shown as `abcde-fghjk`, typed with or without dash
+  or capitals), only their hashes stored (`totp_recovery`), each works once. Using one writes a warning event with the
+  number left; the UI shows it after the sign-in.
+- Set-up, new recovery codes and switching it off need the current password (a stolen session must not lock the owner
+  out or take over the second factor); set-up turns on only with a code from the app. Switching it off keeps the
+  sessions. An administrator resets it for another account (`DELETE /api/users/{id}/totp`), which ends its sessions.
+- The secret is stored like the other credentials (the database file is 0600, no encryption at rest).
+
 ## Docker
 
 - Image: Alpine, `/usr/local/bin/pk95monitoring`, agents in `/opt/pk95monitoring/agents`, runs as
@@ -862,6 +884,8 @@ run automatically on start), plus:
 - `agent_tokens(device_id PK, token_hash UNIQUE, created)`
 - `passkeys(id PK, user_id, name, rp_id, credential_id UNIQUE, data, sign_count, created, last_used)` – `data` = credential
   record of the library (JSON, public key only); `users.passkey_handle`, `sessions.passkey_id` (all migration 5)
+- `totp_recovery(user_id, code_hash, PK both)` – hashed recovery codes; `users.totp_secret` (base32, "" = off),
+  `users.totp_last` (last time step used) (all migration 12)
 - `screens(id PK, name, token_hash UNIQUE, boards, seconds, theme, created, last_seen)` – dashboards on a TV; `boards` =
   JSON list of dashboard IDs
 - `sessions(token_hash PK, user_id, created_at, expires_at, last_seen, passkey_id)` (`last_seen`: migration 8). A session
@@ -906,6 +930,10 @@ Public:
 - `POST /api/login/passkey/begin` → `{id, options}` (`options` = `PublicKeyCredentialRequestOptions`, binary values base64url;
   409 with the reason when passkeys cannot work on this address or none exists for it); `POST /api/login/passkey {id,
   credential}` → `{user}` (401 refused; same rate limit as the password). Both need `X-PK95: 1`.
+- With two-factor sign-in `POST /api/login` answers `{totp: true, ticket}` instead of starting a session; `POST
+  /api/login/totp {ticket, code}` → `{user, role, recovery_left?}` (`code`: from the app or a recovery code; 422 `code`
+  wrong, 401 ticket unknown, expired or after 5 wrong codes, 429 limit of the account; `recovery_left` only after a
+  recovery code). Needs `X-PK95: 1`.
 - `GET /status/{token}` → `web/status.html` (404 with the same page for an unknown token or a switched-off page;
   `X-Robots-Tag: noindex`, `Referrer-Policy: no-referrer`); `GET /api/status/{token}` → PublicStatus (404 likewise;
   60 requests per minute and client, counted apart from the external API). `web/status.js` renders it and reloads every minute.
@@ -1127,11 +1155,16 @@ Authenticated:
   lose it (`threshold_profile` cleared). A device saved with an unknown profile → 422 `threshold_profile`.
 - `POST /api/settings/test {notify?}` → `{ok}` (unsaved form values; missing secrets from the store); `POST /api/settings/telegram/chats {token?}` → `{chats}`
 - `GET /api/tokens` → `{tokens:[{id, name, prefix, created, last_used}]}`; `POST /api/tokens {name}` → `{token, …}` (plain token only once); `DELETE /api/tokens/{id}`
-- `GET /api/users` → `{users:[{id, username, role, created, last_login, passkeys, me}]}` (administrators only, as all of
+- `GET /api/users` → `{users:[{id, username, role, created, last_login, passkeys, totp, me}]}` (administrators only, as all of
   these); `POST /api/users {username, password, role}`, `PUT /api/users/{id} {role}`, `POST /api/users/{id}/password
-  {password}`, `DELETE /api/users/{id}/passkeys`, `DELETE /api/users/{id}` → the new list (409 for the own account and the last
+  {password}`, `DELETE /api/users/{id}/passkeys`, `DELETE /api/users/{id}/totp`, `DELETE /api/users/{id}` → the new list (409 for the own account and the last
   administrator)
 - `POST /api/account/password {old, new}` → `{ok}` (own account, every role)
+- Two-factor sign-in of the own account (every role): `GET /api/account/totp` → `{enabled, recovery_left}`; `POST
+  /api/account/totp/begin {password}` → `{id, secret, uri, qr}` (`uri` = `otpauth://…`, `qr` = PNG data URL; 409 when
+  it is on); `POST /api/account/totp {id, code}` → `{codes}` (the recovery codes, only this once; 422 `code`, 409 set-up
+  unknown or after 5 wrong codes); `POST /api/account/totp/recovery {password}` → `{codes}` (409 when it is off); `POST
+  /api/account/totp/disable {password}` → `{enabled, recovery_left}`. Wrong password: 422 `password`.
 - `GET /api/passkeys` → `{passkeys:[{id, name, rp_id, created, last_used}], self_signed}` (own account only); `POST
   /api/passkeys/begin {name, password}` → `{id, options}` (`PublicKeyCredentialCreationOptions`; 422 `name`/`password`, 409
   as above); `POST /api/passkeys {id, credential}` → the passkey; `DELETE /api/passkeys/{id}` → `{ok}`
@@ -1457,7 +1490,7 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
 - Settings page `/settings`: one tab per area (`STABS`), the tab in the URL hash – Allgemein (instance, data
   retention; system info), `#notify` Benachrichtigungen, `#agents` Agents
   (auto-update, central service lists), `#api` Schnittstellen (API tokens, central push), `#users` Benutzer
-  (accounts and roles), `#account` Konto (passkeys, password). Other roles only see their account there („Mein Konto“). All panes are rendered at once and toggled, so every form keeps its own save button.
+  (accounts and roles), `#account` Konto (passkeys, two-factor sign-in, password). Other roles only see their account there („Mein Konto“). All panes are rendered at once and toggled, so every form keeps its own save button.
 - Device page, tab "Übersicht", view "Kacheln": every check as a card (name, primary value, second line, usage bar, 6 h
   sparkline from `GET /api/devices/{id}/sparks`, reason), grouped as before; attached agents get their own
   card section (sparks requested with the agent's id). Proxmox nodes, guests and storage, switch ports and

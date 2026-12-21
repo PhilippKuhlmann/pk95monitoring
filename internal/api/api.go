@@ -74,6 +74,7 @@ type Server struct {
 	hits     map[string]*window // external API requests per IP
 
 	ceremonies ceremonies // open passkey registrations and sign-ins
+	totp       totpWaits  // password sign-ins waiting for their code, open TOTP set-ups
 
 	setupMu sync.Mutex // serializes POST /api/setup, so two requests cannot both create a first user
 
@@ -129,6 +130,7 @@ func (s *Server) routes() {
 	pub("POST /api/login", csrf(s.login))
 	pub("POST /api/login/passkey/begin", s.loginPasskeyBegin)
 	pub("POST /api/login/passkey", s.loginPasskey)
+	pub("POST /api/login/totp", csrf(s.loginTOTP))
 	pub("POST /api/logout", csrf(s.logout))
 	pub("POST /api/setup", csrf(s.setup))
 	// status page behind its secret link
@@ -230,6 +232,11 @@ func (s *Server) routes() {
 	a("POST /api/passkeys/begin", s.addPasskeyBegin)
 	a("POST /api/passkeys", s.addPasskey)
 	a("DELETE /api/passkeys/{id}", s.deletePasskey)
+	a("GET /api/account/totp", s.getTOTP)
+	a("POST /api/account/totp/begin", s.beginTOTP)
+	a("POST /api/account/totp", s.enableTOTP)
+	a("POST /api/account/totp/disable", s.disableTOTP)
+	a("POST /api/account/totp/recovery", s.newRecovery)
 	a("GET /api/system", s.system)
 	a("GET /api/screens", s.listScreens)
 	a("POST /api/screens", s.saveScreen)
@@ -242,6 +249,7 @@ func (s *Server) routes() {
 	a("DELETE /api/users/{id}", s.deleteUser)
 	a("POST /api/users/{id}/password", s.resetUserPassword)
 	a("DELETE /api/users/{id}/passkeys", s.deleteUserPasskeys)
+	a("DELETE /api/users/{id}/totp", s.resetUserTOTP)
 
 	// agents (no session): scripts and binaries are public, registration needs the enrollment
 	// key, the report the agent token.
@@ -645,6 +653,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	done(true)
+	if u.TOTP != "" { // the session starts with the code from the app (loginTOTP)
+		writeJSON(w, http.StatusOK, map[string]any{"totp": true, "ticket": s.totp.add(totpWait{userID: u.ID})})
+		return
+	}
 	if err := s.startSession(w, r, u.ID, 0); err != nil {
 		fail(w, err)
 		return

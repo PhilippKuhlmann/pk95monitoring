@@ -75,6 +75,7 @@
   „Zeitraum …“ zeigt ein Fenster mit selbst gewählter Uhrzeit von–bis. Auf der Tastatur: `+` und `−`
   im Diagramm. Ein Fenster in der Vergangenheit zeigt keine Prognose und lädt nicht automatisch neu.
 - **Benutzer und Rollen:** Administrator, Bediener (quittiert Alarme, setzt Wartung, baut Dashboards) und „Nur lesen“,
-  z. B. für den Kunden selbst. Bei quittierten Alarmen steht, wer es war.
+  z. B. für den Kunden selbst. Bei quittierten Alarmen steht, wer es war. Anmeldung mit Passwort, Passkey und
+  optional [Zwei-Faktor-Anmeldung](installation.md#zwei-faktor-anmeldung) per Authenticator-App.
 - **Externe API** (nur lesend, API-Token) und optional Push der Zusammenfassung an eine **Zentrale**, die alle
   Kunden-Container zusammenführt.

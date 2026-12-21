@@ -153,7 +153,7 @@ unter [Releases](https://github.com/PhilippKuhlmann/pk95monitoring/releases).
 
 | Seite | Inhalt |
 |---|---|
-| [Installation und Betrieb](docs/installation.md) | Mehrere Kunden auf einem Host, Reverse Proxy, Umgebungsvariablen, Passkeys, Sicherung, Update, Sicherheit |
+| [Installation und Betrieb](docs/installation.md) | Mehrere Kunden auf einem Host, Reverse Proxy, Umgebungsvariablen, Passkeys, Zwei-Faktor-Anmeldung, Sicherung, Update, Sicherheit |
 | [Geräte anbinden](docs/devices.md) | Proxmox, Backup-Server, Veeam, SNMP, USV, Redfish, Firewalls, UniFi, Microsoft 365 |
 | [Agent für Linux und Windows](docs/agents.md) | Installation, Befehle, Active Directory, Hyper-V, SQL Server, Docker |
 | [Überwachen und benachrichtigen](docs/monitoring.md) | Checks auswählen, Schwellwerte, Benachrichtigungen, Statusseiten, Updates, Netzwerk-Scan |

@@ -64,6 +64,7 @@ var demoOpen = map[string]bool{
 	"GET /api/agents":               true,
 	"GET /api/settings":             true,
 	"GET /api/system":               true,
+	"GET /api/account/totp":         true, // only whether it is on, for the account panel
 }
 
 // demoAllows reports whether the demo serves r.
