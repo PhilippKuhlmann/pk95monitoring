@@ -11,6 +11,7 @@ Docker, mehrere Kunden auf einem Host, Reverse Proxy, Anmeldung, Umgebungsvariab
 - [Öffentliche Demo](#öffentliche-demo)
 - [Fernseher mit Raspberry Pi](#fernseher-mit-raspberry-pi)
 - [Anmeldung mit Passkey](#anmeldung-mit-passkey)
+- [Zwei-Faktor-Anmeldung](#zwei-faktor-anmeldung)
 - [Sicherung und Update](#sicherung-und-update)
 - [Sicherheit](#sicherheit)
 
@@ -187,9 +188,11 @@ oder löscht sie. Das Konto aus der Einrichtung ist Administrator, ebenso alle K
 
 - Bediener und „Nur lesen“ sehen keine Einstellungen, Zugangsdaten, Anmeldeschlüssel der Agents, API-Tokens und Links
   der Statusseiten. Der Server prüft das bei jeder Anfrage, nicht nur die Oberfläche.
-- Das eigene Passwort und eigene Passkeys verwaltet jeder selbst unter **Mein Konto**.
+- Das eigene Passwort, eigene Passkeys und die [Zwei-Faktor-Anmeldung](#zwei-faktor-anmeldung) verwaltet jeder selbst
+  unter **Mein Konto**.
 - Wird die Rolle geändert, das Passwort neu gesetzt oder das Konto gelöscht, ist es sofort überall abgemeldet. Nach einem
-  neuen Passwort gelten Passkeys weiter; bei einem verlorenen Gerät entfernst du sie mit dem Schloss in der Liste.
+  neuen Passwort gelten Passkeys weiter; bei einem verlorenen Gerät entfernst du sie mit dem Schloss in der Liste. Ist
+  das Telefon mit der Authenticator-App weg, setzt das Schild die Zwei-Faktor-Anmeldung zurück.
 - Ein Administrator bleibt immer übrig. Das eigene Konto kann nur ein anderer Administrator ändern oder löschen.
 - Änderungen an Konten stehen unter **Ereignisse**, bei quittierten Alarmen steht der Name.
 
@@ -245,6 +248,30 @@ Geht es an einer Adresse nicht, steht der Grund in der Oberfläche. Ein Passkey 
 eingerichtet wurde: Nach einer Umbenennung mit dem Passwort anmelden und ihn neu einrichten. Ist ein Gerät verloren,
 den Passkey in der Liste entfernen – damit gestartete Sitzungen enden sofort. Eine Passwortänderung lässt Passkeys
 bestehen.
+
+## Zwei-Faktor-Anmeldung
+
+Nach dem Passwort fragt die Anmeldung zusätzlich nach einem sechsstelligen Code aus einer Authenticator-App (TOTP), z. B.
+Microsoft Authenticator, Google Authenticator oder einem Passwortmanager. Wer das Passwort kennt, kommt damit allein
+nicht hinein.
+
+1. **Einstellungen → Konto → Zwei-Faktor-Anmeldung → Einrichten** (ohne Administratorrechte: **Mein Konto**), aktuelles
+   Passwort angeben.
+2. Den QR-Code mit der App scannen (oder den Schlüssel darunter von Hand eingeben) und den Code eingeben, den die App
+   anzeigt. Erst dann ist sie eingeschaltet.
+3. Die zehn **Wiederherstellungscodes** sicher aufbewahren, z. B. im Passwortmanager. Sie werden nur dieses eine Mal
+   angezeigt; jeder ersetzt einmal den Code aus der App. Neue (die alten verfallen) gibt es mit dem aktuellen Passwort
+   unter **Neue Wiederherstellungscodes**.
+
+- Die Uhr des Telefons muss stimmen: Ein Code gilt 30 Sekunden, eine halbe Minute Abweichung wird toleriert. Jeder Code
+  gilt nur einmal.
+- Die **Anmeldung mit Passkey** fragt nicht nach dem Code: Ein Passkey ist schon zwei Faktoren (Gerät und PIN oder
+  Fingerabdruck).
+- **Telefon verloren:** mit einem Wiederherstellungscode anmelden, unter **Konto** abschalten und neu einrichten. Ohne
+  Codes setzt ein anderer Administrator sie in der Benutzerliste zurück (Schild); das Konto wird dabei überall
+  abgemeldet. Anmeldungen mit Wiederherstellungscode stehen als Warnung unter **Ereignisse**.
+- Nach 5 falschen Codes beginnt die Anmeldung wieder beim Passwort; nach 10 falschen Codes in 15 Minuten nimmt das Konto
+  von keiner Adresse mehr Codes an, bis die Zeit um ist (Passkeys gehen weiter).
 
 ## Sicherung und Update
 
@@ -304,7 +331,7 @@ Die Datenbank wird beim Start automatisch migriert. Die Agents ziehen mit automa
 - HTTPS mit selbst erzeugtem Zertifikat (`/data/cert.pem`, `key.pem` – durch eigene ersetzbar).
 - Anmeldung mit Sitzungscookie, ändernde Anfragen brauchen einen eigenen Header (CSRF-Schutz). Nach 10 Fehlversuchen
   (Passwort oder Passkey) ist eine Adresse 15 Minuten gesperrt, nach 10 falschen Passwörtern auch das Konto für die
-  Anmeldung mit Passwort.
+  Anmeldung mit Passwort. Optional mit [Zwei-Faktor-Anmeldung](#zwei-faktor-anmeldung) (Authenticator-App).
 - **Automatische Abmeldung:** nach 1 Stunde ohne Benutzung und spätestens 12 Stunden nach der Anmeldung, zwei Minuten
   vorher mit Nachfrage. Seiten, die sich selbst aktualisieren, zählen nicht als Benutzung. Beide Zeiten stehen unter
   Einstellungen → Allgemein → Abmeldung; für eine dauerhafte Anzeige an der Wand beides auf „Nie“ stellen (eine neue

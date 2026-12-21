@@ -56,7 +56,7 @@ func TestRouteRoles(t *testing.T) {
 			}
 		}
 		method, path, _ := strings.Cut(p, " ")
-		own := strings.HasPrefix(path, "/api/passkeys") || path == "/api/account/password"
+		own := strings.HasPrefix(path, "/api/passkeys") || strings.HasPrefix(path, "/api/account/") // the own account
 		if need == store.RoleViewer && method != "GET" && !own {
 			t.Errorf("%s changes something but is open to viewers", p)
 		}

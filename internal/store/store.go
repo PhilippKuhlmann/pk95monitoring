@@ -189,6 +189,17 @@ ALTER TABLE alerts ADD COLUMN crit_to      INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE alerts ADD COLUMN crit_message TEXT    NOT NULL DEFAULT '';
 UPDATE alerts SET crit_from = started, crit_message = message WHERE severity = 'crit';
 `,
+	// two-factor sign-in with an authenticator app (TOTP): the secret (base32, '' = off), the last
+	// time step used (a code works once) and the recovery codes (SHA-256, each works once)
+	`
+ALTER TABLE users ADD COLUMN totp_secret TEXT    NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN totp_last   INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE totp_recovery (
+	user_id   INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+	code_hash TEXT    NOT NULL,
+	PRIMARY KEY (user_id, code_hash)
+);
+`,
 }
 
 // ErrNotFound is returned when an object does not exist.
@@ -368,6 +379,7 @@ type User struct {
 	Role      string // RoleViewer, RoleOperator, RoleAdmin
 	Created   int64
 	LastLogin int64
+	TOTP      string // secret of the two-factor sign-in (base32), "" = not set up
 }
 
 // UserCount returns the number of accounts.

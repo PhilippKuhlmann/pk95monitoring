@@ -136,6 +136,9 @@ main { margin-left: 256px; padding: 64px 0 40px; min-height: 100vh; }
 .panel-intro { color: var(--muted); font-size: 14px; margin: -8px 0 16px; max-width: 90ch; }
 .panel.flush .panel-intro { padding: 0 16px; }
 .pk-note { padding: 0 16px 16px; }
+/* two-factor sign-in: the QR code stays black on white (apps read it in the dark theme too) */
+.totp-qr { display: block; width: 196px; height: 196px; margin: 0 auto 4px; padding: 4px; background: #fff; border-radius: var(--r-lg); image-rendering: pixelated; }
+.code.totp-codes pre { columns: 2; column-gap: 24px; font-size: 14px; letter-spacing: 0.04em; }
 .grid { display: grid; gap: 0; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); align-items: start; }
 .grid > .panel { margin: 12px; }
 .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); align-items: start; }

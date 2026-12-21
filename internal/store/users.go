@@ -16,11 +16,11 @@ const (
 // ErrLastAdmin is returned when a change would leave no administrator.
 var ErrLastAdmin = errors.New("Das ist das letzte Administrator-Konto – mindestens eines muss bleiben.")
 
-const userColumns = "id, username, password_hash, role, created_at, last_login"
+const userColumns = "id, username, password_hash, role, created_at, last_login, totp_secret"
 
 func scanUser(row interface{ Scan(...any) error }) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Username, &u.Hash, &u.Role, &u.Created, &u.LastLogin)
+	err := row.Scan(&u.ID, &u.Username, &u.Hash, &u.Role, &u.Created, &u.LastLogin, &u.TOTP)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
 	}

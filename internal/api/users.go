@@ -42,11 +42,16 @@ var routeRole = map[string]string{
 	"GET /api/dashboards/{id}/data": store.RoleViewer,
 	"GET /api/settings":             store.RoleViewer, // only thresholds and watched updates, see getSettings
 	// own account
-	"POST /api/account/password": store.RoleViewer,
-	"GET /api/passkeys":          store.RoleViewer,
-	"POST /api/passkeys/begin":   store.RoleViewer,
-	"POST /api/passkeys":         store.RoleViewer,
-	"DELETE /api/passkeys/{id}":  store.RoleViewer,
+	"POST /api/account/password":      store.RoleViewer,
+	"GET /api/passkeys":               store.RoleViewer,
+	"POST /api/passkeys/begin":        store.RoleViewer,
+	"POST /api/passkeys":              store.RoleViewer,
+	"DELETE /api/passkeys/{id}":       store.RoleViewer,
+	"GET /api/account/totp":           store.RoleViewer,
+	"POST /api/account/totp/begin":    store.RoleViewer,
+	"POST /api/account/totp":          store.RoleViewer,
+	"POST /api/account/totp/disable":  store.RoleViewer,
+	"POST /api/account/totp/recovery": store.RoleViewer,
 
 	"POST /api/alerts/{id}/ack":          store.RoleOperator,
 	"POST /api/alerts/{id}/unack":        store.RoleOperator,
@@ -90,6 +95,7 @@ type userView struct {
 	Created   int64  `json:"created"`
 	LastLogin int64  `json:"last_login"`
 	Passkeys  int    `json:"passkeys"`
+	TOTP      bool   `json:"totp"`
 	Me        bool   `json:"me"`
 }
 
@@ -107,7 +113,7 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out = append(out, userView{ID: u.ID, Username: u.Username, Role: u.Role, Created: u.Created, LastLogin: u.LastLogin,
-			Passkeys: len(pk), Me: u.ID == me.ID})
+			Passkeys: len(pk), TOTP: u.TOTP != "", Me: u.ID == me.ID})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"users": out})
 }

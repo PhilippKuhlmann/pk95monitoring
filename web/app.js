@@ -945,7 +945,7 @@ function loginPage() {
   form.onsubmit = async (e) => {
     e.preventDefault();
     const v = formValues(form);
-    try { const r = await POST("/api/login", v); signedIn(r, v.username); }
+    try { const r = await POST("/api/login", v); if (r.totp) totpLogin(r.ticket, v.username); else signedIn(r, v.username); }
     catch (err) { showErrors(form, err); }
   };
   const pk = qs("[data-passkey]", form);
@@ -958,6 +958,32 @@ function loginPage() {
       signedIn(r.user);
     } catch (err) { showErrors(form, err); }
     finally { pk.disabled = false; }
+  };
+}
+// totpLogin is the second step of a password sign-in with two-factor sign-in: the code from the
+// app or a recovery code. A ticket that ran out goes back to the password.
+function totpLogin(ticket, name) {
+  app.innerHTML = sheet("Anmeldung", `<form novalidate>
+      <p class="muted" style="font-size:14px;margin-top:0">Gib den Code aus deiner Authenticator-App ein.</p>
+      <div class="form-error" hidden></div>
+      ${field({ name: "code", label: "Code", mono: true, autocomplete: "one-time-code", placeholder: "123456", hint: "Telefon nicht zur Hand? Dann einen deiner Wiederherstellungscodes." })}
+      <button class="btn block" type="submit">Anmelden</button>
+      <button class="btn gray block" type="button" data-back>Zurück</button></form>`);
+  qs("[data-theme-icon]").onclick = setTheme;
+  const form = qs("form");
+  qs("input", form).focus();
+  qs("[data-back]", form).onclick = () => loginPage();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = qs('button[type="submit"]', form);
+    btn.disabled = true;
+    try {
+      const r = await POST("/api/login/totp", { ticket, code: formValues(form).code });
+      signedIn(r, name);
+      if (r.recovery_left !== undefined) toast(`Mit einem Wiederherstellungscode angemeldet, noch ${r.recovery_left} übrig. Neue gibt es unter „Konto“.`, r.recovery_left <= 3 ? "error" : "ok");
+    } catch (err) {
+      if (err.status === 401) { loginPage(); showErrors(qs("form"), err); } else showErrors(form, err);
+    } finally { btn.disabled = false; }
   };
 }
 // passkeyLogin is the passkey part of the login page: nothing while no passkey exists, the reason
@@ -7901,7 +7927,7 @@ async function updatePanel(box, alive) {
         <tr><td>Neueste Version</td><td>${i.latest ? `${esc(i.latest)} ${i.available ? pill("neu", "green", true) : pill("aktuell")}${i.published ? ` <span class="muted small">vom ${esc(fmtTime(i.published, true))}</span>` : ""}${/^https:\/\//.test(i.url || "") ? ` · <a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Versionshinweise</a>` : ""}` : '<span class="muted">noch nicht nachgesehen</span>'}</td></tr>
         <tr><td>Zuletzt nachgesehen</td><td>${i.checked ? esc(fmtTime(i.checked, true)) : "—"}${i.error ? `<div class="bad small">${esc(i.error)}</div>` : ""}</td></tr>
         <tr><td>Update-Helfer</td><td>${i.helper ? `${pill("eingerichtet", "green", true)} <span class="muted small">${i.helper_mode === "update.sh" ? "mit update.sh (baut aus dem Repository)" : "mit docker compose pull"}</span>` : pill("nicht eingerichtet")}</td></tr>
-        <tr><td>Automatisch</td><td>${i.auto.enabled ? `${pill("ein", "green", true)} <span class="muted small">nächstes Mal ${esc(fmtTime(i.auto.next, true))}</span>` : pill("aus")} <button class="link-btn small" type="button" data-upd-auto ${i.helper || i.auto.enabled ? "" : "disabled"}>${i.auto.enabled ? "ändern" : "einrichten"}</button>${i.helper || i.auto.enabled ? "" : ' <span class="muted small">braucht den Update-Helfer</span>'}</td></tr>
+        <tr><td>Automatisch</td><td>${i.auto.enabled ? `${pill("ein", "green", true)} <span class="muted small">nächstes Mal ${esc(fmtTime(i.auto.next, true))}</span>` : pill("aus")} <button class="btn gray sm" type="button" data-upd-auto ${i.helper || i.auto.enabled ? "" : "disabled"}>${i.auto.enabled ? "ändern" : "einrichten"}</button>${i.helper || i.auto.enabled ? "" : ' <span class="muted small">braucht den Update-Helfer</span>'}</td></tr>
       </table>
       ${phase}
       ${i.auto.note ? callout("yellow", "Letztes automatisches Update nicht ausgeführt", esc(i.auto.note)) : ""}
@@ -8151,7 +8177,7 @@ PAGES["/thresholds"] = async (el, token) => {
   drawOwn();
 };
 
-// accountPane is the own account (all roles): password and passkeys.
+// accountPane is the own account (all roles): passkeys, two-factor sign-in and password.
 function accountPane(pks) {
   const pkProblem = passkeyProblem();
   return `
@@ -8162,6 +8188,7 @@ function accountPane(pks) {
         ${pkProblem ? `<div class="pk-note">${callout("yellow", "Hier nicht möglich", esc(pkProblem))}</div>`
       : pks.self_signed ? `<div class="pk-note">${callout("yellow", "Selbst signiertes Zertifikat", "Browser lassen Passkeys nur zu, wenn sie dem Zertifikat der Seite vertrauen. Eine bestätigte Zertifikatswarnung reicht nicht: Es braucht ein gültiges Zertifikat, z. B. über einen Reverse Proxy.")}</div>` : ""}
         <div data-passkeys></div></div>
+      <div class="panel" data-totp><div class="panel-head"><div class="panel-title">Zwei-Faktor-Anmeldung</div></div><div class="flex"><span class="spinner"></span> Lade …</div></div>
       <div class="panel"><div class="panel-head"><div class="panel-title">Passwort ändern</div></div>
         <form class="form" data-pw novalidate><div class="form-error" hidden></div><div class="form-grid">
           ${field({ name: "old", label: "Aktuelles Passwort", type: "password", autocomplete: "current-password" })}
@@ -8197,6 +8224,60 @@ function bindAccount(el, pks) {
   });
   const pf = qs("[data-pw]", el);
   formSubmit(pf, async (v) => { await POST("/api/account/password", { old: v.old, new: v.new }); pf.reset(); toast("Passwort geändert. Andere Sitzungen wurden abgemeldet."); });
+  bindTOTP(qs("[data-totp]", el));
+}
+
+// bindTOTP fills the panel of the two-factor sign-in (TOTP): set up, new recovery codes, off.
+async function bindTOTP(box) {
+  const pwField = { name: "password", label: "Aktuelles Passwort", type: "password", required: true, autocomplete: "current-password", wide: true };
+  const draw = (t) => {
+    box.innerHTML = `<div class="panel-head"><div class="panel-title">Zwei-Faktor-Anmeldung</div><div class="actions">${t.enabled
+      ? `<button class="btn gray" type="button" data-totp-codes>${icon("refresh")} Neue Wiederherstellungscodes</button><button class="btn gray" type="button" data-totp-off>Abschalten</button>`
+      : `<button class="btn" type="button" data-totp-on>${icon("shield")} Einrichten</button>`}</div></div>
+      <p class="hint" style="margin:0 0 12px">Nach dem Passwort zusätzlich ein Code aus einer Authenticator-App, z. B. Microsoft Authenticator, Google Authenticator oder einem Passwortmanager. Die Anmeldung mit Passkey braucht keinen Code.</p>
+      <table class="kv"><tr><td>Status</td><td>${t.enabled ? pill("eingerichtet", "green") : pill("aus")}</td></tr>
+        ${t.enabled ? `<tr><td>Wiederherstellungscodes</td><td>${int(t.recovery_left)} übrig${t.recovery_left <= 3 ? ` – ${pill("bitte neue erzeugen", "amber")}` : ""}</td></tr>` : ""}</table>`;
+    const on = (sel, fn) => { const b = qs(sel, box); if (b) b.onclick = fn; };
+    on("[data-totp-on]", () => formDialog({
+      title: "Zwei-Faktor-Anmeldung einrichten", ic: "shield", button: "Weiter", cls: "", fields: [pwField],
+      submit: async (v) => { const b = await POST("/api/account/totp/begin", { password: v.password }); setTimeout(() => confirm(b), 0); },
+    }));
+    on("[data-totp-codes]", () => formDialog({
+      title: "Neue Wiederherstellungscodes", ic: "refresh", button: "Erzeugen", cls: "", fields: [pwField],
+      text: "Die bisherigen Codes gelten danach nicht mehr.",
+      submit: async (v) => { const r = await POST("/api/account/totp/recovery", { password: v.password }); setTimeout(() => showCodes(r.codes), 0); },
+    }));
+    on("[data-totp-off]", () => formDialog({
+      title: "Zwei-Faktor-Anmeldung abschalten?", ic: "shield", tone: "red", button: "Abschalten", cls: "", fields: [pwField],
+      text: "Danach reicht wieder das Passwort. Die Wiederherstellungscodes verfallen.",
+      submit: async (v) => { draw(await POST("/api/account/totp/disable", { password: v.password })); toast("Zwei-Faktor-Anmeldung abgeschaltet."); },
+    }));
+  };
+  // confirm shows the QR code; a code from the app turns it on.
+  const confirm = (b) => formDialog({
+    title: "Mit der App verbinden", ic: "shield", button: "Einschalten", cls: "",
+    text: "Scanne den QR-Code mit deiner Authenticator-App und gib dann den Code ein, den sie anzeigt.",
+    fields: [{ type: "html", name: "qr", wide: true, html: `<img class="totp-qr" src="${esc(b.qr)}" alt="QR-Code für die Authenticator-App">
+        <details class="howto"><summary>Kein QR-Code möglich? Schlüssel von Hand eingeben</summary>
+          <div class="code"><pre>${esc(b.secret.match(/.{1,4}/g).join(" "))}</pre><button class="ib" type="button" title="Kopieren" aria-label="Schlüssel kopieren" data-copy="${esc(b.secret)}">${icon("copy")}</button></div>
+          <p class="hint">Zeitbasiert (TOTP), 6 Stellen, 30 Sekunden.</p></details>` },
+      { name: "code", label: "Code aus der App", required: true, mono: true, autocomplete: "one-time-code", placeholder: "123456", wide: true }],
+    onMount: (d) => { bindCopy(d); qs('[name="code"]', d).focus(); },
+    submit: async (v) => { const r = await POST("/api/account/totp", { id: b.id, code: v.code }); setTimeout(() => showCodes(r.codes), 0); },
+  });
+  // showCodes shows the recovery codes – only this once.
+  const showCodes = (codes) => {
+    const text = codes.join("\n");
+    const d = openDialog(`<div class="dlg-head"><span class="dlg-ic">${icon("key")}</span><div class="grow"><div class="dlg-title">Wiederherstellungscodes</div>
+        <p class="dlg-text">Jeder Code ersetzt einmal den Code aus der App, falls das Telefon fehlt. Bewahre sie sicher auf, z. B. im Passwortmanager – sie werden nur dieses eine Mal angezeigt.</p></div></div>
+      <div class="dlg-body"><div class="code totp-codes"><pre>${esc(text)}</pre><button class="ib" type="button" title="Kopieren" aria-label="Codes kopieren" data-copy="${esc(text)}">${icon("copy")}</button></div></div>
+      <div class="dlg-foot"><span class="spacer"></span><button class="btn" type="button" data-close>Fertig</button></div>`);
+    bindCopy(d);
+    qs("[data-close]", d).onclick = () => d.close();
+    d.addEventListener("close", async () => { try { draw(await GET("/api/account/totp")); } catch (e) { toastErr(e); } });
+    qs("[data-copy]", d).focus();
+  };
+  try { draw(await GET("/api/account/totp")); } catch (e) { box.innerHTML = `<div class="panel-head"><div class="panel-title">Zwei-Faktor-Anmeldung</div></div>${callout("rose", "Nicht geladen", esc(e.message))}`; }
 }
 
 // usersPanel: accounts and their roles (administrators only).
@@ -8205,14 +8286,15 @@ async function usersPanel(box) {
   const draw = (users) => {
     box.innerHTML = `<div class="panel flush"><div class="panel-head"><div class="panel-title">Benutzer</div><div class="actions"><button class="btn" type="button" data-u-add>${icon("plus")} Benutzer anlegen</button></div></div>
       <p class="panel-intro">Wer sich hier anmeldet und was er darf. Änderungen stehen unter „Ereignisse“.</p>
-      <div class="table-wrap"><table class="resp"><thead><tr><th>Benutzer</th><th>Rolle</th><th>Passkeys</th><th>Zuletzt angemeldet</th><th><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
+      <div class="table-wrap"><table class="resp"><thead><tr><th>Benutzer</th><th>Rolle</th><th>Passkeys</th><th>2FA</th><th>Zuletzt angemeldet</th><th><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
       ${users.map((u) => {
     const ib = (act, ic, l, red) => `<button class="ib${red ? " red" : ""}" type="button" data-u-${act}="${esc(u.id)}" title="${l}" aria-label="${esc(`${u.username}: ${l}`)}">${icon(ic)}</button>`;
     return `<tr><td data-l="Benutzer"><div class="t-main">${esc(u.username)} ${u.me ? pill("du", "blue") : ""}</div><div class="t-sub">angelegt ${esc(fmtTime(u.created, true))}</div></td>
         <td data-l="Rolle">${esc(ROLE_NAMES[u.role] || u.role)}</td>
         <td data-l="Passkeys">${u.passkeys ? int(u.passkeys) : '<span class="muted">keine</span>'}</td>
+        <td data-l="2FA">${u.totp ? pill("an", "green") : '<span class="muted">aus</span>'}</td>
         <td data-l="Zuletzt angemeldet" class="small nowrap">${u.last_login ? `<span title="${esc(fmtTime(u.last_login, true))}">${esc(fmtAgo(u.last_login))}</span>` : '<span class="muted">—</span>'}</td>
-        <td class="actions-cell">${u.me ? `<span class="muted small">siehe „Konto“</span>` : `<div class="flex nowrap">${ib("role", "pencil", "Rolle ändern")}${ib("pw", "key", "Neues Passwort")}${u.passkeys ? ib("pk", "lock", "Passkeys entfernen") : ""}${ib("del", "trash", "Löschen", true)}</div>`}</td></tr>`;
+        <td class="actions-cell">${u.me ? `<span class="muted small">siehe „Konto“</span>` : `<div class="flex nowrap">${ib("role", "pencil", "Rolle ändern")}${ib("pw", "key", "Neues Passwort")}${u.passkeys ? ib("pk", "lock", "Passkeys entfernen") : ""}${u.totp ? ib("totp", "shield", "Zwei-Faktor-Anmeldung zurücksetzen") : ""}${ib("del", "trash", "Löschen", true)}</div>`}</td></tr>`;
   }).join("")}
       </tbody></table></div></div>
       <div class="panel"><div class="panel-head"><div class="panel-title">Was die Rollen dürfen</div></div>
@@ -8240,6 +8322,10 @@ async function usersPanel(box) {
       if (await confirmDialog({ title: `Passkeys von ${u.username} entfernen?`, text: `Anmelden geht dann nur noch mit dem Passwort. ${ends}`, button: "Entfernen" }))
         run(b, async () => draw((await DEL(`/api/users/${enc(u.id)}/passkeys`)).users), "Passkeys entfernt.");
     });
+    on("totp", async (u, b) => {
+      if (await confirmDialog({ title: `Zwei-Faktor-Anmeldung von ${u.username} zurücksetzen?`, text: `Zum Beispiel, wenn das Telefon verloren ist: Danach reicht das Passwort, und ${esc(u.username)} kann sie unter „Konto“ neu einrichten. ${ends}`, button: "Zurücksetzen", ic: "shield" }))
+        run(b, async () => draw((await DEL(`/api/users/${enc(u.id)}/totp`)).users), "Zwei-Faktor-Anmeldung zurückgesetzt.");
+    });
     on("del", async (u, b) => {
       if (await confirmDialog({ title: `${u.username} löschen?`, text: "Das Konto wird überall abgemeldet und entfernt. Was es quittiert hat, bleibt mit dem Namen stehen." }))
         run(b, async () => draw((await DEL(`/api/users/${enc(u.id)}`)).users), "Benutzer gelöscht.");
@@ -8257,7 +8343,7 @@ PAGES["/settings"] = async (el, token) => {
   if (!can("admin")) {
     const pks = await GET("/api/passkeys");
     if (token !== pageToken) return;
-    el.innerHTML = pageHead("Mein Konto", "Passwort und Passkeys deines Kontos.") + `<div class="set-pane">${accountPane(pks)}</div>`;
+    el.innerHTML = pageHead("Mein Konto", "Passwort, Passkeys und Zwei-Faktor-Anmeldung deines Kontos.") + `<div class="set-pane">${accountPane(pks)}</div>`;
     bindAccount(el, pks);
     return;
   }
