@@ -68,6 +68,10 @@ func (s *Server) apiToken(next http.HandlerFunc) http.Handler {
 }
 
 func (s *Server) v1Summary(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("details") == "1" {
+		writeJSON(w, http.StatusOK, s.C.SummaryWithDetails())
+		return
+	}
 	writeJSON(w, http.StatusOK, s.C.Summary())
 }
 

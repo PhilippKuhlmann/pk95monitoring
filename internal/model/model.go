@@ -1153,6 +1153,41 @@ type Summary struct {
 	Alerts   []Alert         `json:"alerts"` // active alerts
 	// Central is what this installation does with the thresholds of the Zentrale (only in a push).
 	Central *CentralReport `json:"central,omitempty"`
+	// Details are all checks with their latest values. They go only to a central instance that
+	// asks for them in its answer to a push, and to GET /api/v1/summary?details=1.
+	Details []DeviceDetail `json:"details,omitempty"`
+}
+
+// DeviceDetail is one device with its checks. Agents attached to a device have their own entry
+// with Parent set.
+type DeviceDetail struct {
+	ID     string        `json:"id"`
+	Parent string        `json:"parent,omitempty"` // device the agent is attached to
+	Name   string        `json:"name"`
+	Type   string        `json:"type"`
+	Checks []CheckDetail `json:"checks"`
+}
+
+// CheckDetail is one check of a DeviceDetail.
+type CheckDetail struct {
+	Key     string            `json:"key"`
+	Name    string            `json:"name"`
+	Group   string            `json:"group,omitempty"`
+	State   string            `json:"state"`
+	Message string            `json:"msg,omitempty"`
+	Since   int64             `json:"since,omitempty"` // last change of State
+	Acked   bool              `json:"acked,omitempty"`
+	Facts   map[string]string `json:"facts,omitempty"`
+	Values  []Value           `json:"values,omitempty"`
+}
+
+// Value is the latest value of a time series.
+type Value struct {
+	Name     string  `json:"n"`
+	Instance string  `json:"i,omitempty"`
+	Unit     string  `json:"u,omitempty"`
+	Value    float64 `json:"v"`
+	Time     int64   `json:"t"` // when it was measured
 }
 
 // CentralReport tells the Zentrale which of its thresholds are in use here.
@@ -1160,6 +1195,8 @@ type CentralReport struct {
 	Accept bool     `json:"accept"` // set to take them over (settings.central.thresholds)
 	Rev    string   `json:"rev"`    // CentralThresholds.Rev in use, "" = none yet
 	Local  []string `json:"local"`  // metrics of them that the global thresholds here override
+	// Details: set to send Summary.Details when asked (settings.central.details).
+	Details bool `json:"details"`
 }
 
 // CentralThresholds is the part of the answer to a push that sets the thresholds of the

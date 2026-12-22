@@ -8828,6 +8828,7 @@ PAGES["/settings"] = async (el, token) => {
           ${field({ name: "token", label: "Token", type: "password", mono: true, placeholder: cen.has_token ? "unverändert (gleiche Adresse)" : "", hint: "Wird als Bearer-Token mitgeschickt." })}
           ${field({ name: "interval", label: "Alle (Minuten)", type: "number", min: 1, value: cen.interval || 5 })}
           ${field({ name: "thresholds", label: "Schwellwerte der Zentrale übernehmen", type: "checkbox", value: cen.thresholds, wide: true, hint: "PK95 Zentrale kann Schwellwerte für alle Kunden vorgeben. Was hier im Monitoring eingestellt ist, geht immer vor." })}
+          ${field({ name: "details", label: "Checks und Messwerte übermitteln", type: "checkbox", value: cen.details, wide: true, hint: "Alle Checks mit CPU, Arbeitsspeicher, Festplatten usw. sind dann auch in PK95 Zentrale zu sehen, ohne Zugriff auf dieses Monitoring. Ohne Haken gehen nur Zustand, Auslastung und Alarme der Geräte dorthin." })}
         </div><div><button class="btn" type="submit">Speichern</button></div></form></div>
       <div class="panel"><div class="panel-head"><div class="panel-title">Lebenszeichen</div></div>
         <p class="panel-intro">Optional: Ruft regelmäßig eine Adresse außerhalb auf, z. B. bei PK95 Uptime, Uptime Kuma oder healthchecks.io. Fällt das Monitoring selbst aus, bleiben die Aufrufe aus, und der andere Dienst schlägt Alarm.</p>
@@ -8958,7 +8959,7 @@ PAGES["/settings"] = async (el, token) => {
 
   // Zentrale
   formSubmit(qs("[data-central]", el), async (v) => {
-    await PUT("/api/settings", { central: { enabled: v.enabled, url: v.url.trim(), token: v.token, interval: v.interval || 5, thresholds: v.thresholds } });
+    await PUT("/api/settings", { central: { enabled: v.enabled, url: v.url.trim(), token: v.token, interval: v.interval || 5, thresholds: v.thresholds, details: v.details } });
     qs('[name="token"]', el).value = "";
     toast("Gespeichert.");
   }, "central");

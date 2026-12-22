@@ -1,11 +1,14 @@
 package core
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -162,5 +165,110 @@ func TestWebsiteTemplateSkipsDisabled(t *testing.T) {
 	id := p.Components[0].Devices[0]
 	if got, err := e.c.Device(id); err != nil || id == d.ID || !got.Enabled {
 		t.Fatalf("service uses %+v: %v", got, err)
+	}
+}
+
+// Details go only to a central instance that asked for them, compressed, and never keep the
+// state from arriving.
+func TestCentralDetails(t *testing.T) {
+	type req struct {
+		gz  bool
+		sum model.Summary
+	}
+	var mu sync.Mutex
+	var got []req
+	answer, refuse := `{"ok":true}`, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		q, body := req{gz: r.Header.Get("Content-Encoding") == "gzip"}, io.Reader(r.Body)
+		if q.gz {
+			zr, err := gzip.NewReader(r.Body)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			body = zr
+		}
+		if err := json.NewDecoder(body).Decode(&q.sum); err != nil {
+			t.Error(err)
+		}
+		got = append(got, q)
+		if q.sum.Details != nil && refuse != 0 {
+			w.WriteHeader(refuse)
+			return
+		}
+		fmt.Fprint(w, answer)
+	}))
+	defer srv.Close()
+	e := newEnv(t, Options{})
+	d, errs, err := e.c.SaveDevice(model.Device{Name: "srv", Type: model.TypeNet, Host: "192.0.2.1", Enabled: true,
+		Checks: []model.NetCheck{{Type: model.NetPing, Name: "Ping", Target: "192.0.2.1"}}})
+	if err != nil || len(errs) > 0 {
+		t.Fatal(errs, err)
+	}
+	now := e.clk.Now().Unix()
+	checks := []model.Check{{Key: "cpu", Name: "CPU", Group: "System", State: model.StateOK, Facts: map[string]string{"Modell": "X"},
+		Metrics: []model.Metric{{Name: "cpu.usage", Value: 12.5, Unit: "%"}}}}
+	if err := e.st.WriteMetrics(d.ID, now-30, checks); err != nil {
+		t.Fatal(err)
+	}
+	e.c.mu.Lock()
+	e.c.rt[d.ID].st.Checks = []model.CheckStatus{{Check: checks[0], Reason: "Grund", Since: now - 600}}
+	e.c.mu.Unlock()
+	e.c.settings.Central = CentralSettings{Enabled: true, URL: srv.URL + "/api/v1/push", Token: "tok", Interval: 5, Details: true}
+	push := func(want int) req {
+		t.Helper()
+		mu.Lock()
+		got = nil
+		mu.Unlock()
+		e.c.pushCentral(context.Background())
+		mu.Lock()
+		defer mu.Unlock()
+		if len(got) != want {
+			t.Fatalf("%d requests, want %d", len(got), want)
+		}
+		return got[len(got)-1]
+	}
+	set := func(a string, status int) { mu.Lock(); answer, refuse = a, status; mu.Unlock() }
+
+	if q := push(1); q.gz || q.sum.Details != nil || !q.sum.Central.Details {
+		t.Fatalf("not asked: %+v", q)
+	}
+	e.c.centralReset.Store(false)
+	set(`{"ok":true,"details":true}`, 0)
+	if q := push(1); q.sum.Details != nil || !e.c.centralReset.Load() {
+		t.Fatalf("asked now: %+v", q)
+	}
+	e.c.centralReset.Store(false)
+	q := push(1)
+	if !q.gz || len(q.sum.Details) != 1 || len(q.sum.Details[0].Checks) != 1 || len(q.sum.Devices) != 1 || e.c.centralReset.Load() {
+		t.Fatalf("details: %+v", q)
+	}
+	want := model.CheckDetail{Key: "cpu", Name: "CPU", Group: "System", State: "ok", Message: "Grund", Since: now - 600,
+		Facts: map[string]string{"Modell": "X"}, Values: []model.Value{{Name: "cpu.usage", Unit: "%", Value: 12.5, Time: now - 30}}}
+	if c := q.sum.Details[0].Checks[0]; !reflect.DeepEqual(c, want) {
+		t.Fatalf("check: %+v", c)
+	}
+
+	set(`{"ok":true,"details":true}`, http.StatusRequestEntityTooLarge)
+	if q := push(2); q.gz || q.sum.Details != nil || len(q.sum.Devices) != 1 || e.c.centralFail.Load() {
+		t.Fatalf("refused: %+v", q)
+	}
+	set(`{"ok":true,"details":true}`, 0)
+	e.c.settings.Central.Details = false
+	if q := push(1); q.sum.Details != nil || q.sum.Central.Details {
+		t.Fatalf("switched off: %+v", q)
+	}
+	// another address did not ask
+	e.c.settings.Central.Details, e.c.settings.Central.URL = true, srv.URL+"/other"
+	if q := push(1); q.sum.Details != nil {
+		t.Fatalf("other address: %+v", q)
+	}
+	// an older Zentrale takes over
+	set(`{"ok":true}`, 0)
+	push(1)
+	if q := push(1); q.sum.Details != nil {
+		t.Fatalf("no longer asked: %+v", q)
 	}
 }

@@ -59,6 +59,20 @@ gelten sollen. Sie greifen nur dort, wo hier nichts eingestellt ist: Gerät → 
 eingebauter Standard. Zu sehen sind sie unter **Schwellwerte**, abschalten lassen sie sich mit „Schwellwerte der Zentrale
 übernehmen“ (Einstellungen → Schnittstellen, Standard: an). Der Push meldet unter `central` zurück, welcher Stand gilt.
 
+**Checks und Messwerte:** Antwortet die Zentrale mit `"details": true`, enthält jeder weitere Push unter `details` alle
+aktiven Geräte mit ihren Checks und dem letzten Wert jeder Messreihe (mit gzip komprimiert). Damit zeigt PK95 Zentrale
+CPU, Arbeitsspeicher, Festplatten und alles andere samt Verlauf, auch wenn sie den Container nicht erreicht. Andere
+Empfänger bekommen weiter nur die Zusammenfassung. Abschalten: „Checks und Messwerte übermitteln“ (Standard: an).
+Über die API: `GET /api/v1/summary?details=1`.
+
 ```json
-{ "ok": true, "thresholds": { "rev": "3f9a1c20b7de", "list": [ { "metric": "disk.usage", "warn": 80, "crit": 92 } ] } }
+{ "id": "k3x9q2", "name": "srv-dc01", "type": "agent", "checks": [
+  { "key": "cpu", "name": "CPU", "group": "System", "state": "ok", "since": 1762800000,
+    "values": [ { "n": "cpu.usage", "u": "%", "v": 12.5, "t": 1762887590 } ] } ] }
+```
+
+Antwort der Zentrale auf einen Push:
+
+```json
+{ "ok": true, "details": true, "thresholds": { "rev": "3f9a1c20b7de", "list": [ { "metric": "disk.usage", "warn": 80, "crit": 92 } ] } }
 ```
