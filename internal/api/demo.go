@@ -76,9 +76,10 @@ func (s *Server) demoAllows(r *http.Request) bool {
 	return demoOpen[pattern]
 }
 
-// AddDemoUser creates the account of the public demo.
+// AddDemoUser creates the account of the public demo. Its password is public: an expensive hash
+// would protect nothing and only let visitors keep the server busy.
 func AddDemoUser(st *store.Store) error {
-	hash, err := hashPassword(DemoPassword)
+	hash, err := hashWith(DemoPassword, 1000)
 	if err != nil {
 		return err
 	}

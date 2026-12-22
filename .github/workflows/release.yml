@@ -1,5 +1,5 @@
 # Checks every push and pull request (gofmt, go vet incl. the agent's Linux/Windows files,
-# node --check, tests, agent cross-build, image build). On a tag v* it pushes the multi-arch
+# node --check, govulncheck, tests, agent cross-build, image build). On a tag v* it pushes the multi-arch
 # image ghcr.io/<owner>/pk95monitoring:<version>, :<major>.<minor> and :latest and creates a
 # GitHub release with the agent binaries (pk95agent-linux-amd64, pk95agent-linux-arm64,
 # pk95agent-windows-amd64.exe) and SHA256SUMS.
@@ -30,6 +30,8 @@ jobs:
           node-version: 22
       - name: gofmt, go vet, node --check
         run: make check
+      - name: Known vulnerabilities (govulncheck)
+        run: make vuln
       - run: go test -race ./...
       - name: Agent cross-build
         run: make agents

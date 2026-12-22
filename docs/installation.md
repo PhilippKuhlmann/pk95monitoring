@@ -147,7 +147,8 @@ umgehen. Anmeldungen werden dann nur verlangsamt; darauf weist der Server einmal
 
 Für `PK95MON_DEMO`, `PK95_DEMO` und `PK95MON_NO_TLS` gelten `1`, `true`, `yes` und `on` als eingeschaltet.
 
-Eigenes Zertifikat: `cert.pem` und `key.pem` im Volume (`/data`) ersetzen und den Container neu starten. Ist es
+Eigenes Zertifikat: `cert.pem` und `key.pem` im Volume (`/data`) ersetzen und den Container neu starten. Es müssen immer
+beide Dateien vorhanden sein und zusammengehören, sonst startet der Server nicht (er überschreibt sie nie). Ist es
 selbst signiert, pinnen die Agent-Befehle es per Fingerabdruck (Seite **Agents**); ein Zertifikat einer
 öffentlichen CA prüfen curl, PowerShell und der Agent ganz normal.
 
@@ -336,7 +337,11 @@ die Datenbank: Kommt die alte Version damit nicht zurecht, bei gestopptem Contai
 - HTTPS mit selbst erzeugtem Zertifikat (`/data/cert.pem`, `key.pem` – durch eigene ersetzbar).
 - Anmeldung mit Sitzungscookie, ändernde Anfragen brauchen einen eigenen Header (CSRF-Schutz). Nach 10 Fehlversuchen
   (Passwort oder Passkey) ist eine Adresse 15 Minuten gesperrt, nach 10 falschen Passwörtern auch das Konto für die
-  Anmeldung mit Passwort. Optional mit [Zwei-Faktor-Anmeldung](#zwei-faktor-anmeldung) (Authenticator-App).
+  Anmeldung mit Passwort. Wer schon angemeldet ist, kann sein Passwort trotzdem ändern. Optional mit [Zwei-Faktor-Anmeldung](#zwei-faktor-anmeldung) (Authenticator-App).
+- Fehlgeschlagene Anmeldungen und Passwortänderungen stehen unter **Ereignisse** (je Adresse höchstens ein Eintrag pro
+  Stunde, dazu einer, wenn das Passwort stimmte und nur der Zwei-Faktor-Code falsch war; das Protokoll des Containers nennt jeden Fehlversuch mit Adresse, z. B. für fail2ban). Ein neues Passwort beendet
+  auch Anmeldungen, die gerade noch auf den Zwei-Faktor-Code warten.
+- Je Adresse können sich in einer Stunde höchstens 300 Agents registrieren, derselbe Agent fünfmal.
 - **Automatische Abmeldung:** nach 1 Stunde ohne Benutzung und spätestens 12 Stunden nach der Anmeldung, zwei Minuten
   vorher mit Nachfrage. Seiten, die sich selbst aktualisieren, zählen nicht als Benutzung. Beide Zeiten stehen unter
   Einstellungen → Allgemein → Abmeldung; für eine dauerhafte Anzeige an der Wand beides auf „Nie“ stellen (eine neue

@@ -8,7 +8,8 @@ SQLite, embedded vanilla-JS SPA in the PK95 Core design (same as `~/code/pk95pro
 Architecture, keys, metrics and the REST contract: `DESIGN.md`. Shared types: `internal/model`.
 
 - Run tests: `go test -race ./...` (Proxmox VE, SNMP, NUT, Veeam, PBS, Redfish, Microsoft Graph, UniFi OS, OPNsense and the Docker Engine API are simulated by `internal/fake/fakepve`, `internal/fake/fakesnmp`, `internal/fake/fakenut`, `internal/fake/fakeveeam`, `internal/fake/fakepbs`, `internal/fake/fakeredfish`, `internal/fake/fakegraph`, `internal/fake/fakeunifi`, `internal/fake/fakeopnsense`, `internal/fake/fakedocker`)
-- Format: `gofmt -w .`; check JS: `node --check web/app.js web/status.js`; all of CI's static checks: `make check`
+- Format: `gofmt -w .`; check JS: `node --check web/app.js web/status.js`; all of CI's static checks: `make check`;
+  known vulnerabilities: `make vuln` (govulncheck with the Go version of `go.mod`, which builds the releases – raise it when Go publishes security fixes)
 - Demo UI: `.claude/launch.json` → `demo`, or
   `PK95MON_DEMO=1 PK95MON_NO_TLS=1 PK95MON_LISTEN=127.0.0.1:18096 PK95MON_DATA_DIR=data/demo go run .`
 - Public demo for the website: `.claude/launch.json` → `public-demo` (`PK95_DEMO=1`): read-only, nothing leaves the
@@ -16,6 +17,9 @@ Architecture, keys, metrics and the REST contract: `DESIGN.md`. Shared types: `i
   opens goes through `internal/netguard`; sample data only from example ranges or the Muster GmbH (192.168.10.0/24).
 - Roles: a new route is for administrators only until listed in `routeRole` (`internal/api/users.go`); buttons that change
   something get their selector in `web/style.css` ("roles").
+- Sign-in: password sessions only through `startSession` with the checked user (`CreatePasswordSession` compares the hash again);
+  a TOTP wait carries that hash. `attempt` limits failures, `quota` successes; password checks of signed-in users use `ownKey`.
+  Database errors answer 503 (`unavailable`), never 401. Never log what was typed as an unknown user name.
 - Agent cross-build: `GOOS=windows GOARCH=amd64 go build ./cmd/pk95agent` (must stay CGO-free)
 - Code is always English: identifiers, comments, file names, URL routes (`/devices`, `/alerts`,
   `/events`, `/agents`, `/settings`), JSON keys, log messages, commits. Only texts shown to end

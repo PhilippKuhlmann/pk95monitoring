@@ -121,7 +121,17 @@ func TestUsersSessionsEvents(t *testing.T) {
 	if err := s.CreateSession("tok2", id, 0, time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetPassword(id, "h2", "tok1"); err != nil {
+	if err := s.SetPassword(id, "h1", "h2", "tok1"); err != nil {
+		t.Fatal(err)
+	}
+	// the old password no longer changes anything, nor does it sign in
+	if err := s.SetPassword(id, "h1", "h3", "tok2"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("change with the old password: %v", err)
+	}
+	if err := s.CreatePasswordSession("late", User{ID: id, Hash: "h1"}, time.Hour); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("sign-in with the old password: %v", err)
+	}
+	if err := s.CreatePasswordSession("new", User{ID: id, Hash: "h2"}, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if ss, err := s.Session("tok1", SessionLimits{}); err != nil || ss.User.Hash != "h2" {

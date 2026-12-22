@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -137,6 +138,7 @@ func qrDataURL(text string) (string, error) {
 // totpWait is a sign-in waiting for its code (secret "") or a set-up waiting for its confirmation.
 type totpWait struct {
 	userID  int64
+	hash    string // sign-in: the password hash that was checked
 	secret  string
 	tries   int
 	expires time.Time
@@ -249,7 +251,12 @@ func (s *Server) loginTOTP(w http.ResponseWriter, r *http.Request) {
 	if ok {
 		u, err = s.C.St.UserByID(wait.userID)
 	}
-	if !ok || err != nil || u.TOTP == "" { // also when it was reset in the meantime
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		unavailable(w, "totp login", err)
+		return
+	}
+	// also when it was reset or the password changed in the meantime
+	if !ok || err != nil || u.TOTP == "" || u.Hash != wait.hash {
 		s.totp.drop(req.Ticket)
 		writeErr(w, http.StatusUnauthorized, totpExpired)
 		return
@@ -265,6 +272,7 @@ func (s *Server) loginTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
+		s.loginFailed(r, &s.codeEvents, "wrong two-factor code for "+strconv.Quote(u.Username), "Konto „"+u.Username+"“: Passwort richtig, Zwei-Faktor-Code falsch")
 		time.Sleep(400 * time.Millisecond)
 		if s.totp.miss(req.Ticket) {
 			writeErr(w, http.StatusUnauthorized, totpTooMany)
@@ -275,8 +283,11 @@ func (s *Server) loginTOTP(w http.ResponseWriter, r *http.Request) {
 	}
 	done(true)
 	s.totp.drop(req.Ticket)
-	if err := s.startSession(w, r, u.ID, 0); err != nil {
-		fail(w, err)
+	if err := s.startSession(w, r, u, 0); errors.Is(err, store.ErrNotFound) {
+		writeErr(w, http.StatusUnauthorized, totpExpired)
+		return
+	} else if err != nil {
+		internalErr(w, "totp login", err)
 		return
 	}
 	resp := sessionUser(u)
@@ -292,7 +303,7 @@ func (s *Server) loginTOTP(w http.ResponseWriter, r *http.Request) {
 // ownPassword checks the password of the signed-in account before a change of its sign-in; it
 // has answered when false.
 func (s *Server) ownPassword(w http.ResponseWriter, r *http.Request, u store.User, pw string) bool {
-	done := s.attempt(s.limitKey(r), acctKey(u.Username))
+	done := s.attempt(ownKey(r))
 	if done == nil {
 		writeErr(w, http.StatusTooManyRequests, tooMany)
 		return false

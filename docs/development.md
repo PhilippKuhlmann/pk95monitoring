@@ -7,6 +7,7 @@ Bauen, testen, Demo-Modus und Releases.
 ```bash
 make test        # go test -race ./... (Proxmox VE, SNMP und NUT simuliert: internal/fake)
 make check       # go vet (auch für die Linux-/Windows-Dateien des Agents), gofmt, node --check web/app.js
+make vuln        # bekannte Sicherheitslücken in Go und den Modulen (govulncheck, mit der Go-Version aus go.mod)
 make demo        # Agents bauen, Demo auf http://127.0.0.1:18096 (Code in data/demo/setup-code)
 make agents      # dist/agents/pk95agent-{linux-amd64,linux-arm64,windows-amd64.exe}
 make build       # Server ./pk95monitoring
@@ -25,7 +26,7 @@ des Servers laufen immer über `internal/netguard`.
 
 Die Screenshots unter `docs/images` zeigen den Demo-Modus (1440 × 900, je einmal hell und dunkel).
 
-CI (`.github/workflows/release.yml`) prüft jeden Push und Pull Request: `make check`, Tests, Agent-Cross-Build und
+CI (`.github/workflows/release.yml`) prüft jeden Push und Pull Request: `make check`, `make vuln`, Tests, Agent-Cross-Build und
 einen Build des Images. Release: Tag `vX.Y.Z` pushen – dann schiebt der Workflow das Image
 `ghcr.io/<owner>/pk95monitoring` für amd64 und arm64 (Tags `X.Y.Z`, `X.Y` und `latest`) und hängt die
 Agent-Dateien mit `SHA256SUMS` an das GitHub-Release.

@@ -226,7 +226,7 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	hash, err := hashPassword(req.Password)
 	if err == nil {
-		err = s.C.St.SetPassword(u.ID, hash, "")
+		err = s.C.St.SetPassword(u.ID, "", hash, "")
 	}
 	s.userChanged(w, r, err, u, "hat ein neues Passwort", "")
 }

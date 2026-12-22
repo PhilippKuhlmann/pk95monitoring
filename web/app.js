@@ -436,16 +436,20 @@ document.addEventListener("click", (e) => { // downloads are plain links, the br
 }, true);
 
 // ---------- toasts ----------
+// placeToasts moves the toasts into the topmost open dialog: a modal dialog covers everything outside and makes it inert.
+function placeToasts() {
+  const box = document.getElementById("toasts"), home = qsa("dialog[open]").pop() || document.body;
+  if (box.parentNode !== home) home.appendChild(box);
+  return box;
+}
 function toast(text, kind = "ok") {
-  const box = document.getElementById("toasts");
+  const box = placeToasts();
   const el = document.createElement("div");
   el.className = "toast " + (kind === "error" ? "error" : "");
   el.setAttribute("role", kind === "error" ? "alert" : "status");
   el.innerHTML = `<span class="tic">${icon(kind === "error" ? "warn" : "check")}</span><span class="tt">${esc(text)}</span><button type="button" aria-label="Schließen">${icon("x")}</button>`;
   el.querySelector("button").onclick = () => el.remove();
   box.appendChild(el);
-  // A modal dialog is in the top layer: show the toasts there as well, above it.
-  if (box.showPopover) { box.popover = "manual"; if (box.matches(":popover-open")) box.hidePopover(); box.showPopover(); }
   if (kind !== "error" || text === DEMO_LOCKED) setTimeout(() => el.remove(), 4000);
 }
 const toastErr = (e) => { if (!e.demo) toast(e.message || String(e), "error"); }; // api() already showed the demo's refusal
@@ -458,8 +462,11 @@ function openDialog(html, cls = "") {
   d.className = cls;
   d.innerHTML = html;
   document.body.appendChild(d);
-  d.addEventListener("close", () => setTimeout(() => d.remove(), 0));
+  const title = qs(".dlg-title", d);
+  if (title) { title.id = "dlg-" + rid(); d.setAttribute("aria-labelledby", title.id); }
+  d.addEventListener("close", () => { placeToasts(); setTimeout(() => d.remove(), 0); });
   d.showModal();
+  placeToasts();
   return d;
 }
 
