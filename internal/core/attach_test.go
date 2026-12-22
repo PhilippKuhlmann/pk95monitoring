@@ -320,3 +320,42 @@ func TestLabelIn(t *testing.T) {
 		}
 	}
 }
+
+// TestMaintenanceCoversAttached: a device and its agent are one device, so a maintenance silences
+// both and ends for both; other agents are not touched.
+func TestMaintenanceCoversAttached(t *testing.T) {
+	e := newEnv(t, Options{})
+	p := e.pveParent(t)
+	ag := e.agentDevice(t, "ag1", nil)
+	other := e.agentDevice(t, "ag2", nil)
+	if _, errs, err := e.c.Attach(p.ID, ag, "pve1"); err != nil || len(errs) > 0 {
+		t.Fatal(errs, err)
+	}
+	active := func(id string) bool {
+		t.Helper()
+		d, err := e.c.Device(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.Maintenance != nil && d.Maintenance.Until > e.clk.Now().Unix()
+	}
+	for _, on := range []bool{true, false} {
+		until := int64(0)
+		if on {
+			until = e.clk.Now().Unix() + 3600
+		}
+		if _, err := e.c.SetMaintenance(p.ID, until, "Update"); err != nil {
+			t.Fatal(err)
+		}
+		if active(p.ID) != on || active(ag) != on || active(other) {
+			t.Errorf("on=%v: device %v, agent %v, other %v", on, active(p.ID), active(ag), active(other))
+		}
+	}
+	// Set for the attached one alone, the device itself stays watched.
+	if _, err := e.c.SetMaintenance(ag, e.clk.Now().Unix()+3600, ""); err != nil {
+		t.Fatal(err)
+	}
+	if active(p.ID) || !active(ag) {
+		t.Error("maintenance of the agent alone")
+	}
+}

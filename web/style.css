@@ -118,6 +118,9 @@ main { margin-left: 256px; padding: 64px 0 40px; min-height: 100vh; }
 .dev-meta li { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink-2); }
 .dev-meta li > .icon { width: 16px; height: 16px; color: var(--muted); }
 .dev-meta .mono { font-size: 13px; }
+.set-src { display: grid; gap: 12px; margin: 16px 12px; }
+.set-src .seg { justify-self: start; flex-wrap: wrap; }
+.set-src-dev { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
 .dev-meta a { color: inherit; text-decoration: underline dotted var(--faint); text-underline-offset: 3px; }
 .dev-meta a:hover { color: var(--accent-ink); text-decoration: underline solid; }
 .dev-meta .dm-next { color: var(--muted); }

@@ -1001,7 +1001,8 @@ func (c *Core) DeleteDevice(id string) error {
 	return nil
 }
 
-// SetMaintenance sets (until > now) or ends (until 0) the maintenance of a device.
+// SetMaintenance sets (until > now) or ends (until 0) the maintenance of a device and of those
+// attached to it: they are one device to the user.
 func (c *Core) SetMaintenance(id string, until int64, note string) (model.Device, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -1010,6 +1011,32 @@ func (c *Core) SetMaintenance(id string, until int64, note string) (model.Device
 		return model.Device{}, store.ErrNotFound
 	}
 	now := c.Now().Unix()
+	d, err := c.setMaintenance(d, until, note, now)
+	if err != nil {
+		return d, err
+	}
+	for _, a := range c.childrenOf(id) {
+		if until <= now && (a.Maintenance == nil || a.Maintenance.Until <= now) {
+			continue
+		}
+		if _, err := c.setMaintenance(a, until, note, now); err != nil {
+			return d, err
+		}
+	}
+	if until > now {
+		body := "bis " + c.fmtTime(until)
+		if d.Maintenance.Note != "" {
+			body += " – " + d.Maintenance.Note
+		}
+		c.Event("info", d.Name, "Wartung begonnen", body, nil, false)
+	} else {
+		c.Event("info", d.Name, "Wartung beendet", "Alarme sind wieder aktiv.", nil, false)
+	}
+	return d, nil
+}
+
+// setMaintenance stores the maintenance of one device. Caller holds c.mu.
+func (c *Core) setMaintenance(d model.Device, until int64, note string, now int64) (model.Device, error) {
 	m := d.Maintenance
 	if until > now {
 		d.Maintenance = &model.Maintenance{Until: until, Note: strings.TrimSpace(note)}
@@ -1025,21 +1052,12 @@ func (c *Core) SetMaintenance(id string, until int64, note string) (model.Device
 		}
 	}
 	d.Updated = now
-	if err := c.St.Put(KindDevice, id, d); err != nil {
+	if err := c.St.Put(KindDevice, d.ID, d); err != nil {
 		return d, err
 	}
-	c.devices[id] = d.Clone()
-	if rt := c.rt[id]; rt != nil {
+	c.devices[d.ID] = d.Clone()
+	if rt := c.rt[d.ID]; rt != nil {
 		c.syncAlerts(d, rt, now)
-	}
-	if until > now {
-		body := "bis " + c.fmtTime(until)
-		if d.Maintenance.Note != "" {
-			body += " – " + d.Maintenance.Note
-		}
-		c.Event("info", d.Name, "Wartung begonnen", body, nil, false)
-	} else {
-		c.Event("info", d.Name, "Wartung beendet", "Alarme sind wieder aktiv.", nil, false)
 	}
 	return d, nil
 }

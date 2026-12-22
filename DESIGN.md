@@ -547,10 +547,12 @@ when given). `POST /api/devices/{id}/attach {agent_id, node}` takes any device i
 angehängt/gelöst". `GET /api/devices/{id}` has `parent` for every attached device and `suggest` for every
 unattached one.
 
-- The attached agent keeps its own id, checks, metrics, thresholds, rules, alerts and detail page
-  (`/devices/<childId>`, with a link back to the parent), but the parent's page shows both as one device: the
-  name has the badge of the sources (`srcText`, e.g. "API + Agent") and the sub line links each attached device
-  ("Agent srv-pve02 0.41.2"); the overview lists the attached checks among the parent's own (`fullView`; same
+- The attached agent keeps its own id, checks, metrics, thresholds, rules and alerts, but has no page of its own:
+  `/devices/<childId>` leads to the parent (`moved`; `#settings` to `/devices/<parentId>#settings=<childId>`), whose page
+  shows both as one device. The settings tab has a switch between the parent and its attached devices (`settingsTab`),
+  with edit, detach and delete of the attached one; notes about a disabled, waiting or silenced attached device stand in
+  the parent's head. The name has the badge of the sources (`srcText`, e.g. "API + Agent") and the sub line names each
+  attached device ("Agent srv-pve02 0.41.2", for administrators a link to its settings); the overview lists the attached checks among the parent's own (`fullView`; same
   sections, groups, counts, filter, bulk bar, ✓ and mode buttons). They carry `dev` = the child's id: links go to
   the child's check pages, rules are saved on the child (`saveRules` with a Map device → fn, `groupKeys` per
   device, selection uids `"@<child id>|<key>"`), new and vanished checks go to the child's discovery. In a
@@ -1129,7 +1131,7 @@ Authenticated:
   without its token)
 - `POST /api/devices/{id}/poll` → `{status}` (polls now; an agent cannot be polled, only its network checks: the UI – `checkNow` – then waits
   for a new `device.agent.last_seen`, counting down to the expected report)
-- `POST /api/devices/{id}/maintenance {until, note}` (until 0 = end) → Device. Ending a maintenance a window set
+- `POST /api/devices/{id}/maintenance {until, note}` (until 0 = end) → Device; also for the devices attached to it. Ending a maintenance a window set
   keeps `{until: now, window, start}`, so the window does not start it again in that occurrence.
 - `GET /api/maintenance` → `{windows:[WindowView]}` (by name); `POST /api/maintenance` (MaintWindow) and
   `PUT /api/maintenance/{id}` → WindowView (422 with German errors on name, repeat, date, weekdays, week, day,

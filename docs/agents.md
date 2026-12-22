@@ -261,11 +261,14 @@ Gerätearten (Proxmox, SNMP, Netzwerk-Checks).
 - **Anzeige:** Gerät und Agent sind ein Gerät. Listen und Übersicht zeigen nur das Gerät mit der Kennzeichnung der
   Quellen („API + Agent“); sein Zustand ist der schlechteste aus beiden. Auf der Geräteseite stehen die Checks des
   Agents in derselben Liste wie die des Geräts – mit denselben Zählern, Filtern, Quittieren und Überwachungs-Einstellungen;
-  oben beim Namen steht „API + Agent“ mit einem Link zum Agent. Bei einem Cluster tragen die Checks des Agents den
+  oben beim Namen steht „API + Agent“ mit dem Namen des Agents. Bei einem Cluster tragen die Checks des Agents den
   Knoten im Namen („pve1 · CPU“), die Meldung nennt ihn („pve1: …“) und Alarme heißen „Proxmox-Cluster / pve1“; heißt
-  der Knoten wie das Gerät (ein einzelner Host), fällt der Zusatz weg. Einstellungen, Schwellwerte und Regeln der
-  Agent-Checks gelten weiter für den Agent; seine eigene Seite erreicht man über den Link oben.
-- **Lösen:** Auf der Seite des Agents „Lösen“ – er ist dann wieder ein eigenes Gerät. Wird das Gerät gelöscht,
+  der Knoten wie das Gerät (ein einzelner Host), fällt der Zusatz weg. Eine eigene Seite hat der
+  Agent nicht mehr: Jeder Link zu ihm führt zum Gerät.
+- **Einstellungen:** Einstellungen, Schwellwerte und Regeln der Agent-Checks gelten weiter für den Agent. Auf der Geräteseite
+  unter „Einstellungen“ schaltest du oben zwischen Gerät und Agent um; dort stehen auch „Bearbeiten“, „Lösen“ und „Löschen“
+  des Agents. Eine Wartung am Gerät gilt für den Agent mit.
+- **Lösen:** In den Einstellungen des Geräts den Agent wählen, dann „Lösen“ – er ist dann wieder ein eigenes Gerät. Wird das Gerät gelöscht,
   werden seine Agents ebenfalls eigenständig.
 
 ## Zwei Geräte zusammenführen (z. B. UniFi-Konsole und SNMP)
@@ -273,7 +276,7 @@ Gerätearten (Proxmox, SNMP, Netzwerk-Checks).
 Wird dasselbe Gerät auf zwei Wegen überwacht – etwa eine Dream Machine als UniFi-Konsole **und** per SNMP, oder ein
 Server-Controller per Redfish und SNMP –, lässt sich das eine an das andere anhängen: am Hauptgerät „Anhängen“ →
 „Anderes Gerät anhängen“. Danach steht in den Listen nur noch das Hauptgerät (Zustand aus beiden), das angehängte
-behält seine Seite, Checks und Alarme („UDM Pro / UDM SNMP“) und lässt sich dort wieder „Lösen“. Haben ein SNMP- oder
+behält seine Checks, Einstellungen und Alarme („UDM Pro / UDM SNMP“) und lässt sich unter „Einstellungen“ des Hauptgeräts wieder „Lösen“. Haben ein SNMP- oder
 Netzwerk-Gerät und ein anderes Gerät dieselbe Adresse, schlägt die Seite des SNMP-Geräts die Zuordnung vor. Es gibt
 eine Ebene: An ein angehängtes Gerät hängt man nichts weiter. An einen Backup-Server (Proxmox Backup Server, Veeam)
 hängt man den Agent seines Hosts wie bei Proxmox VE, er selbst wird aber nirgends angehängt; Microsoft 365 bleibt

@@ -14,7 +14,7 @@ import (
 // Attached devices (model.Device.ParentID): an agent – or another device that monitors the same
 // thing a second way, e.g. the SNMP view of a UniFi console – can be attached to a device
 // (Proxmox cluster, SNMP, net, UniFi …) whose data it complements. The attached device keeps
-// its own checks, alerts and detail page; lists show only the parent, whose state includes
+// its own checks, alerts and settings; lists and pages show only the parent, whose state includes
 // the attached devices (see combine). There is one level: a parent is never attached itself.
 
 const maxNodeLen = 100
