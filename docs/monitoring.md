@@ -181,7 +181,8 @@ kritische Alarme) und „Testnachricht senden“:
 - **Telegram:** Bot bei @BotFather anlegen (`/newbot`), dem Bot schreiben oder ihn in die Gruppe aufnehmen, dann
   „Chat-ID ermitteln“.
 - **ntfy**, **Gotify** oder **Webhook (JSON)** mit URL und optionalem Token (bei Gotify im Header
-  `X-Gotify-Key`, nicht in der URL).
+  `X-Gotify-Key`, nicht in der URL). Weiterleitungen folgt der Server nur auf demselben Host und nur, wenn die Nachricht
+  dabei erhalten bleibt (HTTP 307 und 308). Sonst nennt die Fehlermeldung das Ziel – dann die endgültige Adresse eintragen.
 
 Gespeicherte Passwörter und Tokens bleiben beim Speichern oder Testen nur erhalten, solange Server und Port (bei
 E-Mail) bzw. die Adresse (Webhook, Zentrale) gleich bleiben. Wer die Adresse ändert, gibt das Passwort neu ein – so

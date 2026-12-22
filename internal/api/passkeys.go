@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -256,7 +257,7 @@ func (s *Server) loginPasskey(w http.ResponseWriter, r *http.Request) {
 	}
 	refuse := func(msg, reason string) {
 		s.failed(ip)
-		log.Printf("passkey login from %s refused: %q", ip, reason)
+		s.loginFailed(r, &s.failEvents, fmt.Sprintf("passkey: %q", reason), "mit Passkey")
 		writeErr(w, http.StatusUnauthorized, msg)
 	}
 	cer, found := s.ceremonies.take(req.ID, 0)
@@ -317,7 +318,7 @@ func (s *Server) loginPasskey(w http.ResponseWriter, r *http.Request) {
 		internalErr(w, "passkey login", err)
 		return
 	}
-	if err := s.startSession(w, r, u.ID, pk.ID); err != nil {
+	if err := s.startSession(w, r, u, pk.ID); err != nil {
 		internalErr(w, "passkey login", err)
 		return
 	}
@@ -375,7 +376,7 @@ func (s *Server) addPasskeyBegin(w http.ResponseWriter, r *http.Request) {
 	}
 	u := currentUser(r)
 	ip := s.limitKey(r)
-	done := s.attempt(ip, acctKey(u.Username))
+	done := s.attempt(ownKey(r))
 	if done == nil {
 		writeErr(w, http.StatusTooManyRequests, tooMany)
 		return

@@ -119,6 +119,12 @@ need access to settings and secrets; names as in ProxBackup.
 - Role, password reset, removed passkeys and deletion end the sessions of the account. Nobody changes their own account
   there (409), and the last administrator cannot be removed: the condition is part of the SQL statement, so two
   administrators removing each other at the same time leave one (`store.ErrLastAdmin`).
+- A password sign-in stores its session only while the hash it was checked with is still the current one
+  (`CreatePasswordSession`); the own password change replaces only the hash it was checked against. Password checks of
+  signed-in users count per session (`ownKey`): strangers cannot keep the owner from changing the password.
+- Failed sign-ins: every one in the log, one event per address and hour (`loginFailed`; a right password with
+  a wrong code counts on its own, `codeEvents`), never what was typed as an
+  unknown name. Database errors answer 503, never 401.
 - Every change is an event with the name of the administrator. Alerts store who acknowledged them (`acked_by`).
 - UI: `can(role)` in `web/app.js` leaves out pages (`role` in `NAV`) and the settings tab of devices; buttons are hidden
   in `web/style.css` ("roles") by the role on `<body>`. A new button that changes something needs its selector there or
@@ -161,7 +167,8 @@ does by default), QR code from `rsc.io/qr` (pure Go) as a PNG data URL (`img-src
 - Only for the password: after the right password an account with a secret gets `{totp, ticket}` and no session;
   `POST /api/login/totp` brings the ticket and a code. A passkey sign-in asks for no code (already two factors).
 - Tickets and open set-ups (`totpWaits`): in memory, 5 minutes, at most 5000 (the oldest go), 5 wrong codes per ticket
-  or set-up and it is gone. A new set-up replaces the open one of the account. A restart drops them.
+  or set-up and it is gone. A new set-up replaces the open one of the account. A restart drops them. A ticket carries the
+  password hash that was checked: after a password change or reset it is worth nothing.
 - Codes: the current step ±1. `users.totp_last` is the last step used, `UseTOTPStep` sets it only upwards, so a code
   (and an older one) works once, also with two requests at the same time.
 - Limit: `attempt(client, "totp:"+account)` – the account key counts wrong codes from every address (unlike the
@@ -1260,7 +1267,7 @@ Authenticated:
 Agent endpoints (no session; TLS):
 - `GET /agent/install.sh`, `GET /agent/install.ps1` – templates filled with server URL
 - `GET /agent/download/{os}/{arch}` – binary; `GET /agent/version` → `{version, binaries:[…]}`
-- `POST /agent/v1/register` (AgentRegister) → AgentRegistered (401 on wrong key; 400 with a German message for a bad `device_id`/`node`)
+- `POST /agent/v1/register` (AgentRegister) → AgentRegistered (401 on wrong key; 400 with a German message for a bad `device_id`/`node`; 429 after 300 registrations per address or 5 per agent within an hour, `quota.go`)
 - `POST /agent/v1/report` (`Authorization: Bearer <token>`, AgentReport) → AgentReply
 
 External API (`Authorization: Bearer <api token>`, read-only):

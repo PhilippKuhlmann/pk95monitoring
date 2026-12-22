@@ -459,13 +459,23 @@ func (s *Store) UserByID(id int64) (User, error) {
 	return scanUser(s.db.QueryRow("SELECT "+userColumns+" FROM users WHERE id = ?", id))
 }
 
-// SetPassword replaces the password hash and ends all other sessions of the user.
-func (s *Store) SetPassword(userID int64, hash, keepToken string) error {
-	if _, err := s.db.Exec("UPDATE users SET password_hash = ? WHERE id = ?", hash, userID); err != nil {
+// SetPassword replaces the password hash and ends all other sessions of the user, both or nothing.
+// oldHash is the hash the old password was checked against ("" = an administrator sets a new one):
+// ErrNotFound when it is no longer valid – somebody who only knows the old password must not undo
+// a change made at the same time.
+func (s *Store) SetPassword(userID int64, oldHash, hash, keepToken string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
 		return err
 	}
-	_, err := s.db.Exec("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?", userID, hashToken(keepToken))
-	return err
+	defer tx.Rollback()
+	if err := affected(tx.Exec("UPDATE users SET password_hash = ? WHERE id = ? AND (? = '' OR password_hash = ?)", hash, userID, oldHash, oldHash)); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?", userID, hashToken(keepToken)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func hashToken(token string) string {
@@ -480,6 +490,16 @@ func (s *Store) CreateSession(token string, userID, passkeyID int64, ttl time.Du
 	_, err := s.db.Exec("INSERT INTO sessions (token_hash, user_id, passkey_id, created_at, expires_at, last_seen) VALUES (?, ?, ?, ?, ?, ?)",
 		hashToken(token), userID, sql.NullInt64{Int64: passkeyID, Valid: passkeyID != 0}, now.Unix(), now.Add(ttl).Unix(), now.Unix())
 	return err
+}
+
+// CreatePasswordSession stores a session for a user whose password was checked against u.Hash.
+// ErrNotFound: the password was changed since – checking it (and waiting for the second factor)
+// takes a while, and the change must end this sign-in like all others.
+func (s *Store) CreatePasswordSession(token string, u User, ttl time.Duration) error {
+	now := time.Now()
+	return affected(s.db.Exec(`INSERT INTO sessions (token_hash, user_id, passkey_id, created_at, expires_at, last_seen)
+		SELECT ?, id, NULL, ?, ?, ? FROM users WHERE id = ? AND password_hash = ?`,
+		hashToken(token), now.Unix(), now.Add(ttl).Unix(), now.Unix(), u.ID, u.Hash))
 }
 
 // SessionLimits end a session after Idle without use and at the latest Max after sign-in

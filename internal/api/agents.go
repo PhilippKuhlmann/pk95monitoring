@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"pk95monitoring/internal/agentdist"
 	"pk95monitoring/internal/core"
@@ -180,6 +181,13 @@ func bearer(r *http.Request) string {
 	return strings.TrimSpace(h[7:])
 }
 
+// Registrations of agents per hour that succeed, per address (a rollout behind one address fits in)
+// and per machine.
+const (
+	regPerIP    = 300
+	regPerAgent = 5
+)
+
 // register enrolls an agent with the enrollment key (401 on a wrong key, rate limited).
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	ip := s.limitKey(r)
@@ -191,7 +199,25 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	if !decodeLimit(w, r, &req, registerBody) {
 		return
 	}
+	// The key is known to everybody who installs agents. The same machine again and again is no
+	// installation either.
+	machine := strings.TrimSpace(req.AgentID)
+	if machine == "" {
+		machine = strings.TrimSpace(req.Hostname)
+	}
+	if m := []rune(machine); len(m) > 128 {
+		machine = string(m[:128])
+	}
+	undo, free := s.regs.take(time.Now(), quotaKey{"ip:" + ip, regPerIP}, quotaKey{"agent:" + machine, regPerAgent})
+	if !free {
+		w.Header().Set("Retry-After", "3600")
+		writeErr(w, http.StatusTooManyRequests, "Zu viele Registrierungen von Agents in der letzten Stunde. Bitte später erneut versuchen.")
+		return
+	}
 	res, err := s.C.RegisterAgent(r.Context(), req, s.clientIP(r)) // ip may be a whole network
+	if err != nil {
+		undo()
+	}
 	if errors.Is(err, core.ErrBadEnrollKey) {
 		s.failed(ip)
 		writeErr(w, http.StatusUnauthorized, err.Error())

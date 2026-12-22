@@ -1,5 +1,5 @@
 # PK95 Monitoring – development and release helpers.
-#   make test | vet | fmt | check | build | agents | demo | docker
+#   make test | vet | fmt | check | vuln | build | agents | demo | docker
 
 GO        ?= go
 VERSION   ?= $(patsubst v%,%,$(shell git describe --tags --always --dirty 2>/dev/null || echo dev))
@@ -11,7 +11,7 @@ DOCKER_FLAGS ?=
 # Platforms the server distributes (internal/agentdist.Targets).
 AGENT_TARGETS := linux/amd64 linux/arm64 windows/amd64
 
-.PHONY: all test vet fmt check build agents demo docker clean
+.PHONY: all test vet fmt check vuln build agents demo docker clean
 
 all: check test build agents
 
@@ -34,6 +34,15 @@ check: vet
 	@files="$$(gofmt -l .)"; if [ -n "$$files" ]; then echo "not gofmt-formatted:"; echo "$$files"; exit 1; fi
 	node --check web/app.js
 	node --check web/status.js
+
+# Known vulnerabilities that the code really reaches, in the modules and in Go itself – with the Go
+# version of go.mod, which CI builds the releases with, whatever is installed here.
+GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.11.0
+vuln: export GOTOOLCHAIN = go$(shell sed -n 's/^go //p' go.mod)
+vuln:
+	GOTOOLCHAIN=auto GOBIN="$(CURDIR)/dist" $(GO) install $(GOVULNCHECK)
+	GOOS=linux dist/govulncheck ./...
+	GOOS=windows dist/govulncheck ./cmd/pk95agent/... ./internal/agent/
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o pk95monitoring .

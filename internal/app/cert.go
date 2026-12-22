@@ -10,6 +10,9 @@ import (
 	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
+	"fmt"
+	"io/fs"
 	"math/big"
 	"net"
 	"net/url"
@@ -28,17 +31,23 @@ func loadOrCreateCert(dataDir, extraHost string) (tls.Certificate, error) {
 	certPath, keyPath := filepath.Join(dataDir, "cert.pem"), filepath.Join(dataDir, "key.pem")
 	if c, err := tls.LoadX509KeyPair(certPath, keyPath); err == nil {
 		return c, nil
-	} else if _, statErr := os.Stat(certPath); statErr == nil {
-		return tls.Certificate{}, err // a broken custom certificate must not be overwritten
+	} else {
+		for _, p := range []string{certPath, keyPath} { // the user's own files must not be overwritten
+			if _, statErr := os.Stat(p); !errors.Is(statErr, fs.ErrNotExist) {
+				return tls.Certificate{}, fmt.Errorf("cert.pem and key.pem in %s must both exist and belong together (remove both for a self-signed one): %w", dataDir, err)
+			}
+		}
 	}
 	certPEM, keyPEM, err := selfSigned(extraHost, time.Now())
 	if err != nil {
 		return tls.Certificate{}, err
 	}
 	if err := os.WriteFile(keyPath, keyPEM, 0o600); err != nil {
+		_ = os.Remove(keyPath) // may be there, but empty (disk full): it would stop the next start
 		return tls.Certificate{}, err
 	}
 	if err := os.WriteFile(certPath, certPEM, 0o644); err != nil {
+		_, _ = os.Remove(certPath), os.Remove(keyPath) // half a pair would stop the next start
 		return tls.Certificate{}, err
 	}
 	return tls.X509KeyPair(certPEM, keyPEM)

@@ -101,7 +101,7 @@ func TestUserChangesEndSessions(t *testing.T) {
 	s.CreateUser("admin", "h")
 	for name, change := range map[string]func(id int64) error{
 		"role":     func(id int64) error { return s.SetUserRole(id, RoleOperator) },
-		"password": func(id int64) error { return s.SetPassword(id, "h2", "") },
+		"password": func(id int64) error { return s.SetPassword(id, "", "h2", "") },
 		"passkeys": s.DeletePasskeys,
 		"delete":   s.DeleteUser,
 	} {

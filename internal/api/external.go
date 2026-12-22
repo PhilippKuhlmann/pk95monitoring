@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -52,7 +53,12 @@ func (s *Server) apiToken(next http.HandlerFunc) http.Handler {
 			writeErr(w, http.StatusUnauthorized, "API-Token fehlt (Authorization: Bearer …).")
 			return
 		}
-		if _, err := s.auths.CheckAPIToken(tok); err != nil {
+		_, err := s.auths.CheckAPIToken(tok)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			unavailable(w, "api token", err)
+			return
+		}
+		if err != nil {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="pk95monitoring", error="invalid_token"`)
 			writeErr(w, http.StatusUnauthorized, "API-Token ungültig.")
 			return
