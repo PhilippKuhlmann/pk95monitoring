@@ -405,6 +405,14 @@ func (c *Core) validateDevice(d *model.Device, old *model.Device) map[string]str
 	validateRemovable(d.Removable, errs)
 	validateImpact(d.Impact, errs)
 	c.validateParent(d, old, errs)
+	d.DependsOn = strings.TrimSpace(d.DependsOn)
+	if old == nil || d.DependsOn != old.DependsOn {
+		c.mu.Lock()
+		if msg := c.checkDepends([]string{d.ID}, d.DependsOn); msg != "" {
+			errs["depends_on"] = msg
+		}
+		c.mu.Unlock()
+	}
 	return errs
 }
 
@@ -968,6 +976,7 @@ func (c *Core) DeleteDevice(id string) error {
 	delete(c.devices, id)
 	delete(c.rt, id)
 	freed := c.detachChildren(id, now) // its attached devices become standalone devices
+	loose := c.freeDependents(id, now)
 	c.mu.Unlock()
 	c.forgetCollector(d)
 	// Wait for writes that saw the device before it was removed (metrics of a running poll,
@@ -984,6 +993,9 @@ func (c *Core) DeleteDevice(id string) error {
 	body := fmt.Sprintf("%s (%s) wird nicht mehr überwacht.", d.Name, typeLabel(d.Type))
 	if len(freed) > 0 {
 		body += " Angehängte Geräte sind jetzt eigenständig: " + strings.Join(freed, ", ") + "."
+	}
+	if len(loose) > 0 {
+		body += " Ohne Abhängigkeit sind jetzt: " + strings.Join(loose, ", ") + "."
 	}
 	c.Event("info", d.Name, "Gerät gelöscht", body, nil, false)
 	return nil

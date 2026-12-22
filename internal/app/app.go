@@ -19,6 +19,7 @@ import (
 
 	"pk95monitoring/internal/agentdist"
 	"pk95monitoring/internal/api"
+	"pk95monitoring/internal/backup"
 	"pk95monitoring/internal/core"
 	"pk95monitoring/internal/fake"
 	"pk95monitoring/internal/netguard"
@@ -46,16 +47,27 @@ type Config struct {
 	TrustedProxies string // PK95_TRUSTED_PROXIES: addresses and networks, separated by commas
 }
 
-// Run starts everything and blocks until ctx is done.
+// Run starts everything and blocks until ctx is done. A restore of a backup replaces the
+// database, so it starts everything anew.
 func Run(ctx context.Context, cfg Config) error {
+	for {
+		again, err := run(ctx, cfg)
+		if err != nil || !again || ctx.Err() != nil {
+			return err
+		}
+		log.Printf("restarting with the restored backup")
+	}
+}
+
+func run(ctx context.Context, cfg Config) (restart bool, err error) {
 	proxies, err := api.ParseProxies(cfg.TrustedProxies)
 	if err != nil {
-		return fmt.Errorf("PK95_TRUSTED_PROXIES: %w", err)
+		return false, fmt.Errorf("PK95_TRUSTED_PROXIES: %w", err)
 	}
 	if cfg.PublicDemo {
 		dir, err := demoDir(cfg.Listen)
 		if err != nil {
-			return fmt.Errorf("demo: %w", err)
+			return false, fmt.Errorf("demo: %w", err)
 		}
 		defer os.RemoveAll(dir)
 		defer netguard.Lock()()
@@ -65,17 +77,21 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 	}
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
-		return err
+		return false, err
 	}
-	st, err := store.Open(filepath.Join(cfg.DataDir, "pk95monitoring.db"))
+	restored, err := backup.Apply(cfg.DataDir)
 	if err != nil {
-		return err
+		return false, fmt.Errorf("restore: %w", err)
+	}
+	st, err := store.Open(filepath.Join(cfg.DataDir, backup.DBFile))
+	if err != nil {
+		return false, err
 	}
 	defer st.Close()
 	c, err := core.New(st, core.Options{Version: cfg.Version, DataDir: cfg.DataDir, AgentDir: cfg.AgentDir,
 		PublicURL: cfg.PublicURL, Instance: cfg.Instance, Demo: cfg.Demo, Public: cfg.PublicDemo})
 	if err != nil {
-		return err
+		return false, err
 	}
 	if c.Agents == nil {
 		c.Agents = agentdist.NewCatalog(cfg.AgentDir, cfg.Version)
@@ -83,25 +99,34 @@ func Run(ctx context.Context, cfg Config) error {
 	if cfg.Demo {
 		stop, err := fake.Setup(c)
 		if err != nil {
-			return fmt.Errorf("demo: %w", err)
+			return false, fmt.Errorf("demo: %w", err)
 		}
 		defer stop()
 	}
 	if cfg.PublicDemo {
 		if err := api.AddDemoUser(st); err != nil {
-			return fmt.Errorf("demo: %w", err)
+			return false, fmt.Errorf("demo: %w", err)
 		}
 	}
 	if err := ensureSetupCode(st, cfg.DataDir); err != nil {
-		return err
+		return false, err
+	}
+	if restored != nil {
+		c.Restored(*restored)
 	}
 
-	opt := api.Options{Secure: !cfg.NoTLS, TrustedProxies: proxies, PublicDemo: cfg.PublicDemo}
+	again := make(chan struct{}, 1)
+	opt := api.Options{Secure: !cfg.NoTLS, TrustedProxies: proxies, PublicDemo: cfg.PublicDemo, Restart: func() {
+		select {
+		case again <- struct{}{}:
+		default:
+		}
+	}}
 	var tlsCfg *tls.Config
 	if !cfg.NoTLS {
 		cert, err := loadOrCreateCert(cfg.DataDir, publicHost(cfg.PublicURL))
 		if err != nil {
-			return fmt.Errorf("certificate: %w", err)
+			return false, fmt.Errorf("certificate: %w", err)
 		}
 		info := certInfo(cert)
 		opt.Fingerprint, opt.PubKeyPin, opt.Pinned = info.fingerprint, info.pin, !info.trusted
@@ -167,6 +192,8 @@ func Run(ctx context.Context, cfg Config) error {
 	var runErr error
 	select {
 	case <-ctx.Done():
+	case <-again:
+		restart = true
 	case err := <-errc:
 		if !errors.Is(err, http.ErrServerClosed) {
 			runErr = err
@@ -174,7 +201,9 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(sctx); err != nil && runErr == nil {
+	if err := srv.Shutdown(sctx); err != nil && restart {
+		srv.Close() // a download must not hold up the restart
+	} else if err != nil && runErr == nil {
 		runErr = err
 	}
 	cancelRun()
@@ -183,7 +212,7 @@ func Run(ctx context.Context, cfg Config) error {
 	case <-time.After(15 * time.Second):
 		log.Printf("core did not stop within 15 s")
 	}
-	return runErr
+	return restart, runErr
 }
 
 // redirectHandler sends plain HTTP requests to the HTTPS listener. A reverse proxy on a

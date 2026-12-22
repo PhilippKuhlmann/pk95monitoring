@@ -27,6 +27,8 @@ const (
 	spIPsec     = "1.3.6.1.4.1.28553.2.1.2.1.1" // ipsecStatusTable: 2 name, 3 status (0 unknown, 1 up, 2 down)
 	spIPsecConn = "1.3.6.1.4.1.28553.2.1.2.2.1" // ipsecConnectionTable: 6 ipsecSubnetStatus up/down
 	spAVPattern = "1.3.6.1.4.1.28553.2.1.5.1.1" // avPatternStatusEntry: index, product, last update, last run, state
+	spOpenVPN   = "1.3.6.1.4.1.28553.2.1.3.1.1" // openvpnStatusTable: 2 name, 3 status, 4 connected clients
+	spBackup    = "1.3.6.1.4.1.28553.2.1.6.1.1" // backupTable: 2 name, 3 date
 	spConntrack = "1.3.6.1.4.1.28553.2.1.10"    // .1 max, .2 count
 	spWGPeer    = "1.3.6.1.4.1.28553.2.1.11.2.1"
 	spCluster   = "1.3.6.1.4.1.28553.2.1.12"
@@ -39,6 +41,9 @@ const (
 	spAppName, spAppStatus     = 2, 3
 	spAVProduct, spAVUpdate    = 2, 3
 	spAVRun, spAVState         = 4, 5
+	spOVPNName, spOVPNStatus   = 2, 3
+	spOVPNClients              = 4
+	spBackupDate               = 3
 
 	// licenseUnlimited: comLicDaysLeft of a license without end is 0xffffffff.
 	licenseUnlimited = 1 << 31
@@ -47,9 +52,14 @@ const (
 	wgStale = 5 * time.Minute
 )
 
-// spAppStates are the known appStatus values: the wiki shows error(4) and eNoService(9), a UTM
-// 14.1 shows 1 for running services and 2 for stopped ones (OpenVPN, IPsec … not set up).
-var spAppStates = map[int]string{1: "läuft", 2: "gestoppt", 4: "Fehler", 9: "nicht eingerichtet"}
+// spAppStates are the appStatus values of the MIB worth showing. Left out: down(2),
+// unconfigured(7), disabled(8) and eNoService(9), the services that are not in use.
+var spAppStates = map[int]string{1: "läuft", 3: "startet", 4: "Fehler", 5: "wird beendet", 6: "soll starten"}
+
+// spOVPNStates are the openvpnStatus values of the MIB. 4 is "connected"; a dial-in server has it
+// without any client, so it reads as running.
+var spOVPNStates = map[int]string{1: "Verbindungsaufbau", 2: "Verbindungsaufbau (Adresse)", 3: "Verbindungsaufbau (Routen)",
+	4: "aktiv", 5: "Verbindung unterbrochen, neuer Versuch", 6: "wird beendet"}
 
 // rowTable is a walked table: column → row → value, rows in OID order.
 type rowTable struct {
@@ -137,23 +147,79 @@ func subtree(s Session, root string) ([]gosnmp.SnmpPDU, error) {
 
 // securepoint reads the Securepoint MIBs: version and license into snmp:system and
 // snmp:lic:UTM, CPU and memory from UCD-SNMP when HOST-RESOURCES-MIB had none, snmp:cluster,
-// snmp:vpn:<name> (IPsec), snmp:ipsec-subnets, snmp:wg:<peer>, snmp:services, snmp:av and
-// snmp:conntrack.
+// snmp:vpn:<name> (IPsec), snmp:ipsec-subnets, snmp:ovpn:<name>, snmp:wg:<peer>, snmp:services,
+// snmp:av, snmp:conntrack and updates (firmware). The column numbers of the OpenVPN and backup
+// tables and the status values are those of the vendor's MIB (05/2025).
 func (p *poll) securepoint() {
 	p.facts["Produkt"] = "Securepoint UTM"
 	p.mergeBindMounts()
 	if ver, err := subtree(p.s, spVersion); err != nil {
-		p.optional("Version", err)
+		p.optional("Version", err, "updates")
 	} else if v := spFirmware(ver); v != "" {
 		p.facts["Firmware"] = v
+		p.securepointUpdate(v, spVersionText(ver, "8"))
 	}
 	p.securepointLicense()
 	p.ucdResources()
 	p.securepointCluster()
 	p.securepointIPsec()
+	p.securepointOpenVPN()
 	p.securepointWireGuard()
 	p.securepointServices()
 	p.securepointConntrack()
+	p.securepointBackup()
+}
+
+// securepointUpdate reports the firmware the UTM offers (comVerNew, "none" without one).
+func (p *poll) securepointUpdate(installed, offered string) {
+	ck := model.Check{Key: "updates", Name: "Firmware-Updates", Group: "Updates", State: model.StateOK,
+		Message: installed + " · Kein Update gemeldet", Facts: map[string]string{"Installiert": installed}}
+	n := 0.0
+	if offered != "" && offered != installed {
+		n = 1
+		ck.State, ck.Message = model.StateWarn, installed+" · Update verfügbar ("+offered+")"
+		ck.Facts["Neueste Version"] = offered
+	}
+	ck.Metrics = []model.Metric{{Name: "updates.pending", Value: n}}
+	p.add(ck)
+}
+
+// securepointBackup names the newest configuration backup stored on the UTM. Only a fact: how old
+// it may be depends on how often the configuration changes.
+func (p *poll) securepointBackup() {
+	t, err := walkRows(p.s, spBackup)
+	if err != nil {
+		p.optional("Konfigurationssicherung", err)
+		return
+	}
+	var newest time.Time
+	for _, r := range t.rows {
+		if at, ok := spDate(t.cols[spBackupDate][r]); ok && at.After(newest) {
+			newest = at
+		}
+	}
+	if !newest.IsZero() {
+		p.facts["Letzte Konfigurationssicherung"] = newest.Local().Format("02.01.2006 15:04")
+	}
+}
+
+// spDate reads a time of the UTM tables: ISO 8601 with a zone, without one, or a Unix time.
+func spDate(pd gosnmp.SnmpPDU) (time.Time, bool) {
+	s := strings.TrimSpace(toString(pd))
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil && n > 1e9 && n < 1e10 {
+		return time.Unix(n, 0), true
+	}
+	for _, f := range []string{"2006-01-02T15:04:05-0700", time.RFC3339} {
+		if at, err := time.Parse(f, s); err == nil {
+			return at, true
+		}
+	}
+	for _, f := range []string{"2006-01-02T15:04:05", "2006-01-02 15:04:05", "2006-01-02 15:04"} {
+		if at, err := time.ParseInLocation(f, s, time.Local); err == nil {
+			return at, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // mergeBindMounts drops the storage checks of bind mounts: the UTM lists /data, /home and /root
@@ -214,19 +280,28 @@ func (p *poll) mergeBindMounts() {
 	p.checks = kept
 }
 
-// spFirmware is comVersion.7 or epoch.major.minor from the version subtree.
-func spFirmware(pdus []gosnmp.SnmpPDU) string {
-	var nums []string
+// spVersionText is comVersion.<n> of the version subtree, "" when it is not set.
+func spVersionText(pdus []gosnmp.SnmpPDU, n string) string {
 	for _, pd := range pdus {
-		name := trimDot(pd.Name)
-		if pd.Type == gosnmp.OctetString {
-			s := toString(pd)
-			if s != "" && s != "none" && s != "(null)" && (strings.HasSuffix(name, ".1.2.7") || strings.HasSuffix(name, ".1.2.7.0")) {
-				return s
-			}
+		name := strings.TrimSuffix(trimDot(pd.Name), ".0")
+		if pd.Type != gosnmp.OctetString || name != spVersion+"."+n {
 			continue
 		}
-		if n, ok := toFloat(pd); ok && len(nums) < 3 {
+		if s := toString(pd); s != "none" && s != "(null)" {
+			return s
+		}
+	}
+	return ""
+}
+
+// spFirmware is comVersion.7 or epoch.major.minor from the version subtree.
+func spFirmware(pdus []gosnmp.SnmpPDU) string {
+	if s := spVersionText(pdus, "7"); s != "" {
+		return s
+	}
+	var nums []string
+	for _, pd := range pdus {
+		if n, ok := toFloat(pd); ok && pd.Type != gosnmp.OctetString && len(nums) < 3 {
 			nums = append(nums, fmtNum(n, 0))
 		}
 	}
@@ -438,6 +513,39 @@ func (p *poll) securepointIPsec() {
 	p.add(ck)
 }
 
+// securepointOpenVPN reports every OpenVPN tunnel and dial-in server with its clients.
+func (p *poll) securepointOpenVPN() {
+	t, err := walkRows(p.s, spOpenVPN)
+	if err != nil {
+		p.optional("OpenVPN", err, "snmp:ovpn:")
+		return
+	}
+	names := map[string]bool{}
+	for _, r := range t.rows {
+		name := t.str(spOVPNName, r)
+		if name == "" {
+			continue
+		}
+		name = uniqueName(names, name, r)
+		ck := model.Check{Key: "snmp:ovpn:" + name, Name: "OpenVPN " + name, Group: "VPN", State: model.StateOK}
+		st, _ := t.int(spOVPNStatus, r)
+		ck.Message = firstOr(spOVPNStates[st], "Status unbekannt")
+		switch {
+		case st == 1 || st == 5:
+			ck.State = model.StateWarn
+		case spOVPNStates[st] == "":
+			ck.State = model.StateUnknown
+		}
+		if n, ok := t.int(spOVPNClients, r); ok && n >= 0 && st == 4 {
+			ck.Metrics = []model.Metric{{Name: "vpn.clients", Value: float64(n)}}
+			if n > 0 {
+				ck.Message += " · " + strconv.Itoa(n) + " " + map[bool]string{true: "Client", false: "Clients"}[n == 1]
+			}
+		}
+		p.add(ck)
+	}
+}
+
 var wgKeyRe = regexp.MustCompile(`^[A-Za-z0-9+/]{42,43}=$`)
 
 // securepointWireGuard reads the peers: the connection name, the endpoint and the last
@@ -540,10 +648,13 @@ func (p *poll) securepointServices() {
 				unused[prod] = true
 				continue
 			}
-			if st, _ := av.int(spAVState, r); st == 2 {
+			switch st, _ := av.int(spAVState, r); st {
+			case 2:
 				failed = append(failed, prod)
 				ck.Facts[prod] = "Update fehlgeschlagen"
-			} else {
+			case 3:
+				ck.Facts[prod] = "wird aktualisiert"
+			default:
 				ck.Facts[prod] = "aktuell"
 			}
 			if updated != "" {
@@ -586,8 +697,8 @@ func (p *poll) securepointServices() {
 		case st == 4:
 			bad = append(bad, name)
 			ck.Facts[name] = spAppStates[st]
-		case st != 2 && st != 9:
-			ck.Facts[name] = "Status " + strconv.Itoa(st)
+		case st != 2 && st != 7 && st != 8 && st != 9:
+			ck.Facts[name] = firstOr(spAppStates[st], "Status "+strconv.Itoa(st))
 		}
 	}
 	ck.Message = strconv.Itoa(running) + " Dienste laufen"

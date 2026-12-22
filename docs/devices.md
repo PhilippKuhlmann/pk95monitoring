@@ -237,6 +237,10 @@ Zone). Das Profil „Sophos Firewall“ wird automatisch erkannt und liest die S
 - **Cluster:** Master/Backup und Synchronisierung – Fehler = kritisch, ausstehend oder Wartungsmodus = Warnung
   (ab UTM 14.0.2).
 - **Lizenz:** Restlaufzeit (`license.days`, auch unter *Ablaufdaten*), abgelaufen = kritisch.
+- **OpenVPN:** jede Instanz mit Zustand und Zahl der verbundenen Clients (`vpn.clients`); baut sie ihre Verbindung erst
+  auf oder ist sie unterbrochen, ist das eine Warnung.
+- **Firmware:** installierte und neueste Version, ein verfügbares Update = Warnung (auch unter *Updates*). Dazu steht
+  unter *System*, wann die UTM zuletzt ihre Konfiguration gesichert hat.
 - **Dienste und Virenmuster:** Dienste im Fehlerzustand und fehlgeschlagene Virenmuster-Updates = Warnung. Ein
   Virenscanner ohne Lizenz (Ikarus ohne je geladene Muster) gilt als „nicht lizenziert“, nicht als Fehler.
 - **Verbindungstabelle:** Belegung der conntrack-Tabelle (`conntrack.usage`, Warnung ab 80, kritisch ab 95 %).

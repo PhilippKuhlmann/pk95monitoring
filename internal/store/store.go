@@ -281,21 +281,81 @@ func backupPath(path string) string { return path + ".bak" }
 // backup writes a consistent copy of the database next to it (replacing the previous one).
 func (s *Store) backup(path string) error {
 	tmp := backupPath(path) + ".tmp"
-	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := s.CopyTo(context.Background(), tmp); err != nil {
+		return err
+	}
+	return os.Rename(tmp, backupPath(path))
+}
+
+// CopyTo writes a consistent copy of the running database to path (replacing a file there).
+func (s *Store) CopyTo(ctx context.Context, path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	// Created here with the permissions of the database: it holds the same secrets. VACUUM INTO
 	// accepts an existing empty file.
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
 	f.Close()
-	if _, err := s.db.Exec("VACUUM INTO ?", tmp); err != nil {
-		os.Remove(tmp)
+	if _, err := s.db.ExecContext(ctx, "VACUUM INTO ?", path); err != nil {
+		os.Remove(path)
 		return err
 	}
-	return os.Rename(tmp, backupPath(path))
+	return nil
+}
+
+// Size is the size of the database in bytes, without its free pages.
+func (s *Store) Size() (int64, error) {
+	var n int64
+	err := s.db.QueryRow("SELECT (page_count - freelist_count) * page_size FROM pragma_page_count, pragma_freelist_count, pragma_page_size").Scan(&n)
+	return n, err
+}
+
+// SchemaVersion is the schema this server knows.
+func SchemaVersion() int { return len(migrations) }
+
+// ErrNotRestorable is a database a server cannot run with; the text is for the user.
+var ErrNotRestorable = errors.New("Die Sicherung passt nicht")
+
+// PrepareRestore checks the database of a backup and brings it to the current schema, so the
+// server cannot fail to start with it. Sign-ins and undelivered messages of that time are over.
+func PrepareRestore(path string) error {
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		return err
+	}
+	var v int
+	var check string
+	err = errors.Join(db.QueryRow("PRAGMA user_version").Scan(&v), db.QueryRow("PRAGMA quick_check(1)").Scan(&check), db.Close())
+	if err != nil {
+		return err
+	}
+	switch {
+	case check != "ok":
+		return fmt.Errorf("database damaged: %s", check)
+	case v < 1:
+		return fmt.Errorf("%w: Sie enthält keine Daten von PK95 Monitoring.", ErrNotRestorable)
+	case v > len(migrations):
+		return fmt.Errorf("%w: Sie stammt von einer neueren Version. Bitte zuerst den Server aktualisieren.", ErrNotRestorable)
+	}
+	s, err := Open(path)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(backupPath(path))
+	var admins int
+	err = s.db.QueryRow("SELECT COUNT(*) FROM users WHERE role = ?", RoleAdmin).Scan(&admins)
+	if err == nil && admins == 0 {
+		err = fmt.Errorf("%w: Sie enthält kein Konto eines Administrators.", ErrNotRestorable)
+	}
+	for _, q := range []string{"DELETE FROM sessions", "DELETE FROM objects WHERE kind = 'outbox'"} {
+		if err == nil {
+			_, err = s.db.Exec(q)
+		}
+	}
+	return errors.Join(err, s.Close())
 }
 
 func (s *Store) migrate(path string) error {

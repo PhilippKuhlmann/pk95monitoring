@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -49,6 +48,8 @@ type Options struct {
 	// headers count; empty = any loopback or private address.
 	TrustedProxies []netip.Prefix
 	PublicDemo     bool // PK95_DEMO: everything that is not in demoOpen is locked
+	// Restart starts the server anew after a restore was prepared (nil in tests).
+	Restart func()
 }
 
 // authStore is the part of the store the auth middlewares need (stubbed in tests).
@@ -146,6 +147,7 @@ func (s *Server) routes() {
 	pub("POST /api/login/totp", csrf(s.loginTOTP))
 	pub("POST /api/logout", csrf(s.logout))
 	pub("POST /api/setup", csrf(s.setup))
+	pub("POST /api/setup/restore", csrf(s.setupRestore))
 	// status page behind its secret link
 	pub("GET /status/{token}", s.statusHTML)
 	pub("GET /api/status/{token}", s.publicStatus)
@@ -158,6 +160,7 @@ func (s *Server) routes() {
 	a("GET /api/devices", s.listDevices)
 	a("POST /api/devices", s.saveDevice)
 	a("POST /api/devices/group", s.setGroup)
+	a("POST /api/devices/depends", s.setDepends)
 	a("POST /api/folders/rename", s.renameFolder)
 	a("GET /api/devices/{id}", s.getDevice)
 	a("PUT /api/devices/{id}", s.saveDevice)
@@ -205,6 +208,13 @@ func (s *Server) routes() {
 	a("PUT /api/update", s.putUpdate)
 	a("POST /api/update/check", s.checkUpdate)
 	a("POST /api/update/install", s.installUpdate)
+	a("GET /api/serverbackup", s.getServerBackup)
+	a("PUT /api/serverbackup", s.putServerBackup)
+	a("POST /api/serverbackup/run", s.runServerBackup)
+	a("POST /api/serverbackup/restore", s.restoreUpload)
+	a("POST /api/serverbackup/files/{name}/download", s.downloadBackup)
+	a("POST /api/serverbackup/files/{name}/restore", s.restoreFile)
+	a("DELETE /api/serverbackup/files/{name}", s.deleteBackup)
 	a("GET /api/notify/rules", s.listNotifyRules)
 	a("POST /api/notify/rules", s.saveNotifyRule)
 	a("PUT /api/notify/rules/{id}", s.saveNotifyRule)
@@ -807,26 +817,9 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 	// One setup at a time: the user count check and CreateUser must not interleave.
 	s.setupMu.Lock()
 	defer s.setupMu.Unlock()
-	n, err := s.C.St.UserCount()
-	if err != nil {
-		internalErr(w, "setup: user count", err)
+	if !s.checkSetupCode(w, r, req.Code) {
 		return
 	}
-	if n > 0 {
-		writeErr(w, http.StatusConflict, "Die Einrichtung ist bereits abgeschlossen.")
-		return
-	}
-	done := s.attempt(s.limitKey(r))
-	if done == nil {
-		writeErr(w, http.StatusTooManyRequests, tooMany)
-		return
-	}
-	code := s.setupCode()
-	if code == "" || subtle.ConstantTimeCompare([]byte(strings.ToUpper(strings.TrimSpace(req.Code))), []byte(code)) != 1 {
-		fieldErrs(w, map[string]string{"code": "Einrichtungscode stimmt nicht. Er steht im Protokoll des Containers (docker logs) und in der Datei setup-code im Datenverzeichnis."})
-		return
-	}
-	done(true)
 	errs := map[string]string{}
 	req.Username = strings.TrimSpace(req.Username)
 	if len(req.Username) < 3 || len(req.Username) > 64 || strings.ContainsAny(req.Username, " \t") {

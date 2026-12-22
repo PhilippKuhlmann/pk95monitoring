@@ -50,6 +50,8 @@ func TestFailedAreasArePartial(t *testing.T) {
 		{"securepoint ucd", fakesnmp.NewSecurepoint(), model.SNMPConfig{}, "1.3.6.1.4.1.2021", fakesnmp.ErrTimeout, []string{"snmp:cpu", "snmp:mem"}},
 		{"securepoint ipsec", fakesnmp.NewSecurepoint(), model.SNMPConfig{}, sp + "2.1", fakesnmp.ErrTimeout, []string{"snmp:vpn:", "snmp:ipsec-subnets"}},
 		{"securepoint subnets", fakesnmp.NewSecurepoint(), model.SNMPConfig{}, sp + "2.2", fakesnmp.ErrTimeout, []string{"snmp:ipsec-subnets"}},
+		{"securepoint openvpn", fakesnmp.NewSecurepoint(), model.SNMPConfig{}, sp + "3", fakesnmp.ErrTimeout, []string{"snmp:ovpn:"}},
+		{"securepoint version", fakesnmp.NewSecurepoint(), model.SNMPConfig{}, "1.3.6.1.4.1.28553.1.2", fakesnmp.ErrTimeout, []string{"updates"}},
 		{"securepoint wireguard", fakesnmp.NewSecurepoint(), model.SNMPConfig{}, sp + "11", fakesnmp.ErrTimeout, []string{"snmp:wg:"}},
 		{"securepoint cluster", fakesnmp.NewSecurepoint(), model.SNMPConfig{}, sp + "12", fakesnmp.ErrTimeout, []string{"snmp:cluster"}},
 		{"securepoint patterns", fakesnmp.NewSecurepoint(), model.SNMPConfig{}, sp + "5", fakesnmp.ErrTimeout, []string{"snmp:av", "snmp:services"}},

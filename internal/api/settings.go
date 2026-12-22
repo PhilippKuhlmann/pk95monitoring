@@ -14,8 +14,14 @@ import (
 	"pk95monitoring/internal/store"
 )
 
-func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
+func (s *Server) settingsOut() settingsOut {
 	out := redactSettings(s.C.Settings())
+	out.Heartbeat.Status = s.C.Heartbeat()
+	return out
+}
+
+func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
+	out := s.settingsOut()
 	if currentUser(r).Role != store.RoleAdmin {
 		// what the pages explain with it (limits of a check, systems without update monitoring)
 		writeJSON(w, http.StatusOK, map[string]any{"thresholds": out.Thresholds, "threshold_profiles": out.Profiles, "defaults": out.Defaults, "updates": out.Updates})
@@ -52,7 +58,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, redactSettings(s.C.Settings()))
+	writeJSON(w, http.StatusOK, s.settingsOut())
 }
 
 // testNotify sends a test message with the unsaved form values ({notify: {…}}); keys and

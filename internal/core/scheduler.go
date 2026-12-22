@@ -65,6 +65,7 @@ func (c *Core) schedule(ctx context.Context) {
 	for {
 		c.mu.Lock()
 		now := c.Now()
+		c.scheduleAt.Store(now.Unix())
 		sleep := c.tm.maxSleep
 		var due []string
 		for id, d := range c.devices {

@@ -3,6 +3,7 @@ package snmp
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -93,9 +94,13 @@ func readInterfaces(s Session) ([]iface, error) {
 		}
 	}
 
+	stale := staleRows(rows, t, x)
 	out := make([]iface, 0, len(rows))
 	names := map[string]bool{}
 	for _, r := range rows {
+		if stale[r] {
+			continue
+		}
 		f := iface{index: r, descr: t.str(ifDescr, r), alias: x.str(ifAlias, r)}
 		f.typ, _ = t.int(ifType, r)
 		f.admin, _ = t.int(ifAdminStatus, r)
@@ -121,6 +126,38 @@ func readInterfaces(s Session) ([]iface, error) {
 		out = append(out, f)
 	}
 	return out, nil
+}
+
+// staleRows finds the leftovers of interfaces that were created again. On Linux a tunnel or VLAN
+// gets a new ifIndex each time it is switched on, and net-snmp goes on listing the old row as
+// disabled. Of the rows with the same ifName and ifDescr only those in use count, without any the
+// newest. Rows without an ifName are left alone: there are switches that give all ports one ifDescr.
+func staleRows(rows []string, t, x table) map[string]bool {
+	same := map[[2]string][]string{}
+	for _, r := range rows {
+		if n := x.str(ifName, r); n != "" {
+			k := [2]string{n, t.str(ifDescr, r)}
+			same[k] = append(same[k], r)
+		}
+	}
+	stale := map[string]bool{}
+	for _, l := range same {
+		slices.SortFunc(l, CompareOID)
+		used := 0
+		for _, r := range l {
+			admin, _ := t.int(ifAdminStatus, r)
+			oper, _ := t.int(ifOperStatus, r)
+			if admin == ifAdminDown && oper != ifOperUp {
+				stale[r] = true
+			} else {
+				used++
+			}
+		}
+		if used == 0 {
+			delete(stale, l[len(l)-1])
+		}
+	}
+	return stale
 }
 
 // counter prefers the 64-bit column of hc and falls back to the 32-bit column of t.

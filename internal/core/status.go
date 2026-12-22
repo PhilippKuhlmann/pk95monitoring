@@ -50,6 +50,7 @@ type devState struct {
 	overflowSent bool
 	// partial counts the polls in a row that could not read every area of the device.
 	partial int
+	downEnd int64 // when the device was last reachable again after an outage (depend.go)
 }
 
 // updateOffer remembers an update offered to an agent, so an agent that keeps reporting its
@@ -239,7 +240,11 @@ func (c *Core) finish(d model.Device, rt *devState, checks []model.CheckStatus, 
 			delete(rt.errs, k)
 		}
 	}
+	wasDown := isDown(rt.st)
 	rt.st.DeviceID, rt.st.Checks = d.ID, checks
+	if wasDown && !isDown(rt.st) {
+		rt.downEnd = now
+	}
 	rt.dirty = true
 	c.syncAlerts(d, rt, now)
 	// after the alerts: an acknowledged problem does not colour the device
@@ -302,6 +307,11 @@ func (c *Core) alertDetails(d model.Device, rt *devState, cs model.CheckStatus, 
 		facts = append(facts, notify.Fact{Label: "Wert", Value: det.value}, notify.Fact{Label: "Schwelle", Value: det.limit})
 	} else if r := checkReason(cs); r != "" {
 		facts = append(facts, notify.Fact{Label: "Wert", Value: r})
+	}
+	if connectivity(cs.Key) && (cs.State == model.StateWarn || cs.State == model.StateCrit) {
+		if t := c.behindText(d); t != "" {
+			facts = append(facts, notify.Fact{Label: "Dahinter", Value: t})
+		}
 	}
 	if since <= 0 {
 		since = cs.Since
@@ -407,9 +417,11 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 				}
 				opened++
 				// with a notification delay the alert is shown at once, but notified only when
-				// it is still open after the delay (releaseHeld)
+				// it is still open after the delay (releaseHeld); likewise while the cause may be
+				// the device it depends on (depend.go)
+				held := c.Settings().General.NotifyDelayMin > 0 || c.dependHeld(d, cs.Key, now, now)
 				a := model.Alert{DeviceID: d.ID, DeviceName: name, CheckKey: cs.Key, CheckName: cs.Name,
-					Started: now, Held: c.Settings().General.NotifyDelayMin > 0, Metrics: rt.detail[cs.Key].metrics}
+					Started: now, Held: held, Metrics: rt.detail[cs.Key].metrics}
 				a.SetState(cs.State, body, now)
 				a.NoteCritCause(false)
 				// Without the database (disk full) the alert lives in memory and is notified all
@@ -644,7 +656,7 @@ func (c *Core) expireAcks() {
 }
 
 // releaseHeld notifies the held alerts whose notification delay is over (at the state they
-// have then). One acknowledged meanwhile is released without a notification; during a
+// have then) and that are not explained by the device they depend on. One acknowledged meanwhile is released without a notification; during a
 // maintenance it waits.
 func (c *Core) releaseHeld() {
 	delay := int64(c.Settings().General.NotifyDelayMin) * 60
@@ -659,9 +671,13 @@ func (c *Core) releaseHeld() {
 		if !ok || muteReason(d, now) != "" {
 			continue
 		}
-		if err := c.St.ReleaseAlert(oa.a.ID); err != nil {
-			log.Printf("release alert: %v", err)
+		if oa.a.AckedBy == "" && c.dependHeld(d, oa.a.CheckKey, oa.a.Started, now) {
 			continue
+		}
+		if oa.a.ID != 0 { // 0: not stored yet, the database cannot be written
+			if err := c.St.ReleaseAlert(oa.a.ID); err != nil {
+				log.Printf("release alert: %v", err) // notified all the same
+			}
 		}
 		oa.a.Held = false
 		if oa.a.AckedBy != "" {
@@ -682,8 +698,10 @@ func (c *Core) releaseHeld() {
 		name := c.displayName(d)
 		title := fmt.Sprintf("%s: %s – %s", stateWord(oa.a.Severity), name, oa.a.CheckName)
 		det := c.alertDetails(d, rt, cs, "", oa.a.Started)
-		det.Note = fmt.Sprintf("Diese Meldung kommt verzögert: Der Alarm besteht seit %s, länger als die Benachrichtigungs-Verzögerung von %d Min.",
-			c.fmtTime(oa.a.Started), delay/60)
+		if det.Note = c.dependNote(d, oa.a.CheckKey, oa.a.Started); det.Note == "" && delay > 0 {
+			det.Note = fmt.Sprintf("Diese Meldung kommt verzögert: Der Alarm besteht seit %s, länger als die Benachrichtigungs-Verzögerung von %d Min.",
+				c.fmtTime(oa.a.Started), delay/60)
+		}
 		c.notifyAlert(oa, d, c.message(sevName(oa.a.Severity), name, title, oa.a.Message, det), sevName(oa.a.Severity), false)
 	}
 }

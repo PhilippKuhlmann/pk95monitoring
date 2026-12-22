@@ -276,23 +276,65 @@ nicht hinein.
 - Nach 5 falschen Codes beginnt die Anmeldung wieder beim Passwort; nach 10 falschen Codes in 15 Minuten nimmt das Konto
   von keiner Adresse mehr Codes an, bis die Zeit um ist (Passkeys gehen weiter).
 
-## Sicherung und Update
+## Passwort vergessen
 
-Alles Wichtige liegt im Volume `/data` (Datenbank mit Geräten, Einstellungen, Verlauf, Alarmen; Zertifikat).
-Sicherung, z. B. nachts:
+Ein anderer Administrator setzt es unter **Einstellungen → Benutzer** neu. Gibt es keinen, geht es auf dem Docker-Host:
 
 ```bash
-docker compose stop pk95monitoring
-docker run --rm -v pk95monitoring_pk95mon-data:/data -v "$PWD":/backup alpine \
-  tar czf /backup/pk95mon-$(date +%F).tar.gz -C /data .
-docker compose start pk95monitoring
+docker exec <Container> pk95monitoring reset-password <Benutzername>
 ```
 
-Der Volume-Name ist `<Projektordner>_pk95mon-data` (`docker volume ls`). Bei einem eingebundenen Verzeichnis
-(`./data`) genügt es, dieses bei gestopptem Container zu kopieren. Wiederherstellen: Archiv in ein leeres Volume
-entpacken, Rechte `10001:10001`.
+Der Befehl zeigt einmal ein neues, zufälliges Passwort und meldet das Konto überall ab. Ändere es danach unter **Konto**.
+Ohne Benutzernamen listet er die Konten auf. Der Server läuft dabei weiter.
 
-Update: Unter **Einstellungen → Aktualisierung** zeigt der Server die installierte und die neueste Version (von
+- Ist auch das Telefon mit der Authenticator-App weg, schaltet `--reset-2fa` vor dem Benutzernamen die
+  Zwei-Faktor-Anmeldung des Kontos mit ab.
+- Nach 10 falschen Versuchen ist deine Adresse 15 Minuten gesperrt. Das hebt der Befehl nicht auf: kurz warten.
+- Das Zurücksetzen steht als Warnung unter **Ereignisse**.
+
+## Sicherung und Update
+
+### Sicherung
+
+Alles Wichtige liegt im Volume `/data`: die Datenbank mit Geräten, Einstellungen, Benutzern, Verlauf und Alarmen sowie
+das Zertifikat. Der Server sichert beides im laufenden Betrieb, unter **Einstellungen → Sicherung**:
+
+- **Täglich** um 03:00 Uhr (Zeitzone aus `TZ`), die letzten 7 bleiben. Uhrzeit und Anzahl sind einstellbar. War der
+  Server zu der Zeit aus, holt er die Sicherung nach. Schlägt sie fehl, kommt eine Benachrichtigung, und er versucht es
+  stündlich wieder.
+- **Jetzt sichern** legt sofort eine an. Sie bleibt, bis du sie löschst.
+- **Herunterladen:** Eine Sicherung enthält alle Zugangsdaten des Monitorings (Proxmox-Token, SNMP, Benachrichtigungen).
+  Sie verlässt den Server deshalb nur verschlüsselt (AES-256), mit einem Passwort, das du beim Herunterladen vergibst.
+  Ohne dieses Passwort ist sie wertlos.
+
+Die Dateien liegen in `/data/backups`, also auf demselben Server. **Bewahre Sicherungen auch woanders auf:** Lade
+regelmäßig eine herunter, oder nimm den Ordner in die Sicherung des Docker-Hosts auf. Der Container muss dafür nicht
+mehr angehalten werden. Im Ordner sind die Dateien nicht verschlüsselt, wie die Datenbank daneben.
+
+Während der Sicherung braucht der Server etwa das Anderthalbfache der Datenbankgröße als freien Platz. Reicht er nicht,
+bricht er vorher ab und meldet es.
+
+### Wiederherstellen
+
+Dabei ersetzt der Stand der Sicherung alle Daten, auch Benutzer und Passwörter. Der Server prüft die Datei zuerst und
+startet dann neu. Danach melden sich alle neu an.
+
+- **Neue Installation** (z. B. nach einem Ausfall): Container starten und auf der Seite „Ersteinrichtung“ **Sicherung
+  wiederherstellen** wählen. Dazu brauchst du den Einrichtungscode, die Datei und ihr Passwort. Das Zertifikat kommt mit,
+  die Agents melden sich also wieder, sobald der neue Server unter der alten Adresse erreichbar ist.
+- **Laufender Server:** unter **Einstellungen → Sicherung** eine aus der Liste oder eine Datei wählen. Den jetzigen Stand
+  sichert der Server vorher („Vor Wiederherstellung“, die letzten 3 bleiben), der Weg zurück ist also offen.
+
+Agents, die erst nach der Sicherung installiert wurden, kennt der Server danach nicht mehr. Dort den
+Installationsbefehl noch einmal ausführen. Eine Sicherung lässt sich in derselben oder einer neueren Version
+wiederherstellen, nicht in einer älteren.
+
+Hinter einem Reverse Proxy muss dieser große Dateien durchlassen. Caddy und Traefik tun das von selbst, nginx braucht
+`client_max_body_size 0;` und für große Datenbanken höhere Zeitlimits (`proxy_read_timeout 600s;`).
+
+### Update
+
+Unter **Einstellungen → Aktualisierung** zeigt der Server die installierte und die neueste Version (von
 GitHub, alle 12 Stunden oder auf Knopfdruck; dabei geht nur die Versionsnummer hinaus) samt Versionshinweisen. Mit
 dem **Update-Helfer** installiert „Installieren“ die neue Version per Klick. Ein Container kann sich nicht selbst
 austauschen; der Helfer ist ein kleines Skript mit einer systemd-Einheit auf dem Docker-Host. Er reagiert auf eine

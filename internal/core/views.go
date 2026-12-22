@@ -22,6 +22,9 @@ func (c *Core) Status(id string) model.DeviceStatus {
 		st := cloneStatus(rt.st)
 		st.Inventory = nil // internal; new checks are in Checks (mode "new"), vanished ones in Vanished
 		c.agentFacts(c.devices[id], &st)
+		if t := c.causeText(c.devices[id]); t != "" {
+			st.Message = t
+		}
 		return st
 	}
 	return model.DeviceStatus{DeviceID: id, State: model.StateUnknown, Checks: []model.CheckStatus{}}
@@ -204,7 +207,7 @@ func (c *Core) Overview(ctx context.Context) (Overview, error) {
 	if err != nil {
 		return Overview{}, err
 	}
-	alerts = c.withoutHeld(alerts, now)
+	alerts = c.ExplainAlerts(c.withoutHeld(alerts, now))
 	if events == nil {
 		events = []store.Event{}
 	}
@@ -271,7 +274,7 @@ func (c *Core) Summary() model.Summary {
 	if err != nil {
 		log.Printf("summary alerts: %v", err)
 	}
-	sum.Alerts = c.withoutHeld(alerts, c.Now().Unix())
+	sum.Alerts = c.ExplainAlerts(c.withoutHeld(alerts, c.Now().Unix()))
 	return sum
 }
 

@@ -51,6 +51,8 @@ type DashCheck struct {
 	Since      int64  `json:"since"`
 	LastOK     int64  `json:"last_ok,omitempty"` // offline: last successful contact
 	Acked      bool   `json:"acked,omitempty"`
+	// Cause: unreachable only because of the device it depends on (named in Message)
+	Cause string `json:"cause,omitempty"` // its ID
 }
 
 // dashboard collects totals, offline devices and problem checks. Devices that are disabled
@@ -95,8 +97,14 @@ func (c *Core) dashboard(now int64, keep func(model.Device) bool) (Totals, []Das
 			if msg == "" {
 				msg = cs.Message
 			}
-			return DashCheck{DeviceID: d.ID, Device: c.displayName(d), DeviceType: d.Type, Folder: folder, Key: cs.Key,
+			l := DashCheck{DeviceID: d.ID, Device: c.displayName(d), DeviceType: d.Type, Folder: folder, Key: cs.Key,
 				Name: cs.Name, Group: cs.Group, State: cs.State, Message: msg, Since: cs.Since, Acked: cs.Acked}
+			if connectivity(cs.Key) && cs.State == model.StateCrit {
+				if u, ok := c.causeOf(d); ok {
+					l.Cause, l.Message = u.ID, c.causeText(d)
+				}
+			}
+			return l
 		}
 		bad := func(cs model.CheckStatus) bool {
 			return !maint && cs.Mode == "" && (cs.State == model.StateWarn || cs.State == model.StateCrit)
@@ -146,12 +154,18 @@ func (c *Core) dashboard(now int64, keep func(model.Device) bool) (Totals, []Das
 			}
 		}
 	}
-	slices.SortFunc(offline, func(a, b DashCheck) int { // open before acknowledged, longest outage first
+	slices.SortFunc(offline, func(a, b DashCheck) int { // open before acknowledged, causes first, longest outage first
 		if a.Acked != b.Acked {
 			if a.Acked {
 				return 1
 			}
 			return -1
+		}
+		if (a.Cause == "") != (b.Cause == "") {
+			if a.Cause == "" {
+				return -1
+			}
+			return 1
 		}
 		if a.Since != b.Since {
 			return cmpInt(a.Since, b.Since)

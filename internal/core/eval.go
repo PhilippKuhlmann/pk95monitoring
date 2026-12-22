@@ -77,6 +77,7 @@ var metricLabels = map[string][2]string{
 	"license.days":         {"Restlaufzeit Lizenz", "d"},
 	"conntrack.usage":      {"Verbindungstabelle belegt", "%"},
 	"conntrack.count":      {"Verbindungen", ""},
+	"vpn.clients":          {"VPN-Clients", ""},
 	"unifi.clients":        {"WLAN-Clients", ""},
 	"unifi.latency":        {"Internet-Latenz", "ms"},
 	"unifi.storage_usage":  {"Aufnahmespeicher belegt", "%"},

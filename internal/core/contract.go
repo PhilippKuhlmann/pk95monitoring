@@ -155,10 +155,12 @@ type Settings struct {
 	// (Device.ThresholdProfile).
 	Profiles []ThresholdProfile `json:"threshold_profiles"`
 	Central  CentralSettings    `json:"central"`
-	Report   ReportSettings     `json:"report"`
-	Agent    AgentSettings      `json:"agent"`
-	Updates  UpdateSettings     `json:"updates"`
-	Sessions SessionSettings    `json:"sessions"`
+	// Heartbeat calls an outside service, which notices when the monitoring itself is down.
+	Heartbeat HeartbeatSettings `json:"heartbeat"`
+	Report    ReportSettings    `json:"report"`
+	Agent     AgentSettings     `json:"agent"`
+	Updates   UpdateSettings    `json:"updates"`
+	Sessions  SessionSettings   `json:"sessions"`
 }
 
 // Counts per device state.
@@ -272,6 +274,7 @@ type Core struct {
 	open    map[string]*openAlert // by alertKey(device, check)
 	windows map[string]MaintWindow
 	upd     updateRuntime         // server update check
+	bak     serverBackupState     // backups of the server (serverbackup.go)
 	nrules  map[string]NotifyRule // notification rules
 	digests map[string]int64      // rule ID → end of the last summarised quiet time
 	// winActive is the start of the running occurrence per window (for the begin/end events).
@@ -308,8 +311,12 @@ type Core struct {
 	unclosed     map[int64]int64     // ended alerts the database does not know as ended: ID → time (guarded by mu)
 	reportBusy   atomic.Bool         // the monthly report is being sent
 	centralFail  atomic.Bool
-	centralNext  time.Time   // next central push (Run goroutine only)
-	centralReset atomic.Bool // central settings changed: push at the next tick
+	centralNext  time.Time    // next central push (Run goroutine only)
+	centralReset atomic.Bool  // central settings changed: push at the next tick
+	beat         heartbeat    // guarded by nmu
+	beatNext     time.Time    // next heartbeat (Run goroutine only)
+	beatReset    atomic.Bool  // settings changed or the last call failed: send at the next tick
+	scheduleAt   atomic.Int64 // last round of the scheduler (heartbeat)
 	runStart     atomic.Int64
 	silenceTick  atomic.Int64 // time of the last silence check (detects a suspended/paused server)
 	running      sync.WaitGroup

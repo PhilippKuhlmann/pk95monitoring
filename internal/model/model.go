@@ -79,6 +79,10 @@ type Device struct {
 	// Node is the part of the parent the agent belongs to, e.g. the Proxmox node name ("pve1");
 	// empty for single-host parents.
 	Node string `json:"node,omitempty"`
+	// DependsOn is the device this one is reached through (switch, firewall, host): while that one
+	// is down, only it is notified. Not ParentID, which joins several sources of one device. An
+	// attached device without a value uses the one of its parent. See internal/core/depend.go.
+	DependsOn string `json:"depends_on,omitempty"`
 
 	Proxmox  *ProxmoxConfig  `json:"proxmox,omitempty"`
 	SNMP     *SNMPConfig     `json:"snmp,omitempty"`

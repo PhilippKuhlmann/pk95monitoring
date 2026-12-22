@@ -30,7 +30,7 @@
   nicht auf), Aufnahmespeicher und Festplatten.
 - **Firewalls:** OPNsense über die API (Gateways und WAN-Ausfall, IPsec- und WireGuard-Tunnel, CARP-Hochverfügbarkeit,
   Dienste, Firmware-Updates), Sophos Firewall und Securepoint UTM per SNMP (VPN-Tunnel, HA-Cluster, ablaufende
-  Lizenzen, Dienste).
+  Lizenzen, Dienste, bei Securepoint auch Firmware-Updates).
 - **Microsoft 365 / Entra ID** über Microsoft Graph: Entra-Connect-Synchronisierung, Lizenzen (frei, überbelegt,
   Kulanzzeit, Testversionen), ablaufende Geheimnisse und Zertifikate von App-Registrierungen, Domains und der
   Microsoft-Dienststatus.
@@ -60,6 +60,10 @@
   Hysterese, Quittieren und Wartung – spontan oder als wiederkehrendes Wartungsfenster für Geräte und Ordner
   (z. B. monatlich zum Patchday). Benachrichtigungsregeln legen fest, wer was bekommt – mit Erinnerung,
   Eskalation und Ruhezeit samt Zusammenfassung am Morgen.
+- **Abhängigkeiten:** Fällt ein Switch, eine Firewall oder ein Host aus, meldet sich nur dieses Gerät, nicht jedes dahinter
+  ([Anleitung](monitoring.md#abhängigkeiten-zwischen-geräten)).
+- **Lebenszeichen:** Das Monitoring ruft regelmäßig einen Dienst außerhalb auf (PK95 Uptime, Uptime Kuma, healthchecks.io).
+  Fällt es selbst aus, schlägt dieser Alarm.
 - **Netzwerk-Scan:** sucht in den Netzen des Kunden nach Geräten, die noch nicht überwacht werden (Proxmox,
   Backup-Server, iDRAC/iLO, Drucker, USV, Switches, NAS, Windows- und Linux-Server …), und schlägt vor, wie sie
   überwacht werden – ein Klick öffnet den passenden Dialog vorausgefüllt.
@@ -75,6 +79,8 @@
   vergrößert wieder, „Zurück“ geht Schritt für Schritt zurück, die Pfeile blättern früher/später);
   „Zeitraum …“ zeigt ein Fenster mit selbst gewählter Uhrzeit von–bis. Auf der Tastatur: `+` und `−`
   im Diagramm. Ein Fenster in der Vergangenheit zeigt keine Prognose und lädt nicht automatisch neu.
+- **Sicherung per Klick:** täglich von selbst, auf Knopfdruck und verschlüsselt zum Herunterladen. Wiederherstellen geht in
+  der Oberfläche, auch in eine neue Installation.
 - **Benutzer und Rollen:** Administrator, Bediener (quittiert Alarme, setzt Wartung, baut Dashboards) und „Nur lesen“,
   z. B. für den Kunden selbst. Bei quittierten Alarmen steht, wer es war. Anmeldung mit Passwort, Passkey und
   optional [Zwei-Faktor-Anmeldung](installation.md#zwei-faktor-anmeldung) per Authenticator-App.

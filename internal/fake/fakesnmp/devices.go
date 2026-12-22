@@ -91,6 +91,20 @@ func (d *Device) SetPortEnabled(index int, enabled bool) {
 	}
 }
 
+// RecreatePort disables an interface and creates it again with a new ifIndex. The old row stays
+// in the tables, as net-snmp does it on Linux when a tunnel is switched off and on.
+func (d *Device) RecreatePort(index, newIndex int) {
+	d.SetPortEnabled(index, false)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, p := range d.ports {
+		if p.index == index {
+			d.addPort(newIndex, p.name, p.descr, p.alias, p.typ, p.speed, true, p.rxAvg)
+			return
+		}
+	}
+}
+
 // setLink changes the link state; the caller holds d.mu.
 func (d *Device) setLink(index int, up bool) {
 	t := d.elapsed()
