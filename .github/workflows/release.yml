@@ -2,7 +2,8 @@
 # node --check, govulncheck, tests, agent cross-build, image build). On a tag v* it pushes the multi-arch
 # image ghcr.io/<owner>/pk95monitoring:<version>, :<major>.<minor> and :latest and creates a
 # GitHub release with the agent binaries (pk95agent-linux-amd64, pk95agent-linux-arm64,
-# pk95agent-windows-amd64.exe) and SHA256SUMS. A tag with a suffix (v1.0.0-rc.1) becomes a pre-release:
+# pk95agent-windows-amd64.exe) and SHA256SUMS. The agents are built once and signed with the secret
+# AGENT_SIGNING_KEY (job agents; see "Agent releases" in DESIGN.md), image and release take the same files. A tag with a suffix (v1.0.0-rc.1) becomes a pre-release:
 # only the image tag :1.0.0-rc.1, and no installation is offered it.
 name: release
 
@@ -37,10 +38,38 @@ jobs:
       - name: Agent cross-build
         run: make agents
 
+  # Builds the agents once for the image and the release, for a version tag signed: the agents accept
+  # only what was signed with the key that belongs to internal/release.Keys.
+  agents:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - name: Build agents
+        run: |
+          case "$GITHUB_REF" in refs/tags/v*) version="${GITHUB_REF_NAME#v}" ;; *) version=dev ;; esac
+          make agents VERSION="$version"
+      - name: Sign agents
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          AGENT_SIGNING_KEY: ${{ secrets.AGENT_SIGNING_KEY }}
+        run: go run ./cmd/pk95release sign -version "${GITHUB_REF_NAME#v}" dist/agents
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: agents
+          path: dist/agents
+          if-no-files-found: error
+          retention-days: 7
+
   # Builds the image on every run, so a broken Dockerfile shows up before a release; logs in and
   # pushes only for a version tag.
   image:
-    needs: test
+    needs: agents
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -51,6 +80,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      # Takes the place of the stage "agents" in the Dockerfile.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: agents
+          path: dist/image/out/agents
       - name: Image name
         id: image
         # ghcr.io needs a lower-case repository name.
@@ -75,6 +109,7 @@ jobs:
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
+          build-contexts: agents=dist/image
           platforms: linux/amd64,linux/arm64
           push: ${{ env.PUSH == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
@@ -86,25 +121,22 @@ jobs:
   # After the image: a release is the signal for "Einstellungen → Aktualisierung", so its image
   # must already be on ghcr.io.
   release:
-    needs: [test, image]
+    needs: [agents, image]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with:
-          go-version-file: go.mod
-      - name: Build agents
-        run: |
-          make agents VERSION="${GITHUB_REF_NAME#v}"
-          (cd dist/agents && sha256sum pk95agent-* > SHA256SUMS)
+          name: agents
+          path: dist/agents
+      - name: Checksums
+        run: cd dist/agents && sha256sum pk95agent-* > SHA256SUMS
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         # Servers only look at the latest release, so a pre-release (v1.0.0-rc.1) is offered to nobody.
         run: |
           case "$GITHUB_REF_NAME" in *-*) set -- --prerelease ;; esac

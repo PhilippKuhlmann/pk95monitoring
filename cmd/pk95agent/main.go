@@ -147,6 +147,7 @@ func install(args []string) error {
 		if err := agent.Save(*cfgPath, cfg); err != nil {
 			return fmt.Errorf("Konfiguration speichern (%s): %w", *cfgPath, err)
 		}
+		agent.ClearUpdate(*cfgPath, target) // no way back to a version from before
 		if err := installBinary(target); err != nil {
 			return fmt.Errorf("Programm nach %s kopieren: %w", target, err)
 		}
@@ -220,6 +221,7 @@ func uninstall(args []string) error {
 	} else {
 		fmt.Println("Kein Dienst eingerichtet.")
 	}
+	agent.ClearUpdate(*cfgPath, installPath())
 	removed := removeConfig(*cfgPath)
 	if removed {
 		fmt.Println("Konfiguration und Zwischenspeicher entfernt.")

@@ -5792,7 +5792,7 @@ PAGES["/agents"] = async (el, token) => {
             <tr><td>Server-Adresse</td><td class="mono">${esc(r.server_url || "—")}<div class="t-sub" style="font-family:var(--font)">So erreichen die Agents diesen Server. Ändern unter <a href="/settings" data-go>Einstellungen → Allgemein</a>.</div></td></tr>
             <tr><td>Fingerabdruck</td><td><span class="mono small">${esc(r.fingerprint || "—")}</span><div class="t-sub">Der Agent prüft das Zertifikat dieses Servers anhand des Fingerabdrucks – auch wenn es selbst signiert ist.</div></td></tr>
             <tr><td>Version</td><td>${esc(r.version || "—")}</td></tr>
-            <tr><td>Updates</td><td>${r.auto_update ? `${pill("automatisch", "green")} <span class="small muted">Agents aktualisieren sich selbst auf diese Version.</span>` : `${pill("aus")} <span class="small muted">Einschalten unter <a href="/settings#agents" data-go>Einstellungen → Agents</a>.</span>`}</td></tr>
+            <tr><td>Updates</td><td>${r.auto_update ? `${pill("automatisch", "green")} <span class="small muted">Agents aktualisieren sich selbst auf diese Version.</span>${(r.rollout || []).map((x) => `<div class="t-sub">${x.stopped ? `${pill("angehalten", "amber")} ` : ""}${esc(x.text)}</div>`).join("")}` : `${pill("aus")} <span class="small muted">Einschalten unter <a href="/settings#agents" data-go>Einstellungen → Agents</a>.</span>`}</td></tr>
           </table></div>
         <div class="panel flush"><div class="panel-head"><div class="panel-title">Agent-Dateien</div></div>
           ${bins.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>System</th><th>Datei</th><th class="num">Größe</th><th>SHA-256</th><th></th></tr></thead><tbody>
@@ -8791,7 +8791,7 @@ PAGES["/settings"] = async (el, token) => {
       <div class="panel"><div class="panel-head"><div class="panel-title">Agents</div></div>
         <form class="form" data-agentset novalidate><div class="form-error" hidden></div>
           <div class="section"><div class="section-title">Aktualisierung</div>
-          ${field({ name: "auto_update", label: "Agents automatisch aktualisieren", type: "checkbox", value: agc.auto_update, hint: "Ältere Agents laden beim nächsten Bericht die Version dieses Servers, prüfen die Prüfsumme und starten neu." })}
+          ${field({ name: "auto_update", label: "Agents automatisch aktualisieren", type: "checkbox", value: agc.auto_update, hint: "Ältere Agents laden die Version dieses Servers, prüfen sie und starten neu – zuerst zwei je Betriebssystem, die übrigen, wenn sie dort 30 Minuten läuft. Startet sie nicht richtig, kehrt der Agent zur bisherigen Version zurück." })}
           </div>
           <div class="section"><div class="section-title">Windows- und Linux-Updates</div>
           <p class="hint" style="margin:-8px 0 0">Ob ausstehende Updates überwacht werden, stellst du auf der Seite <a href="/updates" data-go>Updates</a> unter „Überwachung einstellen“ ein.</p></div>

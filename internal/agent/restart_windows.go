@@ -44,9 +44,9 @@ func ConfigureRecovery(name string) error {
 }
 
 // replaceBinary swaps the running exe: Windows cannot overwrite a running image, but it can
-// rename it. The old file stays as <exe>.old until the next start removes it.
+// rename it. The old file stays as <exe>.old until the new one has proven itself (Trial).
 func replaceBinary(newPath, exe string) error {
-	old := exe + ".old"
+	old := oldBinary(exe)
 	_ = os.Remove(old)
 	if err := os.Rename(exe, old); err != nil {
 		return fmt.Errorf("laufendes Programm nicht umbenennbar: %w", err)
@@ -58,5 +58,23 @@ func replaceBinary(newPath, exe string) error {
 	return nil
 }
 
-// removeOldBinary deletes the binary left behind by the last update.
-func removeOldBinary(exe string) { _ = os.Remove(exe + ".old") }
+// restoreBinary puts the old binary back in place of a new one that failed. The new one is still
+// running and stays as <exe>.failed until the next start.
+func restoreBinary(exe string) error {
+	failed := exe + ".failed"
+	_ = os.Remove(failed)
+	if err := os.Rename(exe, failed); err != nil {
+		return fmt.Errorf("neues Programm nicht umbenennbar: %w", err)
+	}
+	if err := os.Rename(oldBinary(exe), exe); err != nil {
+		_ = os.Rename(failed, exe)
+		return fmt.Errorf("altes Programm nicht einsetzbar: %w", err)
+	}
+	return nil
+}
+
+// removeOldBinary deletes the binaries left behind by the last update.
+func removeOldBinary(exe string) {
+	_ = os.Remove(oldBinary(exe))
+	_ = os.Remove(exe + ".failed")
+}

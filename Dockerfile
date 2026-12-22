@@ -22,6 +22,8 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
 
 # Agent binaries for every platform the server distributes (names: internal/agentdist.FileName).
+# The release workflow puts the signed agents in the place of this stage (--build-context agents=DIR);
+# agents built here are not signed (see "Agent releases" in DESIGN.md).
 FROM base AS agents
 ARG VERSION=dev
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
@@ -56,7 +58,7 @@ RUN apk add --no-cache ca-certificates tzdata \
 	&& chown 10001:10001 /data \
 	&& chmod 0750 /data
 
-COPY --from=agents /out/agents/ /opt/pk95monitoring/agents/
+COPY --from=agents --chmod=0755 /out/agents/ /opt/pk95monitoring/agents/
 COPY --from=server /out/pk95monitoring /usr/local/bin/pk95monitoring
 
 # Health check: GET /api/session on the local listener – HTTPS with the (usually self-signed)
