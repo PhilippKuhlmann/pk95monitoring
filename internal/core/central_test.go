@@ -208,13 +208,16 @@ func TestCentralDetails(t *testing.T) {
 		t.Fatal(errs, err)
 	}
 	now := e.clk.Now().Unix()
-	checks := []model.Check{{Key: "cpu", Name: "CPU", Group: "System", State: model.StateOK, Facts: map[string]string{"Modell": "X"},
-		Metrics: []model.Metric{{Name: "cpu.usage", Value: 12.5, Unit: "%"}}}}
+	checks := []model.Check{{Key: "cpu", Name: "CPU", Group: "System", State: model.StateOK, Message: "Text", Facts: map[string]string{"Modell": "X"},
+		Metrics: []model.Metric{{Name: "cpu.usage", Value: 12.5, Unit: "%"}}},
+		{Key: "net:web1", Name: "Shop", State: model.StateOK, Metrics: []model.Metric{{Name: "http.time", Value: 7, Unit: "ms"}}}}
 	if err := e.st.WriteMetrics(d.ID, now-30, checks); err != nil {
 		t.Fatal(err)
 	}
 	e.c.mu.Lock()
-	e.c.rt[d.ID].st.Checks = []model.CheckStatus{{Check: checks[0], Reason: "Grund", Since: now - 600}}
+	e.c.rt[d.ID].st.Checks = []model.CheckStatus{{Check: checks[0], Reason: "Grund", Mode: "quiet", Muted: "warn", Since: now - 600}, {Check: checks[1]}}
+	// a forecast is not stored
+	e.c.rt[d.ID].st.Checks[1].Metrics = append([]model.Metric{}, append(checks[1].Metrics, model.Metric{Name: "forecast.days", Value: 9})...)
 	e.c.mu.Unlock()
 	e.c.settings.Central = CentralSettings{Enabled: true, URL: srv.URL + "/api/v1/push", Token: "tok", Interval: 5, Details: true}
 	push := func(want int) req {
@@ -242,13 +245,16 @@ func TestCentralDetails(t *testing.T) {
 	}
 	e.c.centralReset.Store(false)
 	q := push(1)
-	if !q.gz || len(q.sum.Details) != 1 || len(q.sum.Details[0].Checks) != 1 || len(q.sum.Devices) != 1 || e.c.centralReset.Load() {
+	if !q.gz || len(q.sum.Details) != 1 || len(q.sum.Details[0].Checks) != 2 || len(q.sum.Devices) != 1 || e.c.centralReset.Load() {
 		t.Fatalf("details: %+v", q)
 	}
-	want := model.CheckDetail{Key: "cpu", Name: "CPU", Group: "System", State: "ok", Message: "Grund", Since: now - 600,
+	want := model.CheckDetail{Key: "cpu", Name: "CPU", Group: "System", State: "ok", Message: "Text", Reason: "Grund", Mode: "quiet", Muted: "warn", Since: now - 600,
 		Facts: map[string]string{"Modell": "X"}, Values: []model.Value{{Name: "cpu.usage", Unit: "%", Value: 12.5, Time: now - 30}}}
 	if c := q.sum.Details[0].Checks[0]; !reflect.DeepEqual(c, want) {
 		t.Fatalf("check: %+v", c)
+	}
+	if v := q.sum.Details[0].Checks[1].Values; !reflect.DeepEqual(v, []model.Value{{Name: "http.time", Series: "web1", Unit: "ms", Value: 7, Time: now - 30}, {Name: "forecast.days", Series: "web1", Value: 9}}) {
+		t.Fatalf("values of a website: %+v", v)
 	}
 
 	set(`{"ok":true,"details":true}`, http.StatusRequestEntityTooLarge)
@@ -270,5 +276,26 @@ func TestCentralDetails(t *testing.T) {
 	push(1)
 	if q := push(1); q.sum.Details != nil {
 		t.Fatalf("no longer asked: %+v", q)
+	}
+}
+
+func TestLimitsOf(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	d := model.Device{ThresholdProfile: "p", Thresholds: []model.Threshold{{Metric: "disk.usage:/var", Warn: f(50)}, {Metric: "mem.usage", Disabled: true}}}
+	set := Settings{Profiles: []ThresholdProfile{{ID: "p", Name: "Server", Thresholds: []model.Threshold{{Metric: "cpu.usage", Crit: f(99)}}}},
+		Thresholds: []model.Threshold{{Metric: "disk.usage", Warn: f(70)}}}
+	got := map[string]string{}
+	for _, l := range limitsOf(d, set, []model.CheckStatus{{Check: model.Check{Metrics: []model.Metric{{Name: "cpu.usage"}, {Name: "mem.usage"}, {Name: "swap.usage"},
+		{Name: "disk.usage", Instance: "/"}, {Name: "disk.usage", Instance: "/var"}, {Name: "nothing"}}}}}) {
+		got[l.Metric] = l.Source
+	}
+	want := map[string]string{"cpu.usage": "profile:Server", "mem.usage": "device", "disk.usage": "global", "disk.usage:/var": "device"}
+	for _, x := range model.DefaultThresholds() {
+		if x.Metric == "swap.usage" {
+			want["swap.usage"] = "default"
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }

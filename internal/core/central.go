@@ -18,6 +18,7 @@ import (
 
 	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/netguard"
+	"pk95monitoring/internal/store"
 )
 
 // centralClient sends the summary; its timeout bounds every push.
@@ -174,41 +175,104 @@ func (c *Core) takeAnswer(cs CentralSettings, answer []byte) {
 // maxDetailAge leaves out values that were not measured for so long.
 const maxDetailAge = 2 * 86400
 
-// details lists all enabled devices with their checks and the latest value of every time series.
+// details lists all enabled devices with their checks as the device page shows them.
 func (c *Core) details() []model.DeviceDetail {
 	series, err := c.St.LatestSeries()
 	if err != nil {
 		log.Printf("central details: %v", err)
 	}
-	type check struct{ dev, key string }
-	limit := c.Now().Unix() - maxDetailAge
-	values := map[check][]model.Value{}
+	type key struct{ dev, name, inst string }
+	times := make(map[key]int64, len(series))
 	for _, s := range series {
-		if s.LastTS < limit || math.IsNaN(s.LastValue) || math.IsInf(s.LastValue, 0) {
-			continue
-		}
-		k := check{s.DeviceID, s.CheckKey}
-		values[k] = append(values[k], model.Value{Name: s.Name, Instance: s.Instance, Unit: s.Unit, Value: s.LastValue, Time: s.LastTS})
+		times[key{s.DeviceID, s.Name, s.Instance}] = s.LastTS
 	}
+	limit, set := c.Now().Unix()-maxDetailAge, c.Settings()
 	out := []model.DeviceDetail{}
 	for _, d := range c.Devices() {
 		if !d.Enabled {
 			continue
 		}
 		st := c.Status(d.ID)
-		dd := model.DeviceDetail{ID: d.ID, Name: d.Name, Type: d.Type, Checks: make([]model.CheckDetail, 0, len(st.Checks))}
+		dd := model.DeviceDetail{ID: d.ID, Name: d.Name, Type: d.Type, State: st.State, Notes: d.Notes, LastPoll: st.LastPoll, LastOK: st.LastOK, Error: st.Error,
+			Hidden: st.Hidden, Vanished: st.Vanished, Limits: limitsOf(d, set, st.Checks), Checks: make([]model.CheckDetail, 0, len(st.Checks))}
 		if c.attached(d) {
-			dd.Parent = d.ParentID
+			dd.Parent, dd.Node = d.ParentID, d.Node
+		}
+		if d.SNMP != nil {
+			dd.Ports = d.SNMP.Interfaces
+		}
+		if d.Agent != nil {
+			dd.System, dd.Agent = strings.TrimSpace(d.Agent.Platform+" "+d.Agent.PlatformVersion), d.Agent.Version
 		}
 		for _, cs := range st.Checks {
-			msg := cs.Reason
-			if msg == "" {
-				msg = cs.Message
+			cd := model.CheckDetail{Key: cs.Key, Name: cs.Name, Group: cs.Group, State: cs.State, Message: cs.Message, Reason: cs.Reason, Mode: cs.Mode, Muted: cs.Muted,
+				Pending: cs.Pending, Absent: cs.Absent, Since: cs.Since, Acked: cs.Acked, Facts: cs.Facts, Events: cs.Events}
+			for _, m := range cs.Metrics {
+				inst := store.SeriesInstance(cs.Key, m.Instance)
+				ts, stored := times[key{d.ID, m.Name, inst}]
+				if stored && ts < limit || math.IsNaN(m.Value) || math.IsInf(m.Value, 0) {
+					continue
+				}
+				v := model.Value{Name: m.Name, Instance: m.Instance, Unit: m.Unit, Value: m.Value, Time: ts}
+				if inst != m.Instance {
+					v.Series = inst
+				}
+				cd.Values = append(cd.Values, v)
 			}
-			dd.Checks = append(dd.Checks, model.CheckDetail{Key: cs.Key, Name: cs.Name, Group: cs.Group, State: cs.State, Message: msg,
-				Since: cs.Since, Acked: cs.Acked, Facts: cs.Facts, Values: values[check{d.ID, cs.Key}]})
+			dd.Checks = append(dd.Checks, cd)
 		}
 		out = append(out, dd)
+	}
+	return out
+}
+
+// limitsOf lists the thresholds in effect for the metrics of the checks: one per metric name and
+// one per instance that differs from it.
+func limitsOf(d model.Device, set Settings, checks []model.CheckStatus) []model.Limit {
+	lists := []struct {
+		source string
+		list   []model.Threshold
+	}{{model.LimitDevice, d.Thresholds}}
+	add := func(source string, list []model.Threshold) {
+		lists = append(lists, struct {
+			source string
+			list   []model.Threshold
+		}{source, list})
+	}
+	if p, ok := set.Profile(d.ThresholdProfile); ok {
+		add(model.LimitProfile+p.Name, p.Thresholds)
+	}
+	add(model.LimitGlobal, set.Thresholds)
+	add(model.LimitCentral, set.CentralThresholds())
+	add(model.LimitDefault, model.DefaultThresholds())
+	find := func(m model.Metric) (model.Limit, bool) {
+		for _, l := range lists {
+			if t, on := findThreshold(m, l.list); on || t.Disabled {
+				return model.Limit{Threshold: t, Source: l.source}, true
+			}
+		}
+		return model.Limit{}, false
+	}
+	var out []model.Limit
+	seen := map[string]bool{}
+	for _, c := range checks {
+		for _, m := range c.Metrics {
+			base, ok := find(model.Metric{Name: m.Name})
+			if !seen[m.Name] {
+				seen[m.Name] = true
+				if ok {
+					base.Metric = m.Name
+					out = append(out, base)
+				}
+			}
+			if k := m.SeriesKey(); m.Instance != "" && !seen[k] {
+				seen[k] = true
+				if l, ok := find(m); ok && l.Specific() {
+					l.Metric = m.Name + ":" + m.Instance
+					out = append(out, l)
+				}
+			}
+		}
 	}
 	return out
 }

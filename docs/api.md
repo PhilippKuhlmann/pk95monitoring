@@ -60,8 +60,10 @@ eingebauter Standard. Zu sehen sind sie unter **Schwellwerte**, abschalten lasse
 übernehmen“ (Einstellungen → Schnittstellen, Standard: an). Der Push meldet unter `central` zurück, welcher Stand gilt.
 
 **Checks und Messwerte:** Antwortet die Zentrale mit `"details": true`, enthält jeder weitere Push unter `details` alle
-aktiven Geräte mit ihren Checks und dem letzten Wert jeder Messreihe (mit gzip komprimiert). Damit zeigt PK95 Zentrale
-CPU, Arbeitsspeicher, Festplatten und alles andere samt Verlauf, auch wenn sie den Container nicht erreicht. Andere
+aktiven Geräte mit ihren Checks und deren Werten (mit gzip komprimiert), dazu geltende Schwellwerte (`limits` mit
+Herkunft), ausgeblendete und verschwundene Checks. Damit zeigt PK95 Zentrale die Geräte wie hier, samt Verlauf, auch wenn
+sie den Container nicht erreicht. Je Check: `msg`, `reason` (Grund des Zustands), `mode` (`quiet` nur Anzeige, `new` neu
+gefunden), `facts`, `events`; je Wert `t` = Zeitpunkt, 0 ohne Verlauf (Prognosen), `s` = Messreihe, falls sie anders heißt. Andere
 Empfänger bekommen weiter nur die Zusammenfassung. Abschalten: „Checks und Messwerte übermitteln“ (Standard: an).
 Über die API: `GET /api/v1/summary?details=1`.
 

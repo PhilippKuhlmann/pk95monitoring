@@ -1163,10 +1163,42 @@ type Summary struct {
 type DeviceDetail struct {
 	ID     string        `json:"id"`
 	Parent string        `json:"parent,omitempty"` // device the agent is attached to
+	Node   string        `json:"node,omitempty"`   // part of the parent it belongs to, e.g. the Proxmox node
 	Name   string        `json:"name"`
 	Type   string        `json:"type"`
+	State  string        `json:"state,omitempty"`
 	Checks []CheckDetail `json:"checks"`
+	// Hidden are checks switched off by a rule, Vanished those the device no longer reports.
+	Hidden   []HiddenCheck   `json:"hidden,omitempty"`
+	Vanished []VanishedCheck `json:"vanished,omitempty"`
+	// Limits are the thresholds in effect for the values of the checks.
+	Limits []Limit `json:"limits,omitempty"`
+	// Ports are the switch ports whose link must be up.
+	Ports    []string `json:"ports,omitempty"`
+	System   string   `json:"system,omitempty"` // operating system of an agent
+	Agent    string   `json:"agent,omitempty"`  // version of the agent
+	Notes    string   `json:"notes,omitempty"`  // notes of the user
+	LastPoll int64    `json:"last_poll,omitempty"`
+	LastOK   int64    `json:"last_ok,omitempty"`
+	Error    string   `json:"error,omitempty"` // why the device cannot be reached
 }
+
+// Limit is a threshold in effect with where it comes from.
+type Limit struct {
+	Threshold
+	// Source is LimitDevice, LimitGlobal, LimitCentral, LimitDefault or the name of a profile
+	// after LimitProfile.
+	Source string `json:"source"`
+}
+
+// Sources of a Limit.
+const (
+	LimitDevice  = "device"
+	LimitProfile = "profile:"
+	LimitGlobal  = "global"
+	LimitCentral = "central"
+	LimitDefault = "default"
+)
 
 // CheckDetail is one check of a DeviceDetail.
 type CheckDetail struct {
@@ -1175,19 +1207,26 @@ type CheckDetail struct {
 	Group   string            `json:"group,omitempty"`
 	State   string            `json:"state"`
 	Message string            `json:"msg,omitempty"`
-	Since   int64             `json:"since,omitempty"` // last change of State
+	Reason  string            `json:"reason,omitempty"` // why State is what it is
+	Mode    string            `json:"mode,omitempty"`   // "quiet" (never alerts) or "new" (not decided yet)
+	Muted   string            `json:"muted,omitempty"`  // state a quiet check would have
+	Pending int               `json:"pending,omitempty"`
+	Absent  bool              `json:"absent,omitempty"` // removable medium that is not attached
+	Since   int64             `json:"since,omitempty"`  // last change of State
 	Acked   bool              `json:"acked,omitempty"`
 	Facts   map[string]string `json:"facts,omitempty"`
 	Values  []Value           `json:"values,omitempty"`
+	Events  []EventEntry      `json:"events,omitempty"` // latest events of a rule for system logs
 }
 
-// Value is the latest value of a time series.
+// Value is the latest value of a metric.
 type Value struct {
 	Name     string  `json:"n"`
 	Instance string  `json:"i,omitempty"`
+	Series   string  `json:"s,omitempty"` // instance of its time series if that is not Instance (checks of websites)
 	Unit     string  `json:"u,omitempty"`
 	Value    float64 `json:"v"`
-	Time     int64   `json:"t"` // when it was measured
+	Time     int64   `json:"t"` // when it was measured, 0 = has no history (forecasts)
 }
 
 // CentralReport tells the Zentrale which of its thresholds are in use here.
