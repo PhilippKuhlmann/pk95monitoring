@@ -9,9 +9,11 @@ Docker, mehrere Kunden auf einem Host, Reverse Proxy, Anmeldung, Umgebungsvariab
 - [Hinter einem Reverse Proxy (empfohlen mit eigenem Zertifikat)](#hinter-einem-reverse-proxy-empfohlen-mit-eigenem-zertifikat)
 - [Umgebungsvariablen](#umgebungsvariablen)
 - [Öffentliche Demo](#öffentliche-demo)
+- [Benutzer und Rollen](#benutzer-und-rollen)
 - [Fernseher mit Raspberry Pi](#fernseher-mit-raspberry-pi)
 - [Anmeldung mit Passkey](#anmeldung-mit-passkey)
 - [Zwei-Faktor-Anmeldung](#zwei-faktor-anmeldung)
+- [Passwort vergessen](#passwort-vergessen)
 - [Sicherung und Update](#sicherung-und-update)
 - [Sicherheit](#sicherheit)
 
@@ -306,6 +308,8 @@ das Zertifikat. Der Server sichert beides im laufenden Betrieb, unter **Einstell
 - **Herunterladen:** Eine Sicherung enthält alle Zugangsdaten des Monitorings (Proxmox-Token, SNMP, Benachrichtigungen).
   Sie verlässt den Server deshalb nur verschlüsselt (AES-256), mit einem Passwort, das du beim Herunterladen vergibst.
   Ohne dieses Passwort ist sie wertlos.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/server-backup-dark.webp"><img src="images/server-backup-light.webp" alt="Einstellungen, Bereich Sicherung: Zeitplan und vorhandene Sicherungen"></picture>
 
 Die Dateien liegen in `/data/backups`, also auf demselben Server. **Bewahre Sicherungen auch woanders auf:** Lade
 regelmäßig eine herunter, oder nimm den Ordner in die Sicherung des Docker-Hosts auf. Der Container muss dafür nicht

@@ -10,7 +10,7 @@
     {
       "name": "public-demo",
       "runtimeExecutable": "sh",
-      "runtimeArgs": ["-c", "go build -o pk95monitoring . && PK95_DEMO=1 PK95MON_NO_TLS=1 PK95MON_LISTEN=127.0.0.1:18099 ./pk95monitoring"],
+      "runtimeArgs": ["-c", "go build -o pk95monitoring . && PK95_DEMO=1 PK95MON_NO_TLS=1 PK95MON_LISTEN=127.0.0.1:18099 PK95MON_AGENT_DIR=dist/agents ./pk95monitoring"],
       "port": 18099
     }
   ]
