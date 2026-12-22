@@ -430,13 +430,15 @@ Proxmox-Gasts, die vzdump-Aufgaben,
 die Gruppen und Verifizierung der Proxmox Backup Server und die Windows-Regeln
 „Windows-Server-Sicherung“ und „Veeam-Sicherung“ – mit Zustand, letzter Sicherung, Ergebnis, Ziel, Größe und nächstem
 Lauf, Handlungsbedarf zuerst. Darunter stehen die Sicherungsziele (Veeam-Repositories, PBS-Datastores) mit ihrer
-Belegung und die Backup-Server (die auch unter „Geräte“ stehen, dort mit dem Zustand ihrer Sicherungen). Wie Updates und Systemprotokolle lösen Sicherungen
+Belegung und die Backup-Server (die auch unter „Geräte“ stehen, dort mit dem Zustand ihrer Sicherungen). Wie Systemprotokolle lösen Sicherungen
 Alarme aus (in den Benachrichtigungsregeln als Art „Sicherungen“), färben aber weder das Gerät noch die Übersicht;
 ein Alarm (in der Alarmliste und im Link der Benachrichtigung) führt auf die Seite des Checks, von dort zurück hierher.
 
 ## Updates überwachen oder nicht
 
-Die Seite *Updates* zeigt den Stand aller Windows- und Linux-Rechner mit Agent und der Proxmox-Knoten. Kümmert sich
+Die Seite *Updates* zeigt den Stand aller Windows- und Linux-Rechner mit Agent, der Proxmox-Knoten und der Firewalls
+(OPNsense, Securepoint). Auf der Seite eines Geräts stehen Updates bei den überwachten Diensten und zählen zu seinem
+Zustand. Auf den öffentlichen Statusseiten und im Bericht zur Verfügbarkeit erscheinen sie nicht. Kümmert sich
 schon ein **Patch-Management** darum, schaltest du sie dort unter „Überwachung einstellen“ aus – getrennt für Windows,
 Linux und Proxmox-Knoten (Standard: alle an):
 
@@ -446,11 +448,20 @@ Linux und Proxmox-Knoten (Standard: alle an):
 - Wieder eingeschaltet, erscheinen die Checks mit der nächsten Meldung bzw. Abfrage.
 - Firmware-Updates von Firewalls und UniFi-Geräten sind davon nicht betroffen.
 
-**Info statt Warnung:** Stehen nur normale Updates aus, zeigt der Check „Info“: kein Alarm, keine Nachricht, und das Gerät
-bleibt auf OK. Zu finden sind sie unter *Updates* → „Offene Updates“. Sicherheitsupdates, ein nötiger Neustart und
+**Info oder Warnung:** Stehen nur normale Updates aus, zeigt der Check „Info“: kein Alarm, keine Nachricht, und das Gerät
+bleibt auf OK. In der Übersicht und in der Kachel „Offene Probleme“ stehen sie unter den Warnungen, ein Klick führt zu
+*Updates* → „Offene Updates“. Soll ein Gerät dort nicht erscheinen, stelle den Check auf „Nur Anzeige“. Sicherheitsupdates, ein nötiger Neustart und
 fehlgeschlagene Updates bleiben eine Warnung. OPNsense und Securepoint melden nicht, ob ein Firmware-Update eine
-Sicherheitslücke schließt – es steht dort deshalb immer als Info. Willst du trotzdem gewarnt werden, lege am Gerät einen
-Schwellwert für „Ausstehende Updates“ an (Warnung ab 1).
+Sicherheitslücke schließt – es steht dort deshalb als Info.
+
+Willst du bei jedem offenen Update gewarnt werden, stellst du das um:
+
+- **Alle Geräte:** *Updates* → „Überwachung einstellen“ → „Offene Updates melden als“.
+- **Ein Gerät:** Auf der Geräteseite den Check „Updates“ (Firewall: „Firmware-Updates“) öffnen, oben „Offene Updates“ →
+  „Nur Info“ oder „Warnung“. Das geht vor der Einstellung für alle Geräte.
+
+Gespeichert wird die Wahl als Schwellwert für „Ausstehende Updates“; unter *Schwellwerte* kannst du daraus auch z. B.
+„Warnung ab 5“ machen oder sie in einem Profil festlegen. Sie gilt ab der nächsten Abfrage.
 
 Nur einzelne Rechner ausnehmen: unter *Updates* den Rechner öffnen und oben „Überwachen“ auf „Ausblenden“ stellen.
 

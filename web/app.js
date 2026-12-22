@@ -210,7 +210,7 @@ const srcName = (d) => SRC_LABELS[d.type] || TYPE_LABELS[d.type] || d.type;
 const srcText = (typ, types) => [...new Set([typ, ...types].map(srcLabel))].join(" + ");
 const attTag = (d, types = d.attached_types || []) => (int(d.attached) > 0 || types.length ? ` <span class="tag att-tag" title="Ein Gerät, die Daten kommen über ${esc(srcText(d.type, types).replace(/ \+ /g, " und "))}">${esc(srcText(d.type, types))}</span>` : "");
 const statePill = (s, dot = true) => { const [l, t] = STATES[s] || STATES.unknown; return pill(l, t, dot); };
-const sevPill = (s) => (s === "crit" ? pill("Kritisch", "rose") : pill("Warnung", "amber"));
+const sevPill = (s) => (s === "crit" ? pill("Kritisch", "rose") : s === "info" ? pill("Info", "blue") : pill("Warnung", "amber"));
 const OS_LABELS = { linux: "Linux", windows: "Windows", darwin: "macOS" };
 const ARCH_LABELS = { amd64: "x86-64 (amd64)", arm64: "ARM64", "386": "x86 (32 Bit)", arm: "ARM (32 Bit)" };
 
@@ -336,11 +336,12 @@ function mval(c, name, inst) {
 function checksSummary(c) {
   if (!c) return '<span class="muted">—</span>';
   const parts = [];
-  const n = { ok: int(c.ok), warn: int(c.warn), crit: int(c.crit), unknown: int(c.unknown) };
+  const n = { ok: int(c.ok), warn: int(c.warn), crit: int(c.crit), unknown: int(c.unknown), info: int(c.info) }; // ok includes info
   if (n.crit) parts.push(`<span class="cs-crit">${n.crit} Kritisch</span>`);
   if (n.warn) parts.push(`<span class="cs-warn">${n.warn} ${n.warn === 1 ? "Warnung" : "Warnungen"}</span>`);
   if (n.unknown) parts.push(`<span class="cs-unk">${n.unknown} Unbekannt</span>`);
-  parts.push(`<span class="cs-ok">${n.ok} OK</span>`);
+  if (n.info) parts.push(`<span class="cs-info" title="In Ordnung, mit Hinweis – z. B. offene Updates">${n.info} Info</span>`);
+  parts.push(`<span class="cs-ok">${Math.max(0, n.ok - n.info)} OK</span>`);
   if (int(c.acked)) parts.push(`<span class="cs-ack" title="Quittierte Probleme zählen als OK, bis sie schlimmer werden">${int(c.acked)} quittiert</span>`);
   return parts.join(" · ");
 }
@@ -1126,13 +1127,13 @@ function eventsTable(list, open, foot) {
 }
 
 // navPath is the path the navigation marks: the check page of a check with its own page
-// (updates, system logs, backups) belongs to that page, not to "Geräte".
+// (system logs, backups) belongs to that page, not to "Geräte".
 function navPath(path) {
   const m = /^\/devices\/[^/]+\/checks\/(.+)$/.exec(path);
   if (m) {
     let key = m[1];
     try { key = decodeURIComponent(key); } catch (e) { /* keep it */ }
-    if (separateCheck(key)) return sectionHref(key);
+    if (separateCheck(key) && !updateCheck(key)) return sectionHref(key);
   }
   return path === "/screens" ? "/dashboards" : path;
 }
@@ -1153,6 +1154,10 @@ function sectionHref(k) {
   if (k === "eventlog" || k.startsWith("ev:")) return "/eventlog";
   return backupCheck(k) ? "/backups" : "";
 }
+
+// problemHref is where a line of the open problems leads: updates to their page, with the filter that
+// lists them, everything else to its check or device.
+const problemHref = (p) => p.key === "reach" ? `/devices/${enc(p.device_id)}` : sectionHref(p.key) === "/updates" ? `/updates#${p.state === "info" ? "open" : "todo"}` : checkPath(p.device_id, p.key);
 
 function bindAck(root, after) {
   qsa("[data-ack]", root).forEach((b) => b.onclick = () => ackDialog([b.dataset.ack], b.dataset.ackLabel || "", async () => {
@@ -1264,7 +1269,7 @@ PAGES["/"] = async (el, token) => {
       qs("[data-refresh]", el).onclick = (e) => run(e.currentTarget, () => draw(true));
       return;
     }
-    const t = r.totals || {}, offline = r.offline || [], problems = r.problems || [], recent = r.recent || [];
+    const t = r.totals || {}, offline = r.offline || [], problems = r.problems || [], infos = r.infos || [], recent = r.recent || [];
     // acknowledged problems count as OK: they are listed apart (green "Quittiert"), not as errors
     const open = problems.filter((p) => !p.acked), ackedProb = problems.filter((p) => p.acked);
     const openOff = offline.filter((p) => !p.acked), ackedOff = offline.filter((p) => p.acked);
@@ -1295,11 +1300,11 @@ PAGES["/"] = async (el, token) => {
     // a problem as a table line; an acknowledged one says who acknowledged it instead of the button
     const HEAD = (cols) => `<thead><tr>${cols.map((c) => `<th>${c}</th>`).join("")}<th><span class="sr-only">Aktion</span></th></tr></thead>`;
     const line = (p, done) => {
-      const off = p.key === "reach", a = alertOf.get(`${p.device_id}|${p.key}`), href = off ? `/devices/${enc(p.device_id)}` : checkPath(p.device_id, p.key);
+      const off = p.key === "reach", a = alertOf.get(`${p.device_id}|${p.key}`), href = problemHref(p);
       const what = off ? "Offline" : p.state === "crit" ? "Kritisch" : "Warnung";
       const name = off ? "Gerät nicht erreichbar" : p.name;
       const note = done ? `<div class="t-sub">${what} · quittiert${a && a.acked_by ? ` von ${esc(a.acked_by)} ${esc(ackWhen(a))}` : ""}</div>${ackNoteHTML(a)}` : "";
-      const sev = done ? "" : off ? " sev-crit" : p.state === "crit" ? " sev-crit" : " sev-warn";
+      const sev = done ? "" : off ? " sev-crit" : ` sev-${p.state}`;
       return `<tr class="row-link${done ? " ds-done" : ""}${sev}" data-href="${href}">${td("", done ? pill("Quittiert", "green") : off ? pill("Offline", "rose") : sevPill(p.state), "ds-st")}
         ${td("", `<a href="/devices/${enc(p.device_id)}" data-go class="dash-dev">${devLabel(p)}</a>`, "ds-dev")}${td("", `<a class="t-main row-main" href="${href}" data-go>${esc(name)}</a>`, "ds-name")}
         ${td("", `<div class="ds-clamp" title="${esc(p.message || "")}">${esc(p.message || "")}</div>${note}`, "ds-msg")}
@@ -1308,12 +1313,12 @@ PAGES["/"] = async (el, token) => {
     const shown = (offs, probs) => [...(!only || only === "offline" ? offs : []), ...probs.filter((p) => !only || p.state === only)];
     const lines = shown(openOff, open), acked = shown(ackedOff, ackedProb);
     const table = (cols, rows) => `<table class="dash-tab">${HEAD(cols)}<tbody>${rows.join("")}</tbody></table>`;
-    // offline devices first, then critical, then warnings, each under its own heading
-    const groups = [["Offline", "error", lines.filter((p) => p.key === "reach")], ["Kritisch", "error", lines.filter((p) => p.key !== "reach" && p.state === "crit")], ["Warnung", "warning", lines.filter((p) => p.key !== "reach" && p.state !== "crit")]].filter(([, , l]) => l.length);
+    // offline devices first, then critical, then warnings, each under its own heading; at the end what is only worth knowing
+    const groups = [["Offline", "error", lines.filter((p) => p.key === "reach")], ["Kritisch", "error", lines.filter((p) => p.key !== "reach" && p.state === "crit")], ["Warnung", "warning", lines.filter((p) => p.key !== "reach" && p.state !== "crit")], ["Info", "blue", only ? [] : infos]].filter(([, , l]) => l.length);
     // the summary next to the title: what is open, in the colours of the badges
     const nOpenOff = lines.filter((p) => p.key === "reach").length, nOpenCrit = lines.filter((p) => p.key !== "reach" && p.state === "crit").length, nOpenWarn = lines.length - nOpenOff - nOpenCrit;
     const probSum = [nOpenOff ? `<span class="ps crit">${nOpenOff} offline</span>` : "", nOpenCrit ? `<span class="ps crit">${nOpenCrit} kritisch</span>` : "",
-      nOpenWarn ? `<span class="ps warn">${nOpenWarn} ${nOpenWarn === 1 ? "Warnung" : "Warnungen"}</span>` : ""].filter(Boolean).join("");
+      nOpenWarn ? `<span class="ps warn">${nOpenWarn} ${nOpenWarn === 1 ? "Warnung" : "Warnungen"}</span>` : "", infos.length ? `<span class="ps info">${infos.length} Info</span>` : ""].filter(Boolean).join("");
     const probTone = nOpenOff || nOpenCrit ? "crit" : nOpenWarn ? "warn" : "ok";
     const probTable = () => `<div class="dash-scroll" tabindex="0" data-fk="problems" role="region" aria-label="Offene Probleme"><table class="dash-tab">${HEAD(PCOLS)}${groups.map(([word, dot, l]) =>
       `<tbody>${only ? "" : `<tr class="ds-group"><th colspan="6" scope="rowgroup"><span class="sdot ${dot}" aria-hidden="true"></span>${word} <span class="muted">${l.length}</span></th></tr>`}${l.map((p) => line(p, false)).join("")}</tbody>`).join("")}</table></div>`;
@@ -1321,8 +1326,8 @@ PAGES["/"] = async (el, token) => {
     const probPanel = `<section class="panel flush dash-prob ${probTone}" aria-label="Offene Probleme"><div class="panel-head"><div class="panel-title">${{ offline: "Geräte offline", warn: "Warnungen", crit: "Kritisch" }[only] || "Offene Probleme"}
         ${only || !probSum ? `<span class="muted small">${lines.length || (only ? acked.length : 0)}</span>` : `<span class="ps-row">${probSum}</span>`}</div>
         ${only ? `<button class="btn gray sm" type="button" data-only="">${icon("x")} Filter aufheben</button>` : `<a class="btn gray sm" href="/alerts" data-go>Alle Alarme</a>`}</div>
-        ${lines.length ? probTable()
-    : only ? "" : `<div class="dash-ok">${icon("check")}<b>Alles in Ordnung</b><span>${acked.length ? "Es gibt keine offenen Probleme." : "Alle Geräte sind erreichbar, kein Dienst hat ein Problem."}</span></div>`}
+        ${lines.length || only ? "" : `<div class="dash-ok">${icon("check")}<b>Alles in Ordnung</b><span>${acked.length ? "Es gibt keine offenen Probleme." : "Alle Geräte sind erreichbar, kein Dienst hat ein Problem."}</span></div>`}
+        ${groups.length ? probTable() : ""}
         ${acked.length ? `<details class="dash-ackd" ${ackedOpen || (only && !lines.length) ? "open" : ""}><summary data-fk="acked">${icon("chevron-down", "sm")} Quittiert <span class="muted">${acked.length}</span></summary>${table(PCOLS, acked.map((p) => line(p, true)))}</details>` : ""}</section>`;
     const evList = recent.filter((ev) => evFilter === "all" || ["warning", "critical"].includes(ev.severity));
     const evPanel = `<div class="panel flush"><div class="panel-head"><div class="panel-title">Letzte 12 Stunden <span class="muted small">${evList.length}</span></div>
@@ -2348,7 +2353,7 @@ PAGES["/devices/:id"] = async (el, token) => {
     else if (st.error && dv.enabled !== false) notes += callout("red", "Nicht erreichbar", esc(st.error) + (st.last_ok ? ` · zuletzt erreichbar ${esc(fmtAgo(st.last_ok))} (${esc(fmtTime(st.last_ok, true))})` : ""));
     if (dv.no_alerts) notes += callout("", "Keine Alarme", "Für dieses Gerät gibt es keine Alarme und Benachrichtigungen – die Zustände werden nur angezeigt.");
     if (dv.test) notes += callout("", "Testsystem", "Ausfälle und Fehler dieses Geräts stehen im Bericht nur als Hinweis und senken die Verfügbarkeit nicht." + (can("admin") ? " Unter „Bearbeiten“ änderst du das." : ""));
-    // problems that live on other pages (system logs, updates, backups) do not show below; the
+    // problems that live on other pages (system logs, backups) do not show below; the
     // dashboard links the device, so its page says where they are
     const srcDevs = [[dv, data.status], ...(data.attached || []).filter((a) => a && a.device && a.device.enabled !== false).map((a) => [a.device, a.status])];
     const elsewhere = srcDevs.flatMap(([d, s]) => (projectStatus(s || {}, d.rules, d.type).checks || [])
@@ -2879,6 +2884,22 @@ function setRemovable(list, key, mode, detected) {
   const rest = (list || []).filter((r) => r.match !== key);
   return !mode || absentMode(rest, key, detected) === mode ? rest : [...rest, { match: key, absent: mode }];
 }
+// ---------- updates to install: information or warning ----------
+// It is a threshold of updates.pending: warn from 1, or switched off (disabled) for a mere information.
+const UPD_PENDING = "updates.pending";
+// pendingMode: "info", "warn" or "own" for any other threshold (e.g. warn from 5).
+const pendingMode = (t) => !t || t.disabled ? "info" : t.warn === 1 && !isNum(t.crit) && !t.below && !(t.count > 1) ? "warn" : "own";
+const PENDING_WORD = { info: "Info", warn: "Warnung", own: "Eigener Schwellwert" };
+// setPending sets it for one metric in a list of thresholds; "" drops it (the next list decides).
+function setPending(list, metric, mode) {
+  const rest = (list || []).filter((t) => t.metric !== metric);
+  return !mode ? rest : [...rest, mode === "warn" ? { metric, warn: 1 } : { metric, disabled: true }];
+}
+const pendingModes = (def) => [
+  ["", `Wie eingestellt (${PENDING_WORD[def]})`, "sparkles", "Wie bei „Updates“ für alle Geräte oder im Profil festgelegt"],
+  ["info", "Nur Info", "info", "Offene Updates werden angezeigt, lösen aber keinen Alarm aus"],
+  ["warn", "Warnung", "warn", "Schon ein offenes Update löst einen Alarm aus"],
+];
 const ABSENT_MODES = [
   ["", "Fest eingebaut", "disk", "Fehlt der Datenträger, meldet die Dienste-Inventur ihn als verschwunden"],
   ["ok", "Wechseldatenträger", "usb", "Nicht angesteckt ist normal: kein Alarm"],
@@ -2942,14 +2963,14 @@ function applyGroupMode(rules, plan, mode) {
 }
 // projectStatus applies the device's current rules to a status computed with older ones (the
 // server applies new rules with the next poll or report), so a change shows at once.
-// separateCheck: updates and system log rules have their own pages (Updates, Systemprotokolle);
-// they alert, but neither show on the device page nor colour the device (as model.SeparateCheck).
+// separateCheck: updates, system log rules and backups have their own pages (model.SeparateCheck).
 const backupCheck = (k) => k === "pve:backup" || String(k).startsWith("pve:bak:") || String(k).startsWith("veeam:") || String(k).startsWith("pbs:");
-const separateCheck = (k) => k === "updates" || k === "eventlog" || String(k).startsWith("pve:updates:") || String(k).startsWith("ev:") || backupCheck(k);
+const updateCheck = (k) => k === "updates" || String(k).startsWith("pve:updates:");
+const separateCheck = (k) => updateCheck(k) || k === "eventlog" || String(k).startsWith("ev:") || backupCheck(k);
 // ownCheck: whether a check belongs to a device of type typ (shown on its page, counted, colouring
-// it) – separate checks do not, except the backups of a backup server, which are all it has
-// (model.OwnCheck).
-const ownCheck = (typ, k) => !separateCheck(k) || (BAK_SERVER_TYPES.includes(typ) && backupCheck(k));
+// it) – separate checks do not, except updates and the backups of a backup server, which are all it
+// has (model.OwnCheck).
+const ownCheck = (typ, k) => !separateCheck(k) || updateCheck(k) || (BAK_SERVER_TYPES.includes(typ) && backupCheck(k));
 // deviceView drops the checks of other pages from a (projected) status for the device page.
 const deviceView = (st, typ) => ({ ...st, checks: (st.checks || []).filter((c) => ownCheck(typ, c.key)), hidden: (st.hidden || []).filter((h) => ownCheck(typ, h.key)) });
 
@@ -2975,7 +2996,7 @@ function projectStatus(st, rules, typ) {
   }
   for (const h of out.hidden) h.pending = ruleMode(rules, h.key) !== "off"; // shown again with the next poll
   if (changed) {
-    const known = out.checks.filter((c) => c.state !== "unknown" && ownCheck(typ, c.key)).map((c) => (c.acked ? { ...c, state: "ok" } : c));
+    const known = out.checks.filter((c) => c.state !== "unknown" && ownCheck(typ, c.key)).map((c) => (c.acked || c.state === "info" ? { ...c, state: "ok" } : c));
     out.state = known.length ? known.reduce((a, c) => (RANK[c.state] > RANK[a] ? c.state : a), "ok") : out.checks.length ? "unknown" : st.state;
   }
   return out;
@@ -3744,7 +3765,7 @@ function svcSummary(c) {
     if (fa.Alias) parts.push(fa.Alias);
     if (has("poe.port") && v("poe.port") > 0) parts.push(`PoE ${fmtVal(v("poe.port"), "W")}`);
     if (fa.Nachbar) parts.push(`Nachbar ${fa.Nachbar}${fa["Nachbar-Port"] ? ` (${fa["Nachbar-Port"]})` : ""}`);
-  } else if (/^pve:(disk|zfs|repl|ha|ceph|cert):/.test(k + ":")) {
+  } else if (updateCheck(k) || /^pve:(disk|zfs|repl|ha|ceph|cert):/.test(k + ":")) {
     // the collector's message already lists the values ("SMART PASSED · 36 °C · Verschleiß 3 % · …")
     parts.push(...String(c.msg || "").split(" · ").filter(Boolean));
   } else if (k.startsWith("pve:node:")) {
@@ -5335,10 +5356,22 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     } finally { busy--; }
   }, "Gespeichert.");
 
+  // savePending changes how updates to install are reported the same way
+  const savePending = (btn, metric, mode) => run(btn, async () => {
+    busy++;
+    try {
+      const cur = (await GET(`/api/devices/${enc(id)}`)).device;
+      cur.thresholds = setPending(cur.thresholds, metric, mode);
+      const r = await PUT(`/api/devices/${enc(id)}`, cur);
+      data.device.thresholds = r && Array.isArray(r.thresholds) ? r.thresholds : cur.thresholds;
+      await reload();
+    } finally { busy--; }
+  }, "Gespeichert – gilt ab der nächsten Abfrage.");
+
   const drawHead = () => {
     const dv = data.device, par = data.parent || null, { c, hidden, name: hName, group: hGroup, pending } = check();
     const name = (c && c.name) || hName || alertName || key;
-    // checks with their own page (updates, system logs, backups) lead back there
+    // checks with their own page (system logs, backups) lead back there
     const own = ownCheck(dv.type, key) ? "" : sectionHref(key);
     const back = own ? [own, SECTION_NAMES[own]]
       : par ? [`/devices/${enc(par.id)}`, par.name] : [`/devices/${enc(dv.id)}`, dv.name];
@@ -5356,6 +5389,13 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     const crit = !dv.test && (key === REACH_KEY || (impM ? impM === "high" : impDef));
     const impL = crit ? "Betriebskritisch" : dv.test || impM === "low" ? "Testsystem" : "Nicht betriebskritisch";
     const impB = c && key !== REACH_KEY ? `<button class="btn gray" type="button" data-ck-impact data-fk="impact" aria-haspopup="menu" aria-expanded="false" title="${esc(crit ? IMPACT_SUB.high : IMPACT_SUB.low)}" aria-label="Für Berichte: ${esc(impL)}${impM ? "" : " (Vorgabe)"} – ändern">${icon(crit ? "warn" : "info")} ${esc(impL)}</button>` : "";
+    // updates to install: information or warning
+    const pm = c && updateCheck(key) && settings ? (c.metrics || []).find((x) => x.n === UPD_PENDING) : null;
+    const pMetric = pm ? UPD_PENDING + (pm.i ? `:${pm.i}` : "") : "", pOwn = pm ? (dv.thresholds || []).find((t) => t.metric === pMetric) : null;
+    const pEff = (list) => { const e = effThreshold(list, settings, UPD_PENDING, pm.i || "", profileOf(settings, dv)); return pendingMode(e && e.t); };
+    const pNow = pm ? pEff(dv.thresholds) : "";
+    const updB = (pm ? `<button class="btn gray" type="button" data-ck-pending data-fk="pending" aria-haspopup="menu" aria-expanded="false" aria-label="Offene Updates: ${esc(PENDING_WORD[pNow])} – ändern">${icon(pNow === "info" ? "info" : "warn")} Offene Updates: ${esc(PENDING_WORD[pNow])}</button>` : "") +
+      (updateCheck(key) ? `<a class="btn gray" href="/updates" data-go>${icon(SECTION_ICONS["/updates"])} Zu Updates</a>` : "");
     const pillH = c ? ckPill(c) : hidden ? pill("Ausgeblendet") : pill("Nicht vorhanden");
     // the open alert of this check: "Quittieren" stops reminders until it gets worse
     const alert = (data.alerts || []).find((a) => !a.ended && a.check_key === key && a.device_id === id);
@@ -5378,7 +5418,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     }
     const ae = document.activeElement, fk = ae && head.contains(ae) ? ae.getAttribute("data-fk") : null;
     head.innerHTML = pageHead(`${esc(name)} ${pillH}`, sub,
-      `${ackB}${remB}${impB}${modeB}${pollBtn(dv)}`, back) + top;
+      `${ackB}${updB}${remB}${impB}${modeB}${pollBtn(dv)}`, back) + top;
     if (fk) { const n = qs(`[data-fk="${CSS.escape(fk)}"]`, head); if (n) n.focus({ preventScroll: true }); }
     bindPoll(head);
     const mb = qs("[data-ck-mode]", head);
@@ -5389,6 +5429,14 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     };
     const ub = qs("[data-unhide]", head);
     if (ub) ub.onclick = () => saveRules(ub, (rs) => setExactRule(rs, key, "alert"));
+    const pb = qs("[data-ck-pending]", head);
+    if (pb) pb.onclick = () => {
+      const def = pEff((dv.thresholds || []).filter((t) => t !== pOwn));
+      modeMenu(pb, { title: "Offene Updates", current: pOwn ? pendingMode(pOwn) : "", options: pendingModes(def),
+        hint: pNow === "own" ? "Zurzeit gilt ein eigener Schwellwert für „Ausstehende Updates“." : (c.metrics || []).some((x) => x.n === "updates.security") ? "Sicherheitsupdates warnen unabhängig davon."
+          : "Dieses Gerät meldet nicht, ob ein Update eine Sicherheitslücke schließt.",
+        onPick: (mo) => savePending(pb, pMetric, mo) });
+    };
     const rb = qs("[data-ck-removable]", head);
     if (rb) rb.onclick = () => {
       const list = data.device.removable || [], r = ruleFor(list, key);
@@ -5540,7 +5588,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
   };
 
   drawHead(); drawFacts(); drawThr();
-  GET("/api/settings").then((r) => { settings = r; }, () => { settings = null; }).then(() => { if (alive()) drawThr(); });
+  GET("/api/settings").then((r) => { settings = r; }, () => { settings = null; }).then(() => { if (alive()) { drawHead(); drawThr(); } });
   loadHist().catch((e) => { if (alive()) hist.innerHTML = callout("red", "Die Alarme konnten nicht geladen werden", esc(e.message)); });
   onResize = () => { if (alive()) drawCharts(); };
   await loadCharts();
@@ -5879,15 +5927,25 @@ PAGES["/agents"] = async (el, token) => {
 const UPD_SOURCES = [["windows", "Windows", "Alle Windows-Rechner mit Agent."],
   ["linux", "Linux", "Alle Linux-Rechner mit Agent, auch Proxmox-Hosts mit Agent."],
   ["proxmox", "Proxmox-Knoten", "Über die Proxmox-API."]];
-function updateSourcesDialog(cur, done) {
+// set: the settings; next to the sources it chooses whether updates to install are an information or a warning.
+function updateSourcesDialog(set, done) {
+  const cur = set.updates || {}, below = findThr(belowGlobal(set), UPD_PENDING), thr = findThr(set.thresholds, UPD_PENDING) || below, mode = pendingMode(thr);
   return formDialog({
-    title: "Welche Updates überwachen?", ic: "shield", button: "Speichern", cls: "",
+    title: "Updates überwachen", ic: "shield", button: "Speichern", cls: "",
     text: "Kümmert sich ein Patch-Management um die Updates, schalte sie hier aus. Dann gibt es dafür keine Anzeige und keine Alarme mehr – auch nicht für einen ausstehenden Neustart nach Updates.",
-    fields: UPD_SOURCES.map(([k, l, h]) => ({ name: k, label: l, type: "checkbox", value: cur[k], hint: h, wide: true })),
+    fields: [...UPD_SOURCES.map(([k, l, h]) => ({ name: k, label: l, type: "checkbox", value: cur[k], hint: h, wide: true })),
+      { name: "pending", label: "Offene Updates melden als", type: "select", value: mode, wide: true,
+        options: [["info", "Info – anzeigen, ohne Alarm"], ["warn", "Warnung – Alarm schon ab einem offenen Update"], ...(mode === "own" ? [["own", `Eigener Schwellwert – ${thrText(thr)}`]] : [])],
+        hint: "Gilt für alle Geräte, auch für Firewalls. Für ein einzelnes Gerät stellst du es auf der Seite seines Update-Checks um. Gemeldete Sicherheitsupdates, ein nötiger Neustart und fehlgeschlagene Updates warnen immer." }],
     submit: async (v) => {
-      const r = await PUT("/api/settings", { updates: Object.fromEntries(UPD_SOURCES.map(([k]) => [k, !!v[k]])) });
+      const body = { updates: Object.fromEntries(UPD_SOURCES.map(([k]) => [k, !!v[k]])) };
+      if (v.pending !== mode) {
+        const list = (await GET("/api/settings")).thresholds; // the current ones: they may have changed since the page was opened
+        body.thresholds = setPending(list, UPD_PENDING, v.pending === "info" && pendingMode(below) === "info" ? "" : v.pending);
+      }
+      const r = await PUT("/api/settings", body);
       const back = UPD_SOURCES.some(([k]) => r.updates[k] && !cur[k]);
-      toast(back ? "Gespeichert – eingeschaltete Systeme erscheinen mit ihrer nächsten Meldung." : "Gespeichert.");
+      toast(back ? "Gespeichert – eingeschaltete Systeme erscheinen mit ihrer nächsten Meldung." : body.thresholds ? "Gespeichert – gilt ab der nächsten Abfrage." : "Gespeichert.");
       done();
     },
   });
@@ -5896,6 +5954,8 @@ function updateSourcesDialog(cur, done) {
 PAGES["/updates"] = async (el, token) => {
   const UF_KEY = "pk95mon-upd-filter";
   let filter = ["open", "all"].includes(lsGet(UF_KEY)) ? lsGet(UF_KEY) : "todo";
+  const want = location.hash.slice(1); // a link names the filter that lists what was clicked
+  if (["todo", "open", "all"].includes(want)) filter = want;
   const [data, set] = await Promise.all([GET("/api/updates"), GET("/api/settings")]);
   if (token !== pageToken) return;
   const rows = data.rows || [], watch = set.updates || {};
@@ -5928,7 +5988,7 @@ PAGES["/updates"] = async (el, token) => {
     bindRowLinks(qs("[data-ulist]", el));
     qsa("[data-uf]", el).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.uf === filter)));
   };
-  el.innerHTML = pageHead("Updates", "Update-Stand aller Windows- und Linux-Server und Proxmox-Knoten.", `<button class="btn gray" type="button" data-upd-set>${icon("cog")} Überwachung einstellen</button>`) +
+  el.innerHTML = pageHead("Updates", "Update-Stand aller Windows- und Linux-Server, Proxmox-Knoten und Firewalls.", `<button class="btn gray" type="button" data-upd-set>${icon("cog")} Überwachung einstellen</button>`) +
     (off.length && rows.length ? `<p class="muted small upd-off">Nicht überwacht: ${esc(offText)}.</p>` : "") +
     (!rows.length && allOff ? `<div data-ulist></div>` : `<div class="rp-stats">
       ${stat("Sicherheitsupdates offen", sec, `von ${rows.length} Systemen`, sec ? "rp-warn" : "rp-ok")}
@@ -5938,8 +5998,8 @@ PAGES["/updates"] = async (el, token) => {
     </div>
     <div class="rp-bar"><div class="seg" role="group" aria-label="Filter"><button type="button" data-uf="todo">Handlungsbedarf <span class="seg-n">${count(todo)}</span></button><button type="button" data-uf="open">Offene Updates <span class="seg-n">${count(open)}</span></button><button type="button" data-uf="all">Alle <span class="seg-n">${rows.length}</span></button></div></div>
     <div data-ulist></div>`);
-  qs("[data-upd-set]", el).onclick = () => updateSourcesDialog(watch, () => { if (token === pageToken) render(); });
-  qsa("[data-uf]", el).forEach((b) => b.onclick = () => { filter = b.dataset.uf; lsSet(UF_KEY, filter); draw(); });
+  qs("[data-upd-set]", el).onclick = () => updateSourcesDialog(set, () => { if (token === pageToken) render(); });
+  qsa("[data-uf]", el).forEach((b) => b.onclick = () => { filter = b.dataset.uf; lsSet(UF_KEY, filter); history.replaceState({}, "", "/updates"); draw(); });
   draw();
 };
 
@@ -6405,7 +6465,7 @@ const TEXT_ALIGNS = [["left", "Links"], ["center", "Mittig"], ["right", "Rechts"
 // what can be switched on and off in a tile: name, label, whether a new tile has it
 const TILE_SHOW = {
   clock: [["seconds", "Sekunden", 1], ["date", "Wochentag und Datum", 1], ["live", "Anzeigen, ob das Dashboard live ist", 1]],
-  problems: [["offline", "Nicht erreichbare Geräte", 1], ["crit", "Kritisch", 1], ["warn", "Warnungen", 1], ["acked", "Auch quittierte, am Ende der Liste"]],
+  problems: [["offline", "Nicht erreichbare Geräte", 1], ["crit", "Kritisch", 1], ["warn", "Warnungen und offene Updates (Info)", 1], ["acked", "Auch quittierte, am Ende der Liste"]],
   status: [["online", "Geräte online", 1], ["offline", "Geräte offline", 1], ["ok", "Dienste OK", 1], ["warn", "Warnungen", 1], ["crit", "Kritisch", 1]],
   outlook: [["backups", "Sicherungen", 1], ["storage", "Speicher, der voll wird", 1], ["expiry", "Ablaufdaten (Zertifikate, Domains, Lizenzen)", 1], ["updates", "Updates", 1]],
   events: [["info", "Auch Hinweise und „Wieder OK“, nicht nur Warnungen und Fehler", 1]],
@@ -6468,9 +6528,9 @@ function tileClasses(t, d, items) {
 
 function tileSub(t, d) {
   if (t.kind === "problems" && d) {
-    const open = (d.problems || []).filter((p) => !p.acked), n = (f) => open.filter(f).length, off = n((p) => p.key === "reach"), crit = n((p) => p.key !== "reach" && p.state === "crit"), warn = open.length - off - crit;
+    const open = (d.problems || []).filter((p) => !p.acked), n = (f) => open.filter(f).length, off = n((p) => p.key === "reach"), crit = n((p) => p.key !== "reach" && p.state === "crit"), info = n((p) => p.state === "info"), warn = open.length - off - crit - info;
     if (d.total > (d.problems || []).length) return `${d.problems.length} von ${d.total}`;
-    return [off && `${off} offline`, crit && `${crit} kritisch`, warn && plural(warn, "Warnung", "Warnungen")].filter(Boolean).join(" · ");
+    return [off && `${off} offline`, crit && `${crit} kritisch`, warn && plural(warn, "Warnung", "Warnungen"), info && `${info} Info`].filter(Boolean).join(" · ");
   }
   if (!isChart(t)) return "";
   const parts = [];
@@ -6582,7 +6642,7 @@ function drawInfo(box, t, d, H, free) {
   const ackBtn = (p) => { const a = alertOf.get(`${p.device_id}|${p.key}`), what = `${p.device} · ${p.key === "reach" ? "Erreichbarkeit" : p.name}`; return a && !a.acked_by ? `<button class="ib sm-ib" type="button" title="Quittieren" aria-label="${esc(what)} quittieren" data-ack="${esc(a.id)}" data-ack-label="${esc(what)}">${icon("check")}</button>` : ""; };
   const row = (tone, st, href, dev, name, msg, when, title, btn = "") => `<div class="tv-line ${tone}"><span class="tl-st">${st}</span><b class="tl-dev">${esc(dev)}</b><a class="tl-name" href="${esc(href)}" data-go title="${esc(msg)}">${esc(name)}</a><span class="tl-msg">${esc(msg)}</span><span class="tl-when" title="${esc(title)}">${esc(when)}</span>${ack ? `<span class="tl-act">${btn}</span>` : ""}</div>`;
   const rows = t.kind === "problems"
-    ? (d.problems || []).map((p) => { const off = p.key === "reach"; return row(p.acked ? "done" : p.state === "crit" ? "crit" : "warn", p.acked ? pill("Quittiert", "green") : off ? pill("Offline", "rose") : sevPill(p.state), off ? `/devices/${enc(p.device_id)}` : checkPath(p.device_id, p.key), p.device, off ? "Gerät nicht erreichbar" : p.name, p.message || "", fmtSince(p.since), "Seit " + fmtTime(p.since, true), ackBtn(p)); })
+    ? (d.problems || []).map((p) => { const off = p.key === "reach"; return row(p.acked ? "done" : p.state, p.acked ? pill("Quittiert", "green") : off ? pill("Offline", "rose") : sevPill(p.state), problemHref(p), p.device, off ? "Gerät nicht erreichbar" : p.name, p.message || "", fmtSince(p.since), "Seit " + fmtTime(p.since, true), ackBtn(p)); })
     : (d.events || []).map((ev) => { const x = eventParts(ev); return row("", x.st, "/events", ev.source, x.title, ev.body || "", fmtAgo(ev.ts), fmtTime(ev.ts, true)); });
   if (!rows.length) {
     box.innerHTML = t.kind === "problems" ? `<div class="dash-ok">${icon("check")}<b>Alles in Ordnung</b><span>Es gibt keine offenen Probleme.</span></div>` : `<div class="tile-empty"><span>In den letzten 12 Stunden ist nichts passiert.</span></div>`;

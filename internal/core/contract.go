@@ -102,7 +102,7 @@ type UpdateSettings struct {
 // only update checks of the operating system can be switched off here, not firmware.
 func (u UpdateSettings) watches(typ, os, key string) bool {
 	switch {
-	case !isUpdateCheck(key):
+	case !model.UpdateCheck(key):
 	case typ == model.TypeProxmox:
 		return u.Proxmox
 	case typ == model.TypeAgent && os == "windows":
@@ -191,6 +191,7 @@ type CheckCounts struct {
 	Crit    int `json:"crit"`
 	Unknown int `json:"unknown"`
 	Acked   int `json:"acked,omitempty"` // acknowledged problems (counted as OK)
+	Info    int `json:"info,omitempty"`  // with a mere information (counted as OK)
 }
 
 // DeviceRow is one device in lists (overview, devices, agents). See DESIGN.md.
@@ -239,6 +240,7 @@ type Overview struct {
 	Totals   Totals        `json:"totals"`
 	Offline  []DashCheck   `json:"offline"`  // unreachable devices (not in maintenance)
 	Problems []DashCheck   `json:"problems"` // checks with warn or crit
+	Infos    []DashCheck   `json:"infos"`    // checks with info: updates to install
 	Devices  []DeviceRow   `json:"devices"`
 	Alerts   []model.Alert `json:"alerts"`
 	Events   []store.Event `json:"events"` // the last 10

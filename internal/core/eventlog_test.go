@@ -182,8 +182,8 @@ func TestEventChecksNotDiscovered(t *testing.T) {
 	}
 }
 
-// Updates and event rules are separate: they alert, but neither colour the device nor count
-// with its checks or in the availability report.
+// Event rules are separate: they alert, but neither colour the device nor count with its checks.
+// Updates are a service of the device like any other. The availability report has neither.
 func TestSeparateChecks(t *testing.T) {
 	e := newEnv(t, Options{})
 	win := e.agentDevice(t, "win", nil)
@@ -194,13 +194,13 @@ func TestSeparateChecks(t *testing.T) {
 	e.winReport(t, win, upd, ev, cpu)
 	e.wait()
 	st := e.c.Status(win)
-	if st.State != model.StateOK || st.Message != "" {
+	if st.State != model.StateWarn || st.Message != "Updates: Neustart erforderlich" {
 		t.Fatalf("device: %s %q", st.State, st.Message)
 	}
 	if got := activeKeys(e); !slices.Contains(got, "updates") || !slices.Contains(got, "ev:disk") {
 		t.Fatalf("alerts: %v", got)
 	}
-	if r, _ := rowOf(e.c.Rows(), win); r.Checks.Warn+r.Checks.Crit != 0 || r.Checks.OK != 3 { // cpu, reach, inventory
+	if r, _ := rowOf(e.c.Rows(), win); r.Checks.Warn != 1 || r.Checks.Crit != 0 || r.Checks.OK != 3 { // cpu, reach, inventory
 		t.Fatalf("counts: %+v", r.Checks)
 	}
 	e.clk.t = e.clk.t.Add(time.Hour)

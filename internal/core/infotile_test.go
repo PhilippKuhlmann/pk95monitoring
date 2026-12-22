@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -92,5 +93,45 @@ func TestInfoTiles(t *testing.T) {
 	}
 	if data, err := e.c.BoardData(saved.ID); err != nil || len(data) != 2 {
 		t.Errorf("data %v %v", data, err)
+	}
+}
+
+// Updates to install are no problem, but the overview and its tile list them after the problems;
+// those shown only (quiet) and those of a device in maintenance are left out.
+func TestInfosOnOverview(t *testing.T) {
+	e := newEnv(t, Options{})
+	upd := model.Check{Key: "updates", Name: "Updates", Group: "Updates", State: model.StateOK, Message: "3 Updates verfügbar",
+		Metrics: []model.Metric{{Name: "updates.pending", Value: 3}}}
+	b, a := e.agentDevice(t, "beta", nil), e.agentDevice(t, "alpha", nil)
+	quiet := e.agentDevice(t, "gamma", func(d *model.Device) { d.Rules = []model.CheckRule{{Match: "updates", Mode: model.ModeQuiet}} })
+	maint := e.agentDevice(t, "delta", func(d *model.Device) { d.Maintenance = &model.Maintenance{Until: e.clk.Now().Unix() + 3600} })
+	for _, id := range []string{b, a, quiet, maint} {
+		e.report(t, id, upd)
+	}
+	e.report(t, b, upd, model.Check{Key: "svc:x", Name: "Dienst x", State: model.StateWarn, Message: "steht"})
+	keys := func(list []DashCheck) (out string) {
+		for _, p := range list {
+			out += p.DeviceID + "/" + p.Key + "=" + p.State + " "
+		}
+		return out
+	}
+	ov, err := e.c.Overview(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := keys(ov.Infos); got != "alpha/updates=info beta/updates=info " || ov.Infos[0].Message != "3 Updates verfügbar" {
+		t.Errorf("infos: %+v", ov.Infos)
+	}
+	if got := keys(ov.Problems); got != "beta/svc:x=warn " {
+		t.Errorf("problems: %q", got)
+	}
+	if got := keys(e.tile(t, Tile{Kind: TileProblems, Show: []string{"warn"}}).Problems); got != "beta/svc:x=warn alpha/updates=info beta/updates=info " {
+		t.Errorf("tile: %q", got)
+	}
+	if got := keys(e.tile(t, Tile{Kind: TileProblems, Show: []string{"crit"}}).Problems); got != "" {
+		t.Errorf("tile with critical ones only: %q", got)
+	}
+	if s := e.tile(t, Tile{Kind: TileStatus, Show: []string{"warn"}}).Status; *s.Warn != 1 {
+		t.Errorf("counted as a warning: %d", *s.Warn)
 	}
 }

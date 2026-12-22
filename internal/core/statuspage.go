@@ -708,12 +708,13 @@ func (c *Core) componentNow(cp StatusComponent, ms []member, now int64) PublicCo
 				continue
 			}
 		}
-		switch rt.st.State {
+		state, from := customerState(m.d.Type, rt.st)
+		switch state {
 		case model.StateCrit:
 			known++
 			if cp.Mode == StatusAll || !m.reach {
 				down++
-				earliest(rt.st.Since)
+				earliest(from)
 			} else {
 				okN++ // a problem that is no outage
 			}
@@ -721,7 +722,7 @@ func (c *Core) componentNow(cp StatusComponent, ms []member, now int64) PublicCo
 			known++
 			if cp.Mode == StatusAll {
 				limited++
-				earliest(rt.st.Since)
+				earliest(from)
 			} else {
 				okN++
 			}
@@ -745,6 +746,27 @@ func (c *Core) componentNow(cp StatusComponent, ms []member, now int64) PublicCo
 		pc.State, pc.Text = PubUnknown, "Keine aktuellen Daten"
 	}
 	return pc
+}
+
+// customerState is the state of a device on a status page and since when. Updates to install do not
+// count: they limit nobody, and that a system lacks some is nothing to publish.
+func customerState(typ string, st model.DeviceStatus) (string, int64) {
+	isUpdate := func(cs model.CheckStatus) bool { return model.UpdateCheck(cs.Key) }
+	if !slices.ContainsFunc(st.Checks, func(cs model.CheckStatus) bool {
+		s := devStateOf(cs)
+		return isUpdate(cs) && (s == model.StateWarn || s == model.StateCrit)
+	}) {
+		return st.State, st.Since
+	}
+	checks := slices.DeleteFunc(slices.Clone(st.Checks), isUpdate)
+	state, _ := deviceState(typ, checks)
+	since := int64(0) // the device may be in this state longer, because of its updates
+	for _, cs := range checks {
+		if model.OwnCheck(typ, cs.Key) && devStateOf(cs) == state && cs.Since > 0 && (since == 0 || cs.Since < since) {
+			since = cs.Since
+		}
+	}
+	return state, max(since, st.Since)
 }
 
 // componentHistory returns the history of a service in the bars between edges (days: calendar
@@ -796,8 +818,8 @@ func componentHistory(cp StatusComponent, ms []member, edges []time.Time, days b
 		if len(cp.Checks) == 0 {
 			fail := slices.Clone(reach)
 			for _, a := range m.alerts {
-				if a.CheckKey == reachKey || !model.OwnCheck(m.d.Type, a.CheckKey) {
-					continue // not part of the device's state either (updates, event logs, backups)
+				if a.CheckKey == reachKey || !model.OwnCheck(m.d.Type, a.CheckKey) || model.UpdateCheck(a.CheckKey) {
+					continue // not part of the state either (updates, event logs, backups), see customerState
 				}
 				crit, warn := rate(a)
 				if cp.Mode == StatusAll || !m.reach {

@@ -57,12 +57,12 @@ type DashCheck struct {
 
 // dashboard collects totals, offline devices and problem checks. Devices that are disabled
 // or in maintenance are counted but not listed; quiet and new checks are never problems.
+// infos are the checks with a mere information (updates to install), by device.
 // keep chooses the devices (nil = all); it is called with c.mu held.
-func (c *Core) dashboard(now int64, keep func(model.Device) bool) (Totals, []DashCheck, []DashCheck) {
+func (c *Core) dashboard(now int64, keep func(model.Device) bool) (t Totals, offline, problems, infos []DashCheck) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var t Totals
-	offline, problems := []DashCheck{}, []DashCheck{}
+	offline, problems, infos = []DashCheck{}, []DashCheck{}, []DashCheck{}
 	for _, d := range c.devices {
 		if keep != nil && !keep(d) {
 			continue
@@ -149,8 +149,11 @@ func (c *Core) dashboard(now int64, keep func(model.Device) bool) (Totals, []Das
 			default:
 				t.ChecksUnknown++
 			}
-			if bad(cs) {
+			switch {
+			case bad(cs):
 				problems = append(problems, line(cs))
+			case cs.State == model.StateInfo && !maint && cs.Mode == "":
+				infos = append(infos, line(cs))
 			}
 		}
 	}
@@ -188,7 +191,10 @@ func (c *Core) dashboard(now int64, keep func(model.Device) bool) (Totals, []Das
 		}
 		return strings.Compare(strings.ToLower(a.Device+" "+a.Name), strings.ToLower(b.Device+" "+b.Name))
 	})
-	return t, offline, problems
+	slices.SortFunc(infos, func(a, b DashCheck) int {
+		return strings.Compare(strings.ToLower(a.Device+" "+a.Name), strings.ToLower(b.Device+" "+b.Name))
+	})
+	return t, offline, problems, infos
 }
 
 func cmpInt(a, b int64) int {
