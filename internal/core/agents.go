@@ -433,7 +433,7 @@ func (c *Core) agentReply(d model.Device, rep model.AgentReport) model.AgentRepl
 	if !c.Settings().Agent.AutoUpdate || ver == "" || rep.Version == "" || rep.Version == ver {
 		return r
 	}
-	if NewerVersion(rep.Version, ver) {
+	if model.NewerVersion(rep.Version, ver) {
 		return r // after going back to an older server: agents refuse older versions
 	}
 	if bin, _, ok := c.Agents.Lookup(rep.OS, rep.Arch); ok {

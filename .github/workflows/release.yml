@@ -2,7 +2,8 @@
 # node --check, govulncheck, tests, agent cross-build, image build). On a tag v* it pushes the multi-arch
 # image ghcr.io/<owner>/pk95monitoring:<version>, :<major>.<minor> and :latest and creates a
 # GitHub release with the agent binaries (pk95agent-linux-amd64, pk95agent-linux-arm64,
-# pk95agent-windows-amd64.exe) and SHA256SUMS.
+# pk95agent-windows-amd64.exe) and SHA256SUMS. A tag with a suffix (v1.0.0-rc.1) becomes a pre-release:
+# only the image tag :1.0.0-rc.1, and no installation is offered it.
 name: release
 
 on:
@@ -58,6 +59,7 @@ jobs:
         id: meta
         with:
           images: ${{ steps.image.outputs.name }}
+          # a pre-release (v1.0.0-rc.1) gets only its own tag, neither :latest nor :<major>.<minor>
           flavor: latest=auto
           tags: |
             type=semver,pattern={{version}}
@@ -103,4 +105,7 @@ jobs:
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/agents/* --title "PK95 Monitoring $GITHUB_REF_NAME" --generate-notes
+        # Servers only look at the latest release, so a pre-release (v1.0.0-rc.1) is offered to nobody.
+        run: |
+          case "$GITHUB_REF_NAME" in *-*) set -- --prerelease ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/agents/* "$@" --title "PK95 Monitoring $GITHUB_REF_NAME" --generate-notes

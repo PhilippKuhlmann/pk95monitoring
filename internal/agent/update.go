@@ -12,8 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -79,7 +77,7 @@ func (u *Updater) Apply(ctx context.Context, upd model.AgentUpdate) error {
 	}
 	// A server restored from a backup must not take its agents back to versions with fixed
 	// security holes; going back on purpose is a new installation.
-	if olderVersion(upd.Version, u.Version) {
+	if model.NewerVersion(u.Version, upd.Version) {
 		if u.refused != upd.Version {
 			u.refused = upd.Version
 			u.log().Warn("server offers an older version, not installing it", "running", u.Version, "offered", upd.Version)
@@ -188,31 +186,6 @@ func runVersion(path, version string) error {
 		return fmt.Errorf("neues Programm startet nicht: %w", err)
 	}
 	return checkVersionOutput(out, version)
-}
-
-// olderVersion reports whether version a is older than b. Versions that are not numbers with
-// dots (a development build) are never older.
-func olderVersion(a, b string) bool {
-	pa, okA := versionNumbers(a)
-	pb, okB := versionNumbers(b)
-	return okA && okB && slices.Compare(pa[:], pb[:]) < 0
-}
-
-// versionNumbers splits "v1.2.3-rc1" into 1, 2, 3.
-func versionNumbers(v string) (out [3]int, ok bool) {
-	v, _, _ = strings.Cut(strings.TrimPrefix(strings.TrimSpace(v), "v"), "-")
-	parts := strings.Split(v, ".")
-	if len(parts) < 2 || len(parts) > 3 {
-		return out, false
-	}
-	for i, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
-			return out, false
-		}
-		out[i] = n
-	}
-	return out, true
 }
 
 // checkVersionOutput verifies the output of "pk95agent version" ("pk95agent <version>

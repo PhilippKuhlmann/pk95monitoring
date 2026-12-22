@@ -124,6 +124,7 @@ func TestUpdateRefusesOlderVersion(t *testing.T) {
 	}{
 		{"1.10.0", "1.9.9", false}, {"v0.20.0", "0.19.0", false}, {"1.2", "1.1.5", false},
 		{"1.9.9", "1.10.0", true}, {"dev", "1.0.0", true}, {"1.0.0", "abc1234", true}, {"1.0.0-rc1", "1.0.0", true},
+		{"1.0.0", "1.0.0-rc.1", false}, {"1.0.0-rc.2", "1.0.0-rc.1", false}, {"1.0.0-rc.2", "1.0.0-rc.10", true},
 	} {
 		c, hits := updateServer(t, "new")
 		exe := writeExe(t, "old")

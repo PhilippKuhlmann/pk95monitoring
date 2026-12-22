@@ -1452,6 +1452,8 @@ A container cannot replace itself, so installing goes through the host helper `d
   an update. A version is left to the user after 3 failed runs, at once when it did not start (code ≥ 3) or had no
   effect; the reason is `auto.note` and is sent once per version as a warning.
 - CI creates the GitHub release only after the image is on ghcr.io (`release` needs `image`).
+- Pre-releases (tag `v1.0.0-rc.1`): GitHub release marked as pre-release (never `releases/latest`), image only as
+  `:1.0.0-rc.1`. `model.NewerVersion` (server and agent) orders `rc.N` before the release; other suffixes are ignored.
 
 ## Backup and restore
 

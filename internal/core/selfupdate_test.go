@@ -13,17 +13,6 @@ import (
 	"time"
 )
 
-func TestNewerVersion(t *testing.T) {
-	for _, c := range []struct {
-		a, b string
-		want bool
-	}{{"0.19.0", "0.18.0", true}, {"v1.0", "0.99.9", true}, {"0.18.0", "0.18.0", false}, {"0.9.0", "0.18.0", false}, {"0.19.0", "dev", false}} {
-		if got := NewerVersion(c.a, c.b); got != c.want {
-			t.Errorf("%s > %s = %v", c.a, c.b, got)
-		}
-	}
-}
-
 func fakeGitHub(t *testing.T, tag string) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -103,6 +92,20 @@ func TestSelfUpdate(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(eventTitleList(t, e), "|"), "Version 1.3.0 verfügbar") {
 		t.Fatal("no 'available' event")
+	}
+}
+
+// A release candidate is offered its release, but no older version.
+func TestSelfUpdateReleaseCandidate(t *testing.T) {
+	for _, c := range []struct {
+		installed, latest string
+		want              bool
+	}{{"1.0.0-rc.1", "v1.0.0", true}, {"1.0.0-rc.1", "v0.69.1", false}, {"1.0.0", "v1.0.0", false}} {
+		e := newEnv(t, Options{DataDir: t.TempDir(), Version: c.installed})
+		fakeGitHub(t, c.latest)
+		if info, err := e.c.CheckUpdate(context.Background()); err != nil || info.Available != c.want {
+			t.Errorf("%s with %s published: available %v, %v", c.installed, c.latest, info.Available, err)
+		}
 	}
 }
 

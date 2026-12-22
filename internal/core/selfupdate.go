@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/netguard"
 )
 
@@ -125,40 +126,6 @@ func (c *Core) editUpdateState(edit func(st *updateState)) error {
 	return err
 }
 
-// NewerVersion reports whether version a ("0.19.0") is newer than b. Unparsable versions (a
-// development build) are never older.
-func NewerVersion(a, b string) bool {
-	pa, okA := parseVersion(a)
-	pb, okB := parseVersion(b)
-	if !okA || !okB {
-		return false
-	}
-	for i := range 3 {
-		if pa[i] != pb[i] {
-			return pa[i] > pb[i]
-		}
-	}
-	return false
-}
-
-func parseVersion(v string) ([3]int, bool) {
-	var out [3]int
-	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
-	v, _, _ = strings.Cut(v, "-")
-	parts := strings.Split(v, ".")
-	if len(parts) < 2 || len(parts) > 3 {
-		return out, false
-	}
-	for i, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
-			return out, false
-		}
-		out[i] = n
-	}
-	return out, true
-}
-
 // readHelper returns the helper's installation mode ("" = not installed) and its last status.
 func (c *Core) readHelper() (string, helperStatus, bool) {
 	dir := c.updateDir()
@@ -220,7 +187,7 @@ func (c *Core) Update() UpdateInfo {
 	st := c.updateState()
 	info := UpdateInfo{Current: c.Opt.Version, Latest: st.Latest, Tag: st.Tag, Notes: st.Notes, URL: st.URL, Published: st.Published,
 		Checked: st.Checked, Error: st.Error, AutoCheck: !st.AutoOff, Repo: UpdateRepo, Auto: c.autoUpdateInfo()}
-	info.Available = st.Latest != "" && NewerVersion(st.Latest, c.Opt.Version)
+	info.Available = st.Latest != "" && model.NewerVersion(st.Latest, c.Opt.Version)
 	mode, hs, ok := c.readHelper()
 	info.Helper, info.HelperMode, info.HelperOld = mode != "", mode, c.helperOld()
 	now := c.Now().Unix()
@@ -285,7 +252,7 @@ func (c *Core) CheckUpdate(ctx context.Context) (UpdateInfo, error) {
 			return
 		}
 		st.Tag, st.Latest, st.Notes, st.URL, st.Published = rel.Tag, rel.Latest, rel.Notes, rel.URL, rel.Published
-		if NewerVersion(st.Latest, c.Opt.Version) && st.Notified != st.Latest {
+		if model.NewerVersion(st.Latest, c.Opt.Version) && st.Notified != st.Latest {
 			st.Notified, fresh = st.Latest, true
 		}
 	})
@@ -330,7 +297,7 @@ func (c *Core) fetchRelease(ctx context.Context, st *updateState) error {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&rel); err != nil {
 		return errors.New("Antwort von GitHub nicht lesbar")
 	}
-	if _, ok := parseVersion(rel.Tag); !ok || rel.Draft || rel.Pre {
+	if _, ok := model.Version(rel.Tag); !ok || rel.Draft || rel.Pre {
 		return fmt.Errorf("ungewöhnliches Release %q", rel.Tag)
 	}
 	notes := []rune(strings.TrimSpace(rel.Body))

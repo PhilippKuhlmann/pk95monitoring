@@ -30,3 +30,6 @@ CI (`.github/workflows/release.yml`) prüft jeden Push und Pull Request: `make c
 einen Build des Images. Release: Tag `vX.Y.Z` pushen – dann schiebt der Workflow das Image
 `ghcr.io/<owner>/pk95monitoring` für amd64 und arm64 (Tags `X.Y.Z`, `X.Y` und `latest`) und hängt die
 Agent-Dateien mit `SHA256SUMS` an das GitHub-Release.
+
+Vorabversion: Tag mit Zusatz pushen, z. B. `v1.0.0-rc.1`. Das GitHub-Release ist dann als „Pre-release“ gekennzeichnet, und
+das Image bekommt nur den Tag `1.0.0-rc.1`. Keine Installation bekommt sie angeboten, auch nicht mit automatischen Updates.
