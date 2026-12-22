@@ -39,10 +39,11 @@ das Image bekommt nur den Tag `1.0.0-rc.1`. Keine Installation bekommt sie angeb
 ## Agents signieren
 
 Der Release-Workflow baut die Agents einmal, signiert sie (Ed25519, `cmd/pk95release`) und übernimmt dieselben Dateien ins Image und
-ins GitHub-Release. Solange kein Schlüssel eingerichtet ist, erscheinen Releases wie bisher unsigniert, mit einer Warnung im
+ins GitHub-Release. Der öffentliche Schlüssel steht in `internal/release/release.go` (`Keys`), der private im Secret
+`AGENT_SIGNING_KEY`. Ohne beide (z. B. in einem Fork mit leerem `Keys`) erscheinen Releases unsigniert, mit einer Warnung im
 Workflow, und die Agents prüfen nur die SHA-256-Prüfsumme des Servers.
 
-Einmalig einrichten:
+So wurde der Schlüssel eingerichtet, und so geht es für einen neuen:
 
 1. Schlüsselpaar erzeugen. Der private Schlüssel landet in der Datei, der öffentliche wird ausgegeben:
 

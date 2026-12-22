@@ -88,3 +88,13 @@ func TestUnreadableKey(t *testing.T) {
 		t.Error("accepted without a readable key")
 	}
 }
+
+// With an unreadable key in the code the agents would refuse every update.
+func TestBuiltInKeys(t *testing.T) {
+	if !Enabled() {
+		t.Fatal("no public key built in")
+	}
+	if got, want := len(publicKeys()), len(strings.Split(Keys, ",")); got != want {
+		t.Errorf("%d of %d built-in keys are readable", got, want)
+	}
+}

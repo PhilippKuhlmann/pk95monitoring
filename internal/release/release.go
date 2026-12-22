@@ -19,7 +19,7 @@ import (
 // Keys are the public keys agent releases are signed with (base64, separated by commas: an old
 // and a new one while the key changes). Empty: this build knows no key and checks only the
 // SHA-256 the server sends. A string, so that a build can set it (-ldflags -X).
-var Keys = ""
+var Keys = "q3UwbJAsvLuSZrJyh2I6yIs13MgAunIyrwl0vuSWdo4="
 
 const (
 	product      = "pk95monitoring-agent"
