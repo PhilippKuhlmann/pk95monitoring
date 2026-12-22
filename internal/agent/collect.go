@@ -312,15 +312,26 @@ func (c *Collector) diskChecks(ctx context.Context) []model.Check {
 		b, _ := os.ReadFile("/etc/fstab")
 		c.mounts.fstab = parseFstab(string(b))
 	}
+	return c.mountChecks(filterPartitions(parts, c.mounts.lostWrite), func(mount string) (*disk.UsageStat, error) {
+		return disk.UsageWithContext(ctx, mount)
+	})
+}
+
+// mountChecks builds the checks of the mounts. One that is still mounted but cannot be read any
+// more stays, as unreadable: left out, the server would close its alert just when the disk dies.
+func (c *Collector) mountChecks(parts []disk.PartitionStat, usage func(mount string) (*disk.UsageStat, error)) []model.Check {
 	var out []model.Check
-	for _, p := range filterPartitions(parts, c.mounts.lostWrite) {
-		u, err := disk.UsageWithContext(ctx, p.Mountpoint)
-		if err != nil || u.Total == 0 {
-			continue // CD drive without medium, stale network mount …
-		}
+	for _, p := range parts {
 		mount := p.Mountpoint
 		if runtime.GOOS == "windows" {
 			mount = winMount(mount)
+		}
+		u, err := usage(p.Mountpoint)
+		if err != nil || u.Total == 0 {
+			if ch, ok := c.disks.lost("disk:"+mount, err); ok {
+				out = append(out, ch)
+			}
+			continue // never readable: CD drive without medium, stale network mount …
 		}
 		out = append(out, diskCheck(p, u, mount, diskRemovable(p.Device, mount), c.mounts.lostWrite(p)))
 	}

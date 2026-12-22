@@ -19,7 +19,8 @@ const (
 
 // keepLost handles a check whose values could not be read (model.Check.Unreadable): for
 // lostGrace it keeps the values p had, so a single failed reading neither closes an alert nor
-// raises one; then it warns. A check that never had them stays as it is (unknown: a disk behind a RAID
+// raises one; then it warns, or stays critical if it was: a disk that failed and then falls
+// silent has not become better. A check that never had them stays as it is (unknown: a disk behind a RAID
 // controller). It returns the check and the time since which values are missing (0 = none).
 func (c *Core) keepLost(ch model.Check, p model.CheckStatus, now int64) (model.Check, int64) {
 	if !ch.Unreadable {
@@ -38,10 +39,17 @@ func (c *Core) keepLost(ch model.Check, p model.CheckStatus, now int64) (model.C
 		}
 		since = now
 	}
+	silent := ch.State == model.StateUnknown
+	if silent {
+		ch.State = model.StateOK
+		if p.Native == model.StateWarn || p.Native == model.StateCrit {
+			ch.State = p.Native
+		}
+	}
 	if now-since < lostGrace {
 		ch.Metrics = append(slices.Clip(ch.Metrics), missing...)
-		if ch.State == model.StateUnknown {
-			ch.State = model.StateOK
+		if silent && ch.State != model.StateOK && p.Message != "" {
+			ch.Message = p.Message
 		}
 		return ch, since
 	}

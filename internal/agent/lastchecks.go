@@ -51,6 +51,25 @@ func (l *lastChecks) update(checks []model.Check, err error, unread ...string) [
 	return out
 }
 
+// lost returns the check key as it was last reported, marked as not readable any more: the
+// server keeps its last values for a while and then warns. False for one never reported, and
+// for a removable medium, which the server handles as not attached.
+func (l *lastChecks) lost(key string, err error) (model.Check, bool) {
+	for _, c := range l.checks {
+		if c.Key != key || c.Removable {
+			continue
+		}
+		msg := "Derzeit nicht lesbar"
+		if err != nil {
+			msg = "Nicht lesbar: " + truncate(err.Error(), 200)
+		}
+		c = unknownCheck(c, msg)
+		c.Unreadable = true
+		return c, true
+	}
+	return model.Check{}, false
+}
+
 // unknownCheck is c without values: its last state is not known to be true any more.
 func unknownCheck(c model.Check, msg string) model.Check {
 	c.State, c.Message = model.StateUnknown, msg
