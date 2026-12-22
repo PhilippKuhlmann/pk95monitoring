@@ -1534,7 +1534,7 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   `demo` instead of a setup code. `fake/public.go` replays the past before the server listens: 30 days of history
   (`store.WriteHistory`, samples get sparser with age), ended problems, problems of different age (`problemAge`: the
   clock of the engine is set back for the first look at a device), an acknowledged alert, a finished network scan, the
-  new VM and the vanished container. Start: about 12 s on a laptop, 110 MiB.
+  new VM and the vanished container. `demoBackups` lists backups of the server itself (empty files, downloads are locked). Start: about 12 s on a laptop, 110 MiB.
 - Lock: `Server.ServeHTTP` asks `demoAllows` before any route; what is not in `demoOpen` (`internal/api/demo.go`) gets
   `403 {"error": "In der Demo nicht möglich."}`. Also locked are reading routes: API tokens, passkeys, accounts, `/agent/*`,
   `/api/v1/*`. `GET /api/agents` shows a placeholder for the enrollment key. The simulated agents call

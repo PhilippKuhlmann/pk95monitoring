@@ -4,7 +4,7 @@
 
 Nur lesender Zugriff für andere Programme und Push an eine zentrale Instanz.
 
-Für eine zentrale Übersicht über alle Kunden-Container: unter **Einstellungen → API-Token** ein Token erstellen
+Für eine zentrale Übersicht über alle Kunden-Container: unter **Einstellungen → Schnittstellen → API-Token** ein Token erstellen
 (wird nur einmal angezeigt, beginnt mit `pk95_`). Die API ist nur lesend:
 
 | Endpunkt | Inhalt |

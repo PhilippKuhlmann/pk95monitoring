@@ -4,6 +4,8 @@ import (
 	"context"
 	"log"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"sync/atomic"
@@ -11,6 +13,7 @@ import (
 
 	probing "github.com/prometheus-community/pro-bing"
 
+	"pk95monitoring/internal/backup"
 	"pk95monitoring/internal/core"
 	"pk95monitoring/internal/fake/fakepve"
 	"pk95monitoring/internal/model"
@@ -212,6 +215,39 @@ func replayPast(c *core.Core, agents []*simAgent, pve *fakepve.Server, now time.
 			look(d.ID, now)
 		}
 	}
+}
+
+// demoBackups fills the page of the server's own backups: a daily one for a week and one made by
+// hand. The files are empty (sparse), nobody can download or restore them in the public demo.
+func demoBackups(c *core.Core, now time.Time) error {
+	dir := backup.Dir(c.Opt.DataDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	last := time.Date(now.Year(), now.Month(), now.Day(), 3, 0, 2, 0, time.Local)
+	if last.After(now) {
+		last = last.AddDate(0, 0, -1)
+	}
+	add := func(t time.Time, kind string, size int64) error {
+		path := filepath.Join(dir, "pk95mon-"+t.Format("20060102-150405")+"-"+kind+".tar.gz")
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			return err
+		}
+		return os.Truncate(path, size)
+	}
+	for i := range 7 { // the database grows a little every day
+		if err := add(last.AddDate(0, 0, -i), backup.KindAuto, 22_800_000-int64(i)*310_000); err != nil {
+			return err
+		}
+	}
+	d := last.AddDate(0, 0, -9)
+	byHand := time.Date(d.Year(), d.Month(), d.Day(), 16, 42, 10, 0, time.Local)
+	if err := add(byHand, backup.KindManual, 19_700_000); err != nil {
+		return err
+	}
+	ts := last.Unix()
+	// core.keyServerBackupRun
+	return c.St.SetSetting("server_backup_run", map[string]int64{"planned": ts, "tried": ts, "ok": ts})
 }
 
 // demoAck acknowledges one problem, as an administrator would.
