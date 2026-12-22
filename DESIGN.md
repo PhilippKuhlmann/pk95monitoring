@@ -629,7 +629,8 @@ which joins several sources of one device. An attached device without a value us
 Setting `heartbeat` `{enabled, url, interval}` (1–60 min, default 1): a GET to an outside service, which raises the alarm when
 the calls stop. Sent only while the scheduler runs (last round ≤ 5 min ago) and a test write to the database works.
 Through `netguard`; a failed call is repeated after a minute, the second in a row is an event, the recovery too. The URL is
-a secret of its own (token in the path): events and logs name only scheme and host. Off in the public demo.
+a secret of its own (token in the path): events and logs name only scheme and host. Off in the public demo. Redirects are
+followed only on the same server or from http to https there (3 at most): the address carries a token.
 
 ## Delivery (`internal/notify`)
 
@@ -1502,16 +1503,23 @@ Einstellungen → Sicherung (`core/serverbackup.go`, `internal/backup`, `api/ser
 - **Plan:** setting `server_backup` `{enabled, time, keep}` (default on, 03:00, 7; also for existing installations), state
   `server_backup_run`, also kept in memory because the database may be what fails. `serverBackupTick` (30 s) runs it once
   per planned time and makes up for a missed one; not before the setup and not in the public demo. A failure is notified
-  once per planned time and tried again after an hour. Only `auto` files are pruned to `keep`, `restore` files to 3.
+  once per planned time and tried again after an hour. Only `auto` files are pruned to `keep`, `restore` files to 3: never
+  the one just made, and dates in the future (a clock that ran ahead) count as the oldest.
+- **After a rollback** the database keeps the newer schema. The manifest has the real one (`Store.Schema`), so an older
+  server refuses the file; an event tells it once per rollback (`server_backup_run.newer`).
 - **Encryption** (`crypt.go`, `.pk95backup`): `PK95BKP1`, PBKDF2-SHA256 iterations (uint32, 600 000), 16 bytes salt, then
   chunks of 64 KiB sealed with AES-256-GCM. Nonce = chunk number + flag of the last chunk, the header is additional data:
   reordered, changed or cut-off files fail. A backup leaves the server only this way.
 - **Restore:** `Stage` unpacks into `<data>/restore.tmp` and checks everything a start needs: known names only, not from
   a newer version, `quick_check`, migration to the current schema, at least one administrator. It ends all sessions and
-  drops undelivered notifications. Then the current state is backed up (without that no restore), and `Commit` renames the
+  drops undelivered notifications. Then the current state is backed up (without that no restore, `core.ErrStateNotSaved` with the
+  reason). Only a damaged database (`store.Damaged`) cannot be backed up and is the reason for the restore: `KeepDamaged`
+  copies its files as they are to `backups/damaged-<time>`, neither listed nor pruned. `Commit` renames the
   directory to `<data>/restore`. `api.Options.Restart` ends `app.run`, `app.Run` starts it again in the same process, and
   `Apply` moves the files before the database is opened. The old `-wal`/`-shm` go too: they would be replayed into the
-  new database. Interrupted, it continues at the next start. The certificate is replaced as a pair or not at all, and
+  new database. Interrupted, it continues at the next start; the staging directory
+  goes last, renamed to `restore.tmp` first. One without `restore.json` is the rest of a finished restore, unless it still has
+  a database: then the start fails and says what to do. The certificate is replaced as a pair or not at all, and
   never by an expired one.
 - **API:** `GET /api/serverbackup` → `{enabled, time, keep, next, last, error, running, files:[{name, kind, created, size}]}`;
   `PUT` the plan; `POST …/run`; `POST …/files/{name}/download {password, file_password}` (the encrypted file);

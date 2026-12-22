@@ -64,15 +64,17 @@ func (r *recorder) reset() {
 }
 
 type env struct {
-	c   *Core
-	st  *store.Store
-	clk *clock
-	rec *recorder
+	path string // database file
+	c    *Core
+	st   *store.Store
+	clk  *clock
+	rec  *recorder
 }
 
 func newEnv(t *testing.T, opt Options) *env {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "mon.db"))
+	path := filepath.Join(t.TempDir(), "mon.db")
+	st, err := store.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +95,7 @@ func newEnv(t *testing.T, opt Options) *env {
 	c.Now, c.Notify = clk.Now, rec.send
 	c.settings.Notify.HookEnabled, c.settings.Notify.HookURL = true, "http://127.0.0.1:1/hook"
 	c.settings.General.Instance = "Testkunde"
-	return &env{c: c, st: st, clk: clk, rec: rec}
+	return &env{path: path, c: c, st: st, clk: clk, rec: rec}
 }
 
 func (e *env) wait() { e.c.notifyWG.Wait() }

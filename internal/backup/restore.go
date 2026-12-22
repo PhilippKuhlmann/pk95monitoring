@@ -3,11 +3,13 @@ package backup
 import (
 	"archive/tar"
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log"
@@ -31,6 +33,8 @@ type Info struct {
 	Manifest
 	By   string `json:"by"`   // who asked for it
 	Cert bool   `json:"cert"` // with the certificate
+	// Damaged is the directory with the files of a damaged database that was replaced (KeepDamaged).
+	Damaged string `json:"damaged,omitempty"`
 }
 
 // Staged is an unpacked and checked backup that waits for Commit.
@@ -50,7 +54,7 @@ func (s *Staged) Commit(by string) error {
 		return err
 	}
 	tmp := stagingTmp(s.dataDir)
-	if err := os.WriteFile(filepath.Join(tmp, infoFile), b, 0o600); err != nil {
+	if err := writeFile(filepath.Join(tmp, infoFile), bytes.NewReader(b)); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(staging(s.dataDir)); err != nil {
@@ -143,8 +147,11 @@ func (s *Staged) unpack(ctx context.Context, dir string, r io.Reader, password s
 			if json.Unmarshal(b, &s.Manifest) != nil || s.Format < 1 {
 				return ErrDamaged
 			}
-			if s.Format > format || s.Schema > store.SchemaVersion() {
+			if s.Format > format {
 				return refuse("Die Sicherung stammt von der neueren Version %s. Bitte zuerst den Server aktualisieren.", s.Version)
+			}
+			if s.Schema > store.SchemaVersion() { // written by s.Version, but maybe after a rollback to it
+				return refuse("Die Datenbank in der Sicherung stammt von einer neueren Version als dieser Server. Bitte zuerst den Server aktualisieren.")
 			}
 			continue
 		case DBFile:
@@ -201,7 +208,7 @@ func archiveErr(err error) error {
 
 // Apply puts a committed restore in the place of the data. It runs before the database is
 // opened; nil without one. Interrupted, it goes on at the next start: the staging directory goes
-// last, and what is no longer in it has been moved.
+// last and in one step (finish), and what is no longer in it has been moved.
 func Apply(dataDir string) (*Info, error) {
 	Clean(dataDir)
 	dir := staging(dataDir)
@@ -212,6 +219,18 @@ func Apply(dataDir string) (*Info, error) {
 	}
 	info := &Info{}
 	b, err := os.ReadFile(filepath.Join(dir, infoFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(filepath.Join(dir, DBFile)); err == nil {
+			return nil, fmt.Errorf("%s has a database but no %s, so it is unclear what to restore; the current data is unchanged, delete this directory to start with it", dir, infoFile)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		// the rest of a finished restore
+		if err := finish(dataDir); err != nil {
+			log.Printf("restore: %v", err)
+		}
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +253,24 @@ func Apply(dataDir string) (*Info, error) {
 			info.Cert = false
 		}
 	}
-	return info, os.RemoveAll(dir)
+	return info, finish(dataDir)
+}
+
+// finish removes the staging directory. It gets the name first that Clean removes: a directory
+// deleted only in part would look like another restore. Without that the server must not start,
+// the next start would remove the write-ahead log of the running database.
+func finish(dataDir string) error {
+	tmp := stagingTmp(dataDir)
+	if err := os.RemoveAll(tmp); err != nil {
+		return err
+	}
+	if err := os.Rename(staging(dataDir), tmp); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(tmp); err != nil {
+		log.Printf("restore: %v", err) // Clean tries again
+	}
+	return nil
 }
 
 // applyCert replaces both files or none (they may be mounted read-only from the host).

@@ -283,7 +283,8 @@ Aufrufe aus, schlägt der Dienst dort Alarm:
 
 Stelle dort eine etwas längere Wartezeit ein als das Intervall hier, z. B. 5 Minuten bei einem Aufruf je Minute. Das
 Lebenszeichen geht nur hinaus, wenn die Abfragen laufen und die Datenbank beschreibbar ist. Es bleibt also auch aus, wenn
-die Platte voll ist. Der Dienst sollte nicht auf demselben Host oder im selben Netz laufen.
+die Platte voll ist. Trage die endgültige Adresse ein: Weiterleitungen auf einen anderen Server lehnt das Monitoring ab,
+damit der Schlüssel in der Adresse dort nicht ankommt. Der Dienst sollte nicht auf demselben Host oder im selben Netz laufen.
 
 ## Eigene Dashboards
 

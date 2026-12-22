@@ -117,3 +117,51 @@ func TestHeartbeatStops(t *testing.T) {
 		t.Errorf("database gone: %d calls, %+v", calls.Load(), e.c.Heartbeat())
 	}
 }
+
+// The token in the address stays with its server, and only its own answer counts.
+func TestHeartbeatRedirect(t *testing.T) {
+	var leaked atomic.Value
+	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		leaked.Store("called, referrer " + r.Referer())
+	}))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/away/geheim":
+			http.Redirect(w, r, other.URL+"/login?next=geheim", http.StatusFound)
+		case "/same/geheim":
+			http.Redirect(w, r, "/ok", http.StatusMovedPermanently)
+		case "/loop/geheim":
+			http.Redirect(w, r, "/loop/geheim", http.StatusFound)
+		}
+	}))
+	defer srv.Close()
+	if err := sendHeartbeat(context.Background(), srv.URL+"/same/geheim", "test"); err != nil {
+		t.Errorf("same server: %v", err)
+	}
+	for _, p := range []string{"/away/geheim", "/loop/geheim"} {
+		err := sendHeartbeat(context.Background(), srv.URL+p, "test")
+		if err == nil || strings.Contains(err.Error(), "geheim") || strings.Contains(err.Error(), "login") || !strings.Contains(err.Error(), "leitet weiter auf http://127.0.0.1:") {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+	if l := leaked.Load(); l != nil {
+		t.Errorf("other server %v", l)
+	}
+	for _, c := range []struct {
+		from, to string
+		follow   bool
+	}{
+		{"http://up.example/x", "https://up.example/x", true},
+		{"http://up.example:8080/x", "https://up.example/x", true},
+		{"https://up.example/x", "http://up.example/x", false},
+		{"https://up.example/x", "https://up.example:8443/x", false},
+		{"https://up.example/x", "https://login.example/x", false},
+	} {
+		from, _ := http.NewRequest("GET", c.from, nil)
+		to, _ := http.NewRequest("GET", c.to, nil)
+		if got := heartbeatRedirect(to, []*http.Request{from}) == nil; got != c.follow {
+			t.Errorf("%s to %s: followed %v", c.from, c.to, got)
+		}
+	}
+}

@@ -243,6 +243,9 @@ func extendTimeouts(w http.ResponseWriter) {
 // backupErr answers with the reason; unexpected errors only reach the log.
 func backupErr(w http.ResponseWriter, what string, err error) {
 	switch {
+	case errors.Is(err, core.ErrStateNotSaved): // whatever the reason is, the administrator needs it
+		log.Printf("%s: %v", what, err)
+		writeErr(w, http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, fs.ErrNotExist):
 		writeErr(w, http.StatusNotFound, "Diese Sicherung gibt es nicht mehr.")
 	case errors.Is(err, core.ErrBackupBusy):

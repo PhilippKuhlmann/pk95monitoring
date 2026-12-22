@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http/httptest"
@@ -125,7 +127,7 @@ func TestCreateListPrune(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(Dir(dir), "notes.txt"), nil, 0o600)
 	os.WriteFile(filepath.Join(Dir(dir), "db.tmp"), nil, 0o600)
-	if err := Prune(dir, KindAuto, 2); err != nil {
+	if err := Prune(dir, KindAuto, 2, "", base.AddDate(0, 0, 3)); err != nil {
 		t.Fatal(err)
 	}
 	list, err := List(dir)
@@ -256,6 +258,144 @@ func TestApplyInterrupted(t *testing.T) {
 	}
 }
 
+// Interrupted while it cleans up, a finished restore is no second one.
+func TestApplyCleanupInterrupted(t *testing.T) {
+	prepare := func(t *testing.T) string {
+		dir, st := server(t, "backup")
+		writeCert(t, dir)
+		f := create(t, st, dir, KindManual, time.Now())
+		st.SetSetting("x", "current")
+		h, _, _ := Open(dir, f.Name)
+		defer h.Close()
+		s, err := Stage(context.Background(), dir, h, "", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Commit("x"); err != nil {
+			t.Fatal(err)
+		}
+		st.Close()
+		return dir
+	}
+	for name, left := range map[string][]string{
+		"certificate and key": {certFile, keyFile}, "key": {keyFile}, "empty": {},
+	} {
+		dir := prepare(t)
+		kept := map[string][]byte{}
+		for _, n := range left {
+			kept[n], _ = os.ReadFile(filepath.Join(staging(dir), n))
+		}
+		if i, err := Apply(dir); err != nil || i == nil {
+			t.Fatalf("%s: %+v %v", name, i, err)
+		}
+		for _, at := range []string{staging(dir), stagingTmp(dir)} {
+			os.Mkdir(at, 0o700)
+			for n, b := range kept {
+				os.WriteFile(filepath.Join(at, n), b, 0o600)
+			}
+			if i, err := Apply(dir); err != nil || i != nil {
+				t.Errorf("%s left in %s: %+v %v", name, at, i, err)
+			}
+			if _, err := os.Stat(at); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("%s: %s is still there", name, at)
+			}
+		}
+		if v, _ := value(t, dir); v != "backup" {
+			t.Errorf("%s: value %q", name, v)
+		}
+	}
+	// with a database it is unclear: nothing is touched
+	dir := prepare(t)
+	os.Remove(filepath.Join(staging(dir), infoFile))
+	for range 2 {
+		if i, err := Apply(dir); i != nil || err == nil || !strings.Contains(err.Error(), "delete this directory") {
+			t.Errorf("database without %s: %+v %v", infoFile, i, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(staging(dir), DBFile)); err != nil {
+		t.Error(err)
+	}
+	if v, _ := value(t, dir); v != "current" {
+		t.Errorf("value %q", v)
+	}
+}
+
+// Backups dated by a clock that ran ahead do not push out the new ones.
+func TestPruneClockAhead(t *testing.T) {
+	dir, st := server(t, "a")
+	base := time.Date(2026, 12, 20, 3, 0, 0, 0, time.Local)
+	for i := range 3 {
+		create(t, st, dir, KindAuto, base.AddDate(1, 0, i))
+	}
+	for i := range 3 {
+		now := base.AddDate(0, 0, i)
+		f := create(t, st, dir, KindAuto, now)
+		if err := Prune(dir, KindAuto, 3, f.Name, now); err != nil {
+			t.Fatal(err)
+		}
+		list, _ := List(dir)
+		current := 0
+		for _, l := range list {
+			if l.Created <= now.Unix() {
+				current++
+			}
+		}
+		if len(list) != 3 || current != i+1 {
+			t.Errorf("day %d: %d of the new ones among %+v", i, current, list)
+		}
+	}
+	// the clock runs behind: the one just made stays all the same
+	now := base.AddDate(-5, 0, 0)
+	f := create(t, st, dir, KindAuto, now)
+	if err := Prune(dir, KindAuto, 1, f.Name, now.AddDate(6, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := List(dir); len(list) != 1 || list[0].Name != f.Name {
+		t.Errorf("list %+v", list)
+	}
+}
+
+// A backup made after a rollback has the schema of the newer version.
+func TestBackupOfNewerSchema(t *testing.T) {
+	dir, st := server(t, "a")
+	newer := store.SchemaVersion() + 1
+	setSchema(t, dir, newer)
+	f := create(t, st, dir, KindManual, time.Now())
+	h, _, err := Open(dir, f.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	zr, err := gzip.NewReader(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(zr)
+	var m Manifest
+	if _, err := tr.Next(); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewDecoder(tr).Decode(&m); err != nil || m.Schema != newer {
+		t.Errorf("manifest %+v %v", m, err)
+	}
+	h.Seek(0, 0)
+	if _, err := Stage(context.Background(), dir, h, "", false); err == nil || !strings.Contains(err.Error(), "neueren Version als dieser Server") {
+		t.Errorf("stage: %v", err)
+	}
+}
+
+func setSchema(t *testing.T, dir string, v int) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(dir, DBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d", v)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func archive(t *testing.T, entries ...any) []byte {
 	t.Helper()
 	var b bytes.Buffer
@@ -311,7 +451,7 @@ func TestStageRefuses(t *testing.T) {
 		"no database":   {archive(t, manifestFile, m), "beschädigt"},
 		"foreign file":  {archive(t, manifestFile, m, "../evil", good), "beschädigt"},
 		"twice":         {archive(t, manifestFile, m, DBFile, good, DBFile, good), "beschädigt"},
-		"newer":         {archive(t, manifestFile, newer, DBFile, good), "neueren Version 9.9.9"},
+		"newer":         {archive(t, manifestFile, newer, DBFile, good), "neueren Version als dieser Server"},
 		"not a db":      {archive(t, manifestFile, m, DBFile, []byte("hello")), "beschädigt"},
 		"broken db":     {archive(t, manifestFile, m, DBFile, broken), "beschädigt"},
 		"without admin": {archive(t, manifestFile, m, DBFile, noAdmin), "kein Konto"},
