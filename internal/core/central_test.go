@@ -55,6 +55,7 @@ func TestCentralThresholds(t *testing.T) {
 		answer = a
 		mu.Unlock()
 		e.c.pushCentral(context.Background())
+		e.wait() // new thresholds may raise an alert, whose message reads the settings changed below
 		mu.Lock()
 		defer mu.Unlock()
 		return got.Central
