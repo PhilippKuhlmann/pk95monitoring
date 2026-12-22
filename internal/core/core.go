@@ -34,11 +34,12 @@ import (
 
 // Store keys.
 const (
-	KindDevice     = "device"     // object kind of model.Device
-	keySettings    = "settings"   // Settings
-	keyEnrollKey   = "enroll_key" // agent enrollment key
-	keyVersion     = "version"    // server version of the last start (inventory baseline)
-	maxPolls       = 16           // concurrent polls
+	KindDevice     = "device"             // object kind of model.Device
+	keySettings    = "settings"           // Settings
+	keyEnrollKey   = "enroll_key"         // agent enrollment key
+	keyCentral     = "central_thresholds" // centralThresholds
+	keyVersion     = "version"            // server version of the last start (inventory baseline)
+	maxPolls       = 16                   // concurrent polls
 	maxPollTimeout = 45 * time.Second
 	notifyTimeout  = 4 * time.Minute // the channels have shorter limits of their own
 )
@@ -65,7 +66,7 @@ func DefaultSettings() Settings {
 			Retention1hDays: store.DefaultHourDays, RetentionEventDays: store.DefaultEventDays, RetentionAlertDays: store.DefaultAlertDays},
 		Notify:     notify.Defaults(),
 		Thresholds: []model.Threshold{},
-		Central:    CentralSettings{Interval: 5},
+		Central:    CentralSettings{Interval: 5, Thresholds: true},
 		Heartbeat:  HeartbeatSettings{Interval: 1},
 		Agent:      AgentSettings{AutoUpdate: true},
 		Updates:    UpdateSettings{Windows: true, Linux: true, Proxmox: true},
@@ -93,6 +94,9 @@ func New(st *store.Store, opt Options) (*Core, error) {
 	}
 	if c.settings.Thresholds == nil {
 		c.settings.Thresholds = []model.Threshold{}
+	}
+	if err := st.GetSetting(keyCentral, &c.centralThr); err != nil {
+		return nil, fmt.Errorf("central thresholds: %w", err)
 	}
 	if err := st.GetSetting(keyEnrollKey, &c.enroll); err != nil {
 		return nil, fmt.Errorf("enroll key: %w", err)
@@ -339,6 +343,10 @@ func (c *Core) Settings() Settings {
 		s.Thresholds = []model.Threshold{}
 	}
 	s.Profiles = cloneProfiles(s.Profiles)
+	s.fromCentral = nil
+	if c.centralThr.usedBy(s.Central) {
+		s.fromCentral = slices.Clone(c.centralThr.List)
+	}
 	s.Agent.WindowsServices = append([]string{}, s.Agent.WindowsServices...)
 	s.Agent.LinuxServices = append([]string{}, s.Agent.LinuxServices...)
 	s.Agent.EventRules = model.CloneEventRules(s.Agent.EventRules)

@@ -69,6 +69,9 @@ type CentralSettings struct {
 	URL      string `json:"url"`
 	Token    string `json:"token,omitempty"`
 	Interval int    `json:"interval"` // minutes, default 5
+	// Thresholds: use the thresholds the central instance hands over with its answer (default
+	// true). They come after all thresholds set here and before the built-in defaults.
+	Thresholds bool `json:"thresholds"`
 }
 
 // AgentSettings configure agent distribution.
@@ -137,13 +140,16 @@ func (s Settings) Profile(id string) (ThresholdProfile, bool) {
 }
 
 // SharedThresholds are the threshold lists that apply to d after its own ones: its profile
-// (if any) and the global thresholds.
+// (if any), the global thresholds and those of the central instance.
 func (s Settings) SharedThresholds(d model.Device) [][]model.Threshold {
 	if p, ok := s.Profile(d.ThresholdProfile); ok {
-		return [][]model.Threshold{p.Thresholds, s.Thresholds}
+		return [][]model.Threshold{p.Thresholds, s.Thresholds, s.fromCentral}
 	}
-	return [][]model.Threshold{s.Thresholds}
+	return [][]model.Threshold{s.Thresholds, s.fromCentral}
 }
+
+// CentralThresholds are the thresholds of the central instance in use, nil without any.
+func (s Settings) CentralThresholds() []model.Threshold { return s.fromCentral }
 
 // Settings are all persisted settings. Secrets (notify passwords/tokens, central token) are
 // returned in full by Settings(); the API redacts them.
@@ -161,6 +167,8 @@ type Settings struct {
 	Agent     AgentSettings     `json:"agent"`
 	Updates   UpdateSettings    `json:"updates"`
 	Sessions  SessionSettings   `json:"sessions"`
+
+	fromCentral []model.Threshold // set by Core.Settings, never saved with the settings
 }
 
 // Counts per device state.
@@ -311,12 +319,14 @@ type Core struct {
 	unclosed     map[int64]int64     // ended alerts the database does not know as ended: ID → time (guarded by mu)
 	reportBusy   atomic.Bool         // the monthly report is being sent
 	centralFail  atomic.Bool
-	centralNext  time.Time    // next central push (Run goroutine only)
-	centralReset atomic.Bool  // central settings changed: push at the next tick
-	beat         heartbeat    // guarded by nmu
-	beatNext     time.Time    // next heartbeat (Run goroutine only)
-	beatReset    atomic.Bool  // settings changed or the last call failed: send at the next tick
-	scheduleAt   atomic.Int64 // last round of the scheduler (heartbeat)
+	centralBad   atomic.Value      // string: revision of the last unusable thresholds of the central instance
+	centralThr   centralThresholds // guarded by smu
+	centralNext  time.Time         // next central push (Run goroutine only)
+	centralReset atomic.Bool       // central settings changed: push at the next tick
+	beat         heartbeat         // guarded by nmu
+	beatNext     time.Time         // next heartbeat (Run goroutine only)
+	beatReset    atomic.Bool       // settings changed or the last call failed: send at the next tick
+	scheduleAt   atomic.Int64      // last round of the scheduler (heartbeat)
 	runStart     atomic.Int64
 	silenceTick  atomic.Int64 // time of the last silence check (detects a suspended/paused server)
 	running      sync.WaitGroup

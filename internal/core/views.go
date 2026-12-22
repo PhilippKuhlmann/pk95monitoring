@@ -114,10 +114,9 @@ func (c *Core) rows(all bool) []DeviceRow {
 // row builds the list entry of a device (with its attached agents kids). vals are the latest
 // cpu/mem/disk values per device. Caller holds c.mu.
 func (c *Core) row(d model.Device, vals map[string]map[string]float64, kids []model.Device, now int64) DeviceRow {
-	own := vals[d.ID]
 	r := DeviceRow{ID: d.ID, Name: d.Name, Type: d.Type, Host: d.Host, Group: d.Group, Enabled: d.Enabled,
-		NoAlerts: d.NoAlerts, State: model.StateUnknown, Attached: len(kids),
-		CPU: valuePtr(own, "cpu.usage"), Mem: valuePtr(own, "mem.usage"), Disk: valuePtr(own, "disk.usage")}
+		NoAlerts: d.NoAlerts, State: model.StateUnknown, Attached: len(kids)}
+	r.CPU, r.Mem, r.Disk = loadOf(d, vals, kids)
 	if d.Maintenance != nil {
 		r.MaintenanceUntil = d.Maintenance.Until
 	}
@@ -131,18 +130,25 @@ func (c *Core) row(d model.Device, vals map[string]map[string]float64, kids []mo
 	}
 	cb := c.combine(d, kids, now)
 	r.State, r.Message, r.Since, r.LastPoll, r.Checks = cb.state, cb.message, cb.since, cb.lastPoll, cb.checks
-	// A parent without values of its own (SNMP, net) shows the highest value of its agents.
-	if own == nil {
-		for _, k := range kids {
-			r.CPU = maxPtr(r.CPU, vals[k.ID], "cpu.usage")
-			r.Mem = maxPtr(r.Mem, vals[k.ID], "mem.usage")
-			r.Disk = maxPtr(r.Disk, vals[k.ID], "disk.usage")
-		}
-	}
 	if d.Agent != nil {
 		r.OS, r.Platform, r.AgentVersion = d.Agent.OS, platformText(*d.Agent), d.Agent.Version
 	}
 	return r
+}
+
+// loadOf returns the latest cpu, mem and disk values of a device. A parent without values of
+// its own (SNMP, net) shows the highest value of its agents.
+func loadOf(d model.Device, vals map[string]map[string]float64, kids []model.Device) (cpu, mem, disk *float64) {
+	own := vals[d.ID]
+	cpu, mem, disk = valuePtr(own, "cpu.usage"), valuePtr(own, "mem.usage"), valuePtr(own, "disk.usage")
+	if own == nil {
+		for _, k := range kids {
+			cpu = maxPtr(cpu, vals[k.ID], "cpu.usage")
+			mem = maxPtr(mem, vals[k.ID], "mem.usage")
+			disk = maxPtr(disk, vals[k.ID], "disk.usage")
+		}
+	}
+	return cpu, mem, disk
 }
 
 // maxPtr returns the larger of cur and m[name].
@@ -222,7 +228,7 @@ func (c *Core) Overview(ctx context.Context) (Overview, error) {
 
 // deviceSummary is a device of the external API; a parent includes its attached agents
 // (kids) like in the lists. Caller holds c.mu.
-func (c *Core) deviceSummary(d model.Device, kids []model.Device, now int64) model.DeviceSummary {
+func (c *Core) deviceSummary(d model.Device, vals map[string]map[string]float64, kids []model.Device, now int64) model.DeviceSummary {
 	s := model.DeviceSummary{ID: d.ID, Name: d.Name, Type: d.Type, Group: d.Group, Host: d.Host, Enabled: d.Enabled,
 		Maintenance: d.InMaintenance(now), State: model.StateUnknown, Checks: map[string]int{}}
 	if rt := c.rt[d.ID]; rt != nil {
@@ -234,6 +240,7 @@ func (c *Core) deviceSummary(d model.Device, kids []model.Device, now int64) mod
 	if d.Agent != nil && d.Agent.LastSeen > 0 {
 		s.LastSeen = d.Agent.LastSeen
 	}
+	s.CPU, s.Mem, s.Disk = loadOf(d, vals, kids)
 	return s
 }
 
@@ -246,13 +253,14 @@ func (c *Core) Summary() model.Summary {
 	sum := model.Summary{Instance: c.InstanceName(), Version: c.Opt.Version, URL: c.PublicURL(), Time: now,
 		Devices: make([]model.DeviceSummary, 0, len(devs))}
 	worst := ""
+	vals := c.latestValues()
 	c.mu.Lock()
 	kids := c.childMap()
 	for _, d := range devs {
 		if c.attached(d) {
 			continue
 		}
-		ds := c.deviceSummary(d, kids[d.ID], now)
+		ds := c.deviceSummary(d, vals, kids[d.ID], now)
 		sum.Devices = append(sum.Devices, ds)
 		n.add(c.row(d, nil, kids[d.ID], now), now)
 		if d.Enabled && !ds.Maintenance && ds.State != model.StateUnknown {
@@ -295,13 +303,14 @@ func (c *Core) withoutHeld(alerts []model.Alert, now int64) []model.Alert {
 
 // DeviceSummary returns one device of the external API, or store.ErrNotFound.
 func (c *Core) DeviceSummary(id string) (model.DeviceSummary, error) {
+	vals := c.latestValues()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	d, ok := c.devices[id]
 	if !ok {
 		return model.DeviceSummary{}, store.ErrNotFound
 	}
-	return c.deviceSummary(d, c.childrenOf(d.ID), c.Now().Unix()), nil
+	return c.deviceSummary(d, vals, c.childrenOf(d.ID), c.Now().Unix()), nil
 }
 
 // AckOptions are the period and the note of an acknowledgement.

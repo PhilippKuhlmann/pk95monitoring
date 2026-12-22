@@ -174,10 +174,11 @@ func redactNotify(n notify.Settings) notifyOut {
 }
 
 type centralOut struct {
-	Enabled  bool   `json:"enabled"`
-	URL      string `json:"url"`
-	HasToken bool   `json:"has_token"`
-	Interval int    `json:"interval"`
+	Enabled    bool   `json:"enabled"`
+	URL        string `json:"url"`
+	HasToken   bool   `json:"has_token"`
+	Interval   int    `json:"interval"`
+	Thresholds bool   `json:"thresholds"`
 }
 
 type heartbeatOut struct {
@@ -192,12 +193,14 @@ type settingsOut struct {
 	Thresholds []model.Threshold       `json:"thresholds"`
 	Profiles   []core.ThresholdProfile `json:"threshold_profiles"`
 	Defaults   []model.Threshold       `json:"defaults"`
-	Central    centralOut              `json:"central"`
-	Heartbeat  heartbeatOut            `json:"heartbeat"`
-	Agent      core.AgentSettings      `json:"agent"`
-	Report     core.ReportSettings     `json:"report"`
-	Updates    core.UpdateSettings     `json:"updates"`
-	Sessions   core.SessionSettings    `json:"sessions"`
+	// FromCentral are the thresholds of the central instance in use (read-only).
+	FromCentral []model.Threshold    `json:"central_thresholds"`
+	Central     centralOut           `json:"central"`
+	Heartbeat   heartbeatOut         `json:"heartbeat"`
+	Agent       core.AgentSettings   `json:"agent"`
+	Report      core.ReportSettings  `json:"report"`
+	Updates     core.UpdateSettings  `json:"updates"`
+	Sessions    core.SessionSettings `json:"sessions"`
 }
 
 func redactSettings(s core.Settings) settingsOut {
@@ -206,17 +209,18 @@ func redactSettings(s core.Settings) settingsOut {
 		th = []model.Threshold{}
 	}
 	return settingsOut{
-		General:    s.General,
-		Notify:     redactNotify(s.Notify),
-		Thresholds: th,
-		Profiles:   s.Profiles,
-		Defaults:   model.DefaultThresholds(),
-		Central:    centralOut{Enabled: s.Central.Enabled, URL: s.Central.URL, HasToken: s.Central.Token != "", Interval: s.Central.Interval},
-		Heartbeat:  heartbeatOut{HeartbeatSettings: s.Heartbeat},
-		Agent:      s.Agent,
-		Report:     s.Report,
-		Updates:    s.Updates,
-		Sessions:   s.Sessions,
+		General:     s.General,
+		Notify:      redactNotify(s.Notify),
+		Thresholds:  th,
+		Profiles:    s.Profiles,
+		Defaults:    model.DefaultThresholds(),
+		FromCentral: append([]model.Threshold{}, s.CentralThresholds()...),
+		Central:     centralOut{Enabled: s.Central.Enabled, URL: s.Central.URL, HasToken: s.Central.Token != "", Interval: s.Central.Interval, Thresholds: s.Central.Thresholds},
+		Heartbeat:   heartbeatOut{HeartbeatSettings: s.Heartbeat},
+		Agent:       s.Agent,
+		Report:      s.Report,
+		Updates:     s.Updates,
+		Sessions:    s.Sessions,
 	}
 }
 

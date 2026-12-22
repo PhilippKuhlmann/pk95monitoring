@@ -24,7 +24,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	out := s.settingsOut()
 	if currentUser(r).Role != store.RoleAdmin {
 		// what the pages explain with it (limits of a check, systems without update monitoring)
-		writeJSON(w, http.StatusOK, map[string]any{"thresholds": out.Thresholds, "threshold_profiles": out.Profiles, "defaults": out.Defaults, "updates": out.Updates})
+		writeJSON(w, http.StatusOK, map[string]any{"thresholds": out.Thresholds, "threshold_profiles": out.Profiles, "defaults": out.Defaults, "central_thresholds": out.FromCentral, "updates": out.Updates})
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
