@@ -1699,8 +1699,9 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   updates) and the `GET /api/updates` table, filter "Handlungsbedarf" (not ok, reboot, security or failed; stored
   in `pk95mon-upd-filter`) / "Offene Updates" / "Alle"; rows open the check page. "Überwachung einstellen" switches Windows, Linux and
   Proxmox nodes on or off (`settings.updates`) and chooses whether pending updates are an information or a warning for all
-  devices; the check page has the same choice for one device ("Offene Updates"). Both are a threshold of `updates.pending`:
-  warn 1, or `disabled` for a mere information (`setPending`).
+  devices; the check page has the same choice for one device ("Offene Updates"). Three levels, made of the thresholds of
+  `updates.pending` and `updates.security`, each warn 1 or `disabled` (`updMode`, `setUpdMode`): nothing warns ("Nur Info"),
+  only security updates (default), every update. Checks without `updates.security` (firewalls) have the first and the last.
 - Page `/eventlog` (nav "Systemprotokolle", refreshes every 30 s unless an input has the focus; rules filterable by
   Windows / Linux, `pk95mon-ev-os`): stat tiles, the rules with an alert ("Auffällig"), the reported
   events (search field, "Ignorieren" opens the exception dialog prefilled with source and ID, scope the device or
