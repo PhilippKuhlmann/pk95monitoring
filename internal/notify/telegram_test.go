@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"unicode/utf8"
 )
@@ -26,6 +27,27 @@ func fakeTelegram(t *testing.T, handle func(method string, r *http.Request) stri
 	old := TelegramAPI
 	TelegramAPI = srv.URL
 	t.Cleanup(func() { TelegramAPI = old; srv.Close() })
+}
+
+// The token in the address never reaches another server.
+func TestTelegramRedirect(t *testing.T) {
+	var leaked atomic.Bool
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		leaked.Store(true)
+		_, _ = io.WriteString(w, `{"ok":true,"result":{}}`)
+	}))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL, http.StatusFound)
+	}))
+	defer srv.Close()
+	old := TelegramAPI
+	TelegramAPI = srv.URL
+	defer func() { TelegramAPI = old }()
+	err := Send(context.Background(), Settings{TelegramEnabled: true, TelegramToken: testToken, TelegramChat: "1"}, Message{Title: "x"})
+	if err == nil || strings.Contains(err.Error(), testToken) || leaked.Load() {
+		t.Errorf("redirect: %v, followed %v", err, leaked.Load())
+	}
 }
 
 func TestTelegramSend(t *testing.T) {

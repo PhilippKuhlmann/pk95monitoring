@@ -143,12 +143,24 @@ func Remove(dataDir, name string) error {
 	return os.Remove(filepath.Join(Dir(dataDir), name))
 }
 
-// Prune keeps the newest keep backups of a kind.
-func Prune(dataDir, kind string, keep int) error {
+// Prune keeps the newest keep backups of a kind, always with written, the one just made. A date in
+// the future comes from a clock that was wrong: such a backup counts as the oldest, or it would
+// push out every new one.
+func Prune(dataDir, kind string, keep int, written string, now time.Time) error {
 	list, err := List(dataDir)
 	if err != nil {
 		return err
 	}
+	rank := func(f File) int {
+		switch {
+		case f.Name == written:
+			return 0
+		case f.Created > now.Unix()+60: // two within one second are dated a little ahead
+			return 2
+		}
+		return 1
+	}
+	slices.SortStableFunc(list, func(a, b File) int { return rank(a) - rank(b) })
 	var errs []error
 	for _, f := range list {
 		if f.Kind != kind {
@@ -202,7 +214,12 @@ func Create(ctx context.Context, st *store.Store, dataDir, kind string, m Manife
 	if err := st.CopyTo(ctx, db); err != nil {
 		return File{}, err
 	}
-	m.Format, m.Schema, m.Created = format, store.SchemaVersion(), now.Unix()
+	// After a rollback to an older version the schema is newer than the one this server knows.
+	schema, err := st.Schema()
+	if err != nil {
+		return File{}, err
+	}
+	m.Format, m.Schema, m.Created = format, schema, now.Unix()
 	tmp := filepath.Join(dir, "archive.tmp")
 	defer os.Remove(tmp)
 	if err := writeArchive(ctx, tmp, db, dataDir, m); err != nil {
@@ -226,6 +243,41 @@ func Create(ctx context.Context, st *store.Store, dataDir, kind string, m Manife
 		f.Size = fi.Size()
 	}
 	return f, nil
+}
+
+// KeepDamaged copies the files of a damaged database as they are into a directory of their own
+// next to the backups and returns its path within the data directory. That is no backup: it is not
+// listed and cannot be restored, only repaired by hand.
+func KeepDamaged(ctx context.Context, st *store.Store, dataDir string, now time.Time) (string, error) {
+	dir := Dir(dataDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if avail, err := free(dir); err != nil {
+		return "", err
+	} else if need := st.RawSize(); avail < need {
+		return "", refuse("Zu wenig Speicherplatz: Es werden %s gebraucht, frei sind %s.", mib(need), mib(avail))
+	}
+	tmp := filepath.Join(dir, "damaged.tmp")
+	defer os.RemoveAll(tmp)
+	if err := os.RemoveAll(tmp); err != nil {
+		return "", err
+	}
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		return "", err
+	}
+	if err := st.CopyRaw(ctx, tmp); err != nil {
+		return "", err
+	}
+	for { // two within one second
+		name := "damaged-" + now.Local().Format(timeLayout)
+		if _, err := os.Lstat(filepath.Join(dir, name)); errors.Is(err, fs.ErrNotExist) {
+			return filepath.Join(filepath.Base(dir), name), os.Rename(tmp, filepath.Join(dir, name))
+		} else if err != nil {
+			return "", err
+		}
+		now = now.Add(time.Second)
+	}
 }
 
 func writeArchive(ctx context.Context, path, db, dataDir string, m Manifest) (err error) {

@@ -11,12 +11,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 const dsnOptions = "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)" +
@@ -218,7 +221,8 @@ var ErrNotFound = errors.New("nicht gefunden")
 
 // Store wraps the database.
 type Store struct {
-	db *sql.DB
+	db   *sql.DB
+	path string
 
 	// wmu serializes writes to series, samples and rollups (SQLite has one writer anyway;
 	// waiting here instead of in busy_timeout keeps large batches from failing).
@@ -254,7 +258,7 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(4)
-	s := &Store{db: db, series: map[string]int64{}, nseries: map[string]int{}, capWarned: map[string]bool{}}
+	s := &Store{db: db, path: path, series: map[string]int64{}, nseries: map[string]int{}, capWarned: map[string]bool{}}
 	if err := s.migrate(path); err != nil {
 		db.Close()
 		return nil, err
@@ -306,6 +310,66 @@ func (s *Store) CopyTo(ctx context.Context, path string) error {
 	return nil
 }
 
+// CopyRaw copies the files of the database as they are into dir, for one too damaged for CopyTo.
+// Writers wait meanwhile, so the database and its write-ahead log belong together as far as the
+// damage allows.
+func (s *Store) CopyRaw(ctx context.Context, dir string) error {
+	if tx, err := s.db.BeginTx(ctx, nil); err == nil { // immediate, see dsnOptions
+		defer tx.Rollback()
+	} else if ctx.Err() != nil {
+		return ctx.Err()
+	} else {
+		log.Printf("store: raw copy without a lock: %v", err)
+	}
+	for _, p := range []string{s.path, s.path + "-wal"} {
+		if err := copyFile(ctx, p, filepath.Join(dir, filepath.Base(p))); err != nil && (p == s.path || !errors.Is(err, os.ErrNotExist)) {
+			return err
+		}
+	}
+	return nil
+}
+
+// RawSize is the size of the files CopyRaw copies; it does not ask the database, which may be damaged.
+func (s *Store) RawSize() (n int64) {
+	for _, p := range []string{s.path, s.path + "-wal"} {
+		if fi, err := os.Stat(p); err == nil {
+			n += fi.Size()
+		}
+	}
+	return n
+}
+
+func copyFile(ctx context.Context, from, to string) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	for err == nil {
+		if err = ctx.Err(); err == nil {
+			_, err = io.CopyN(out, in, 16<<20)
+		}
+	}
+	if err == io.EOF {
+		err = out.Sync()
+	}
+	return errors.Join(err, out.Close())
+}
+
+// Damaged reports whether err says that the database file itself is broken.
+func Damaged(err error) bool {
+	var se *sqlite.Error
+	if !errors.As(err, &se) {
+		return false
+	}
+	code := se.Code() & 0xff // without the extended part
+	return code == sqlite3.SQLITE_CORRUPT || code == sqlite3.SQLITE_NOTADB
+}
+
 // Size is the size of the database in bytes, without its free pages.
 func (s *Store) Size() (int64, error) {
 	var n int64
@@ -315,6 +379,12 @@ func (s *Store) Size() (int64, error) {
 
 // SchemaVersion is the schema this server knows.
 func SchemaVersion() int { return len(migrations) }
+
+// Schema is the schema the database has: newer than SchemaVersion after a rollback of the server.
+func (s *Store) Schema() (v int, err error) {
+	err = s.db.QueryRow("PRAGMA user_version").Scan(&v)
+	return v, err
+}
 
 // ErrNotRestorable is a database a server cannot run with; the text is for the user.
 var ErrNotRestorable = errors.New("Die Sicherung passt nicht")

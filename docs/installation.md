@@ -329,9 +329,14 @@ startet dann neu. Danach melden sich alle neu an.
 - **Laufender Server:** unter **Einstellungen → Sicherung** eine aus der Liste oder eine Datei wählen. Den jetzigen Stand
   sichert der Server vorher („Vor Wiederherstellung“, die letzten 3 bleiben), der Weg zurück ist also offen.
 
+Ist die laufende Datenbank beschädigt und lässt sich deshalb nicht mehr sichern, hebt der Server vor der
+Wiederherstellung ihre Dateien unverändert unter `/data/backups/damaged-…` auf. Das ist keine Sicherung: Der Ordner
+erscheint nicht in der Liste und wird nie automatisch gelöscht.
+
 Agents, die erst nach der Sicherung installiert wurden, kennt der Server danach nicht mehr. Dort den
 Installationsbefehl noch einmal ausführen. Eine Sicherung lässt sich in derselben oder einer neueren Version
-wiederherstellen, nicht in einer älteren.
+wiederherstellen, nicht in einer älteren. Hast du den Server auf eine ältere Version zurückgesetzt, brauchen auch die
+danach angelegten Sicherungen die neuere; darauf weist ein Ereignis hin.
 
 Hinter einem Reverse Proxy muss dieser große Dateien durchlassen. Caddy und Traefik tun das von selbst, nginx braucht
 `client_max_body_size 0;` und für große Datenbanken höhere Zeitlimits (`proxy_read_timeout 600s;`).

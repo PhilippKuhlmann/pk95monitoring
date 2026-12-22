@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"pk95monitoring/internal/netguard"
@@ -39,7 +40,20 @@ const (
 	heartbeatFails = 2
 )
 
-var heartbeatClient = &http.Client{Timeout: 20 * time.Second, Transport: netguard.Transport()}
+var heartbeatClient = &http.Client{Timeout: 20 * time.Second, Transport: netguard.Transport(), CheckRedirect: heartbeatRedirect}
+
+// heartbeatRedirect follows a redirect only on the same server, or from http to https there: the
+// address carries a token, which the client would hand to another one as the referrer, and the 200
+// of some other page is no sign that the heartbeat arrived.
+func heartbeatRedirect(req *http.Request, via []*http.Request) error {
+	from, to := via[len(via)-1].URL, req.URL
+	same := to.Scheme == from.Scheme && strings.EqualFold(to.Host, from.Host)
+	upgrade := from.Scheme == "http" && to.Scheme == "https" && strings.EqualFold(to.Hostname(), from.Hostname())
+	if (same || upgrade) && len(via) <= 3 {
+		return nil
+	}
+	return http.ErrUseLastResponse
+}
 
 type heartbeat struct {
 	HeartbeatStatus
@@ -144,6 +158,9 @@ func sendHeartbeat(ctx context.Context, addr, version string) error {
 	}
 	defer res.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
+	if to, err := res.Location(); err == nil && res.StatusCode/100 == 3 {
+		return fmt.Errorf("Die Adresse leitet weiter auf %s://%s (HTTP %d). Bitte die endgültige Adresse eintragen", to.Scheme, to.Host, res.StatusCode)
+	}
 	if res.StatusCode/100 != 2 {
 		return fmt.Errorf("Gegenstelle antwortet mit HTTP %d", res.StatusCode)
 	}

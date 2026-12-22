@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime/multipart"
 	"net/http"
@@ -109,6 +110,15 @@ func TestServerBackupRoutes(t *testing.T) {
 	}
 	if w := do("DELETE", file, ""); w.Code != 200 {
 		t.Errorf("delete: %d", w.Code)
+	}
+	// no room for the state before: the page shows the reason
+	dir := backup.Dir(c.Opt.DataDir)
+	if err := errors.Join(os.RemoveAll(dir), os.WriteFile(dir, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if w := upload(s, "/api/serverbackup/restore", auth, enc, "password", testPassword, "file_password", "datei-passwort"); w.Code != 422 || restarts != 2 ||
+		!strings.Contains(w.Body.String(), "nichts wiederhergestellt: ") {
+		t.Errorf("restore without a backup of the state before: %d %s", w.Code, w.Body)
 	}
 	for _, title := range []string{"Sicherung heruntergeladen", "Sicherung gelöscht"} {
 		if l := eventsWith(t, c, title); len(l) != 1 || !strings.Contains(l[0].Body, "admin") {

@@ -2,7 +2,9 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"pk95monitoring/internal/backup"
+	"pk95monitoring/internal/store"
 )
 
 func backupEnv(t *testing.T) *env {
@@ -168,5 +171,132 @@ func TestRestoreBackup(t *testing.T) {
 	}
 	if n != keepBeforeRestore {
 		t.Errorf("%d backups of the state before", n)
+	}
+}
+
+func sqlite(t *testing.T, path string, stmts ...string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, s := range stmts {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// damagedEnv is a server with a good backup whose database then breaks in the middle.
+func damagedEnv(t *testing.T) (*env, []byte) {
+	t.Helper()
+	e := backupEnv(t)
+	c, st, path := e.c, e.st, e.path
+	f, err := c.BackupNow(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	good, err := os.ReadFile(filepath.Join(backup.Dir(c.Opt.DataDir), f.Name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2000 {
+		if err := st.SetSetting(fmt.Sprintf("fill%d", i), strings.Repeat("x", 3000)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sqlite(t, path, "PRAGMA wal_checkpoint(TRUNCATE)")
+	h, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	for page := int64(300); page < 1200; page++ {
+		if _, err := h.WriteAt([]byte("broken broken broken"), page*4096); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return e, good
+}
+
+// A damaged database is the very reason for a restore: its files are kept as they are.
+func TestRestoreOverDamagedDatabase(t *testing.T) {
+	e, good := damagedEnv(t)
+	if _, err := e.c.BackupNow(context.Background()); !store.Damaged(err) {
+		t.Fatalf("backup of the damaged database: %v", err)
+	}
+	if err := e.c.RestoreBackup(context.Background(), strings.NewReader(string(good)), "", false, "Von mir"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := backup.Apply(e.c.Opt.DataDir)
+	if err != nil || info == nil || !strings.HasPrefix(info.Damaged, filepath.Join("backups", "damaged-20261111-")) {
+		t.Fatalf("%+v %v", info, err)
+	}
+	b, err := os.ReadFile(filepath.Join(e.c.Opt.DataDir, info.Damaged, "mon.db"))
+	if err != nil || !strings.Contains(string(b), "broken broken") {
+		t.Errorf("files of the damaged database: %v", err)
+	}
+	if fi, err := os.Stat(filepath.Join(e.c.Opt.DataDir, info.Damaged)); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("%v %v", fi, err)
+	}
+	if list, _ := backup.List(e.c.Opt.DataDir); len(list) != 1 {
+		t.Errorf("shown as a backup: %+v", list)
+	}
+	n := newEnv(t, Options{}) // the server after the restart
+	n.c.Restored(*info)
+	evs, err := n.st.Events(context.Background(), "", 0, 1)
+	if err != nil || len(evs) != 1 || !strings.Contains(evs[0].Body, info.Damaged) || !strings.Contains(evs[0].Body, "keine Sicherung") {
+		t.Errorf("event %+v %v", evs, err)
+	}
+}
+
+// Anything else that keeps the state before from being saved still refuses the restore.
+func TestRestoreRefusedWithoutBackup(t *testing.T) {
+	broken, good := damagedEnv(t)
+	for name, e := range map[string]*env{"healthy": backupEnv(t), "damaged": broken} {
+		dir := backup.Dir(e.c.Opt.DataDir)
+		os.RemoveAll(dir)
+		if err := os.WriteFile(dir, nil, 0o600); err != nil { // a file where the directory belongs
+			t.Fatal(err)
+		}
+		err := e.c.RestoreBackup(context.Background(), strings.NewReader(string(good)), "", false, "x")
+		if !errors.Is(err, ErrStateNotSaved) || !strings.Contains(err.Error(), "directory") {
+			t.Errorf("%s: %v", name, err)
+		}
+		for _, d := range []string{"restore", "restore.tmp"} {
+			if _, err := os.Stat(filepath.Join(e.c.Opt.DataDir, d)); err == nil {
+				t.Errorf("%s: %s left", name, d)
+			}
+		}
+	}
+}
+
+// After a rollback the backups need the newer version: told once, not with every backup.
+func TestBackupAfterRollback(t *testing.T) {
+	e := backupEnv(t)
+	c, path := e.c, e.path
+	count := func() (n int) {
+		evs, err := e.st.Events(context.Background(), "", 0, 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range evs {
+			if strings.Contains(ev.Title, "neuere Version") {
+				n++
+			}
+		}
+		return n
+	}
+	for i, step := range []struct {
+		schema, want int
+	}{{store.SchemaVersion(), 0}, {store.SchemaVersion() + 1, 1}, {store.SchemaVersion() + 1, 1}, {store.SchemaVersion(), 1}} {
+		sqlite(t, path, fmt.Sprintf("PRAGMA user_version = %d", step.schema))
+		if _, err := c.BackupNow(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if n := count(); n != step.want {
+			t.Errorf("step %d: %d events, want %d", i, n, step.want)
+		}
 	}
 }

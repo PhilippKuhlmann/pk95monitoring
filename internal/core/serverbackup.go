@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"pk95monitoring/internal/backup"
+	"pk95monitoring/internal/store"
 )
 
 // Backups of the server itself (Einstellungen → Sicherung): every day at the planned time, on
@@ -27,6 +30,9 @@ const (
 // ErrBackupBusy: a backup or restore is running.
 var ErrBackupBusy = errors.New("Es läuft bereits eine Sicherung oder Wiederherstellung.")
 
+// ErrStateNotSaved: a restore was refused because the state before could not be kept.
+var ErrStateNotSaved = errors.New("Der jetzige Stand ließ sich nicht sichern, deshalb wurde nichts wiederhergestellt")
+
 // ServerBackupPlan says when the server backs itself up (local time).
 type ServerBackupPlan struct {
 	Enabled bool   `json:"enabled"`
@@ -41,6 +47,7 @@ type serverBackupRun struct {
 	OK      int64  `json:"ok"`      // last successful backup of any kind
 	Error   string `json:"error,omitempty"`
 	Warned  int64  `json:"warned,omitempty"` // planned time a warning was sent for
+	Newer   int    `json:"newer,omitempty"`  // schema newer than this server that was told
 }
 
 // ServerBackupInfo is what the settings page shows.
@@ -206,7 +213,7 @@ func (c *Core) plannedBackup(ctx context.Context) {
 	}
 	if err == nil {
 		log.Printf("backup %s written (%d bytes)", f.Name, f.Size)
-		if err := backup.Prune(c.Opt.DataDir, backup.KindAuto, p.Keep); err != nil {
+		if err := backup.Prune(c.Opt.DataDir, backup.KindAuto, p.Keep, f.Name, c.Now()); err != nil {
 			log.Printf("backup: delete old ones: %v", err)
 		}
 		failed := false
@@ -236,7 +243,18 @@ func (c *Core) createBackup(ctx context.Context, kind string) (backup.File, erro
 	if err != nil {
 		return f, err
 	}
-	c.editServerBackupRun(func(r *serverBackupRun) { r.OK, r.Error = c.Now().Unix(), "" })
+	newer, tell := 0, false
+	if v, err := c.St.Schema(); err == nil && v > store.SchemaVersion() {
+		newer = v
+	}
+	c.editServerBackupRun(func(r *serverBackupRun) {
+		tell = newer != 0 && r.Newer != newer // once per rollback, not every day
+		r.OK, r.Error, r.Newer = c.Now().Unix(), "", newer
+	})
+	if tell {
+		c.Event("warning", "PK95 Monitoring", "Sicherungen brauchen eine neuere Version",
+			"Die Datenbank wurde schon von einer neueren Version des Servers geändert. Die Sicherungen sind vollständig, wiederherstellen kann sie aber nur diese neuere Version.", nil, true)
+	}
 	return f, nil
 }
 
@@ -262,16 +280,24 @@ func (c *Core) RestoreBackup(ctx context.Context, r io.Reader, password string, 
 	}
 	n, err := c.St.UserCount()
 	if err == nil && n > 0 {
-		if _, err = c.createBackup(ctx, backup.KindRestore); err == nil {
-			err = backup.Prune(c.Opt.DataDir, backup.KindRestore, keepBeforeRestore)
+		var f backup.File
+		if f, err = c.createBackup(ctx, backup.KindRestore); err == nil {
+			err = backup.Prune(c.Opt.DataDir, backup.KindRestore, keepBeforeRestore, f.Name, c.Now())
 		}
+	}
+	if store.Damaged(err) { // no reason to refuse: a restore is the way out
+		log.Printf("restore: the current database is damaged, keeping its files as they are: %v", err)
+		s.Damaged, err = backup.KeepDamaged(ctx, c.St, c.Opt.DataDir, c.Now())
 	}
 	if err != nil {
 		s.Discard()
-		return fmt.Errorf("Der jetzige Stand ließ sich nicht sichern, deshalb wurde nichts wiederhergestellt: %w", err)
+		return fmt.Errorf("%w: %w", ErrStateNotSaved, err)
 	}
 	if err := s.Commit(by); err != nil {
 		s.Discard()
+		if s.Damaged != "" { // the database itself is still there
+			_ = os.RemoveAll(filepath.Join(c.Opt.DataDir, s.Damaged))
+		}
 		return err
 	}
 	log.Printf("restore of the backup from %s prepared", time.Unix(s.Created, 0).Format(time.RFC3339))
@@ -284,6 +310,9 @@ func (c *Core) Restored(i backup.Info) {
 		time.Unix(i.Created, 0).Local().Format("02.01.2006 15:04"), i.Version, i.By)
 	if !i.Cert && backup.HasCert(c.Opt.DataDir) {
 		body += " Das bisherige Zertifikat bleibt."
+	}
+	if i.Damaged != "" {
+		body += fmt.Sprintf(" Die Datenbank davor war beschädigt und ließ sich nicht normal sichern. Ihre Dateien liegen im Datenordner unter %s; das ist keine Sicherung, die sich hier wiederherstellen lässt.", i.Damaged)
 	}
 	c.Event("warning", "PK95 Monitoring", "Sicherung wiederhergestellt", body, nil, true)
 }
