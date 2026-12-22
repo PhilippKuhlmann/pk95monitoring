@@ -66,7 +66,7 @@ func DefaultSettings() Settings {
 			Retention1hDays: store.DefaultHourDays, RetentionEventDays: store.DefaultEventDays, RetentionAlertDays: store.DefaultAlertDays},
 		Notify:     notify.Defaults(),
 		Thresholds: []model.Threshold{},
-		Central:    CentralSettings{Interval: 5, Thresholds: true},
+		Central:    CentralSettings{Interval: 5, Thresholds: true, Details: true},
 		Heartbeat:  HeartbeatSettings{Interval: 1},
 		Agent:      AgentSettings{AutoUpdate: true},
 		Updates:    UpdateSettings{Windows: true, Linux: true, Proxmox: true},

@@ -72,6 +72,9 @@ type CentralSettings struct {
 	// Thresholds: use the thresholds the central instance hands over with its answer (default
 	// true). They come after all thresholds set here and before the built-in defaults.
 	Thresholds bool `json:"thresholds"`
+	// Details: send all checks with their values when the central instance asks for them (default
+	// true), so that they can be seen there without access to this installation.
+	Details bool `json:"details"`
 }
 
 // AgentSettings configure agent distribution.
@@ -322,6 +325,7 @@ type Core struct {
 	centralFail  atomic.Bool
 	centralBad   atomic.Value      // string: revision of the last unusable thresholds of the central instance
 	centralThr   centralThresholds // guarded by smu
+	centralAsks  atomic.Value      // string: address of the central instance that asked for details
 	centralNext  time.Time         // next central push (Run goroutine only)
 	centralReset atomic.Bool       // central settings changed: push at the next tick
 	beat         heartbeat         // guarded by nmu
