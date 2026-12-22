@@ -147,8 +147,15 @@ func Setup(c *core.Core) (stop func(), err error) {
 	if err := backfill(c, agents, now, growth); err != nil {
 		log.Printf("demo: back-fill: %v", err)
 	}
+	// core.New looked for growing storages before there was a history; the next run is in an hour.
+	if err := c.UpdateForecasts(); err != nil {
+		log.Printf("demo: forecast: %v", err)
+	}
 	if c.Opt.Public {
 		replayPast(c, agents, pve, now)
+		if err := demoBackups(c, now); err != nil {
+			log.Printf("demo: backups: %v", err)
+		}
 	} else {
 		createWindows(c)
 		createStatusPage(c, now)

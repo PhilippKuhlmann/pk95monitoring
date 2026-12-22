@@ -3,13 +3,30 @@
 package app
 
 import (
+	"os"
+	"os/exec"
 	"os/signal"
+	"strings"
 	"syscall"
 	"testing"
 )
 
 // A disk that was full at the first start leaves no half pair: it would stop every later start.
 func TestCertAfterFullDisk(t *testing.T) {
+	// In a process of its own: the limit counts for the whole process, also for the log "go test"
+	// writes for its cache at any time.
+	if os.Getenv("PK95MON_TEST_FULL_DISK") == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestCertAfterFullDisk$", "-test.v")
+		cmd.Env = append(os.Environ(), "PK95MON_TEST_FULL_DISK=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if strings.Contains(string(out), "--- SKIP") {
+			t.Skip(string(out))
+		}
+		return
+	}
 	d := t.TempDir()
 	signal.Ignore(syscall.SIGXFSZ)
 	defer signal.Reset(syscall.SIGXFSZ)

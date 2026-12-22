@@ -28,6 +28,7 @@ type Agent struct {
 	Buffer     *Buffer // optional: without it, undelivered reports are lost
 	Collector  Reporter
 	Updater    *Updater // optional
+	Trial      *Trial   // set while this version is new and has to prove itself
 	Log        *slog.Logger
 
 	failures int // consecutive failed reports (to log the first one and the recovery)
@@ -51,7 +52,7 @@ func New(configPath string, log *slog.Logger) (*Agent, error) {
 		log.Error("buffer unavailable, reports are lost while the server is unreachable", "err", err)
 		a.Buffer = nil
 	}
-	if a.Updater, err = NewUpdater(client, log); err != nil {
+	if a.Updater, err = NewUpdater(client, UpdateStatePath(configPath), log); err != nil {
 		log.Warn("self-update unavailable", "err", err)
 		a.Updater = nil
 	}
@@ -86,9 +87,17 @@ func (a *Agent) Cycle(ctx context.Context) (time.Duration, error) {
 	if ctx.Err() != nil {
 		return 0, nil
 	}
-	reply, err := a.Client.Report(ctx, rep)
+	live := rep
+	if a.Updater != nil {
+		live.UpdateFailed = a.Updater.failure
+	}
+	reply, err := a.Client.Report(ctx, live)
 	if err != nil {
 		return a.failed(ctx, rep, err), nil
+	}
+	a.Trial.delivered()
+	if a.Updater != nil {
+		a.Updater.reported()
 	}
 	if a.failures > 0 {
 		a.Log.Info("server reachable again", "failures", a.failures)

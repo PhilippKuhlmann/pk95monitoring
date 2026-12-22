@@ -206,6 +206,7 @@ const RANK = { ok: 0, disabled: 0, maintenance: 0, unknown: 1, warn: 2, crit: 3 
 // and next to the name on the device page.
 const SRC_LABELS = { agent: "Agent", snmp: "SNMP", net: "Netzwerk-Checks", nut: "NUT", redfish: "Redfish" };
 const srcLabel = (typ) => SRC_LABELS[typ] || "API";
+const srcName = (d) => SRC_LABELS[d.type] || TYPE_LABELS[d.type] || d.type;
 const srcText = (typ, types) => [...new Set([typ, ...types].map(srcLabel))].join(" + ");
 const attTag = (d, types = d.attached_types || []) => (int(d.attached) > 0 || types.length ? ` <span class="tag att-tag" title="Ein Gerät, die Daten kommen über ${esc(srcText(d.type, types).replace(/ \+ /g, " und "))}">${esc(srcText(d.type, types))}</span>` : "");
 const statePill = (s, dot = true) => { const [l, t] = STATES[s] || STATES.unknown; return pill(l, t, dot); };
@@ -2230,13 +2231,21 @@ PAGES["/devices/:id"] = async (el, token) => {
     return;
   }
   if (token !== pageToken) return;
-  const hash = location.hash.slice(1);
+  const [hash, hashDev] = location.hash.slice(1).split("=").map((x) => { try { return decodeURIComponent(x); } catch (e) { return x; } });
+  // moved: an attached device has no page of its own, its main device shows everything
+  const moved = (r) => {
+    if (!r.parent) return false;
+    history.replaceState({}, "", hash === "settings" ? setPath(r.parent.id, id) : `/devices/${enc(r.parent.id)}${location.hash}`);
+    render();
+    return true;
+  };
+  if (moved(data)) return;
   const shown = DTABS.filter(([k]) => k !== "settings" || can("admin"));
   let tab = shown.some(([k]) => k === hash) ? hash : "overview";
   let seq = 0;
   el.innerHTML = `<div data-head></div><div class="tabs" role="tablist" aria-label="Ansicht">${shown.map(([k, l, ic]) => `<button type="button" role="tab" id="tab-${k}" aria-controls="tabpanel" data-tab="${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}">${icon(ic)}${l}</button>`).join("")}</div><div data-body id="tabpanel" role="tabpanel"></div>`;
   const head = qs("[data-head]", el), body = qs("[data-body]", el);
-  const reload = async () => { const r = await GET(`/api/devices/${enc(id)}`); if (token !== pageToken) return; data = r; state.ovAt = 0; drawHead(); if (tab === "overview") drawTab(); };
+  const reload = async () => { const r = await GET(`/api/devices/${enc(id)}`); if (token !== pageToken || moved(r)) return; data = r; state.ovAt = 0; drawHead(); if (tab === "overview") drawTab(); };
   const ovAlive = () => token === pageToken && tab === "overview";
   // view: the status with the device's current rules applied (see projectStatus), without the
   // separate checks (updates, Windows events: own pages).
@@ -2260,6 +2269,8 @@ PAGES["/devices/:id"] = async (el, token) => {
   // devOf: this device or one attached to it, by id.
   const devOf = (d) => (d === id ? data.device : ((data.attached || []).find((a) => a && a.device && a.device.id === d) || {}).device);
   const rulesOf = (d) => (devOf(d) || {}).rules || [];
+  // setDev: the device the settings tab shows, this one or an attached one
+  let setDev = devOf(hashDev) ? hashDev : id;
   // saveDevice changes a stored device (this one or an attached one): fresh GET, mutate, PUT (empty
   // secrets keep the stored ones). Saves run one after another, so quick clicks do not overwrite each other.
   let saveQ = Promise.resolve(), busy = 0, wantFocus = null;
@@ -2300,7 +2311,7 @@ PAGES["/devices/:id"] = async (el, token) => {
   };
 
   const drawHead = () => {
-    const dv = data.device, st = view(), att = attachedViews(), par = data.parent || null;
+    const dv = data.device, st = view(), att = attachedViews();
     let s = devState({ ...dv, state: st.state });
     // a parent shows the worst state of itself and its attached agents (as in the device list)
     if (s !== "disabled" && s !== "maintenance") for (const a of att) { const x = devState({ ...a.device, state: a.status.state }); if (RANK[x] > RANK[s] && STATES[x]) s = x; }
@@ -2317,7 +2328,7 @@ PAGES["/devices/:id"] = async (el, token) => {
       os ? mi(/windows/i.test(os) ? "desktop" : "terminal", "Betriebssystem", esc(os)) : "",
       mi("clock", "Letzter Kontakt", st.last_poll ? `Kontakt ${esc(fmtAgo(st.last_poll))}` : "noch kein Kontakt", st.last_poll ? `Letzter Kontakt ${fmtTime(st.last_poll, true)}` : "Letzter Kontakt"),
       // attached devices: one device – the sources next to the name, each with a link to its settings
-      ...att.map((a) => mi("link", "Angehängt", `${esc(SRC_LABELS[a.device.type] || TYPE_LABELS[a.device.type] || a.device.type)} <a href="/devices/${enc(a.device.id)}" data-go title="Details und Einstellungen">${esc(a.device.name)}</a>${a.device.agent && a.device.agent.version ? ` <span class="mono">${esc(a.device.agent.version)}</span>` : ""}`)),
+      ...att.map((a) => mi("link", "Angehängt", `${esc(srcName(a.device))} ${can("admin") ? `<a href="${setPath(id, a.device.id)}" data-go title="Einstellungen">${esc(a.device.name)}</a>` : esc(a.device.name)}${a.device.agent && a.device.agent.version ? ` <span class="mono">${esc(a.device.agent.version)}</span>` : ""}`)),
       dep.on ? mi("link", "Hängt ab von", `hängt ab von <a href="/devices/${enc(dep.on.id)}" data-go>${esc(dep.on.name)}</a>`, dep.inherited ? "Vom übergeordneten Gerät übernommen" : "Ist dieses Gerät ausgefallen, meldet sich nur dieses") : "",
       behind.length ? mi("link", "Dahinter", `dahinter ${plural(behind.length, "Gerät", "Geräte")}`, "Diese Geräte hängen davon ab:\n" + behind.map((x) => x.name).join("\n")) : "",
       wins.length ? mi("wrench", "Wartungsfenster", `<a href="/maintenance" data-go>${wins.length === 1 ? esc(wins[0].name) : `${wins.length} Wartungsfenster`}</a>${wins[0].next ? ` <span class="dm-next">nächstes ${esc(fmtTime(wins[0].next))}</span>` : ""}`, wins.map((w) => w.name + ": " + w.schedule).join("\n")) : "",
@@ -2325,9 +2336,7 @@ PAGES["/devices/:id"] = async (el, token) => {
     const mt = dv.maintenance && dv.maintenance.until > nowSec();
     const cause = dep.cause || null;
     let notes = "";
-    if (par) notes += callout("", `Gehört zu ${par.name}`, `${dv.type === "agent" ? "Dieser Agent" : "Dieses Gerät"} ergänzt <a href="/devices/${enc(par.id)}" data-go>${esc(par.name)}</a>${dv.node ? ` als Host <b>${esc(dv.node)}</b>` : ""}. Seine Checks stehen dort in der Liste wie die eigenen von ${esc(par.name)}; Werte, Schwellwerte und Regeln bleiben hier, Alarme heißen „${esc(attLabel(dv, par) ? `${par.name} / ${attLabel(dv, par)}` : par.name)}“.`,
-      `<a class="btn gray sm" href="/devices/${enc(par.id)}" data-go>${icon("back")} Zu ${esc(par.name)}</a><button class="btn gray sm" type="button" data-detach>${icon("eject")} Lösen</button>`);
-    else (data.suggest || []).slice(0, 3).forEach((g, i) => {
+    (data.suggest || []).slice(0, 3).forEach((g, i) => {
       const agent = dv.type === "agent";
       notes += callout("", `Gehört ${agent ? "dieser Server" : "dieses Gerät"} zu ${g.name}${g.node ? ` (Knoten ${g.node})` : ""}?`,
         `${agent ? "Hostname oder IP-Adressen passen" : "Die Adresse passt"} zu <b>${esc(g.name)}</b> (${esc(TYPE_LABELS[g.type] || g.type)}). Zugeordnet ist es ein Gerät: Die Checks ${agent ? "des Agents" : "dieses Geräts"} stehen dort in der Liste wie die eigenen, in den Listen steht nur noch ${esc(g.name)}.`,
@@ -2350,30 +2359,31 @@ PAGES["/devices/:id"] = async (el, token) => {
         list.map((c) => `<a href="${checkPath(c.dev, c.key)}" data-go>${esc(c.name || c.key)}</a>${reasonText(c) ? ` <span class="muted" title="${esc(reasonText(c))}">– ${esc(reasonText(c).length > 110 ? reasonText(c).slice(0, 108) + " …" : reasonText(c))}</span>` : ""}`).join("<br>"),
         sec ? `<a class="btn gray sm" href="${sec}" data-go>${icon(SECTION_ICONS[sec] || "list")} Zu ${esc(label)}</a>` : "");
     }
-    if (dv.type === "agent" && !st.last_poll) notes += callout("", "Wartet auf den Agent", "Der Agent hat noch keinen Bericht geschickt. Läuft der Dienst <code>pk95agent</code> auf dem Server?");
+    // the same for the attached devices: they have no page of their own
+    for (const { device: d } of att) {
+      const what = `${srcName(d)} ${d.name}`;
+      if (d.enabled === false) { notes += callout("yellow", `${what} ist deaktiviert`, "Seine Checks fehlen hier." + (can("admin") ? ` In den <a href="${setPath(id, d.id)}" data-go>Einstellungen</a> schaltest du es unter „Bearbeiten“ wieder ein.` : "")); continue; }
+      if (!mt && d.maintenance && d.maintenance.until > nowSec()) notes += callout("", `${what}: Wartung bis ${fmtTime(d.maintenance.until, true)}`, (d.maintenance.note ? esc(d.maintenance.note) + " – " : "") + "Seine Alarme und Benachrichtigungen sind bis dahin stumm.", `<button class="btn gray sm" type="button" data-maint-end="${esc(d.id)}">${icon("stop")} Wartung beenden</button>`);
+      if (d.no_alerts && !dv.no_alerts) notes += callout("", `${what}: keine Alarme`, "Seine Zustände werden nur angezeigt.");
+    }
+    for (const w of [{ device: dv, status: st }, ...att]) if (w.device.type === "agent" && w.device.enabled !== false && !w.status.last_poll) notes += callout("", `Wartet auf den Agent${w.device === dv ? "" : " " + w.device.name}`, "Der Agent hat noch keinen Bericht geschickt. Läuft der Dienst <code>pk95agent</code> auf dem Server?");
     const html = pageHead(`${esc(dv.name)} ${statePill(s)}${att.length ? attTag(dv, att.map((a) => a.device.type)) : ""}`, sub,
       `${pollBtn(dv)}
-       ${dv.type !== "agent" && dv.type !== "m365" && !par ? `<button class="btn gray" type="button" data-attach>${icon("link")} Anhängen</button>` : ""}
+       ${dv.type !== "agent" && dv.type !== "m365" ? `<button class="btn gray" type="button" data-attach>${icon("link")} Anhängen</button>` : ""}
        <button class="btn gray" type="button" data-maint>${icon("wrench")} Wartung</button>
        <button class="btn gray need-admin" type="button" data-edit>${icon("pencil")} Bearbeiten</button>
-       <button class="ib red need-admin" type="button" data-del title="Löschen" aria-label="Gerät löschen">${icon("trash")}</button>`, par ? [`/devices/${enc(par.id)}`, par.name] : ["/devices", "Geräte"]) + notes;
+       <button class="ib red need-admin" type="button" data-del title="Löschen" aria-label="Gerät löschen">${icon("trash")}</button>`, ["/devices", "Geräte"]) + notes;
     keepView(head, () => { head.innerHTML = html; });
     bindPoll(head);
     qs("[data-maint]", head).onclick = () => maintenanceDialog(data.device, reload);
-    const me = qs("[data-maint-end]", head);
-    if (me) me.onclick = () => run(me, async () => { await POST(`/api/devices/${enc(id)}/maintenance`, { until: 0, note: "" }); await reload(); }, "Wartung beendet.");
+    qsa("[data-maint-end]", head).forEach((me) => me.onclick = () => run(me, async () => { await POST(`/api/devices/${enc(me.dataset.maintEnd || id)}/maintenance`, { until: 0, note: "" }); await reload(); }, "Wartung beendet."));
     qs("[data-edit]", head).onclick = (e) => run(e.currentTarget, async () => deviceForm((await GET(`/api/devices/${enc(id)}`)).device, dv.type, reload));
-    qs("[data-del]", head).onclick = () => deleteDevice({ ...data.device, attached: att.length }, async () => go(par ? `/devices/${enc(par.id)}` : "/devices"));
+    qs("[data-del]", head).onclick = () => deleteDevice({ ...data.device, attached: att.length }, async () => go("/devices"));
     const ab = qs("[data-attach]", head);
     if (ab) ab.onclick = () => attachDialog(data.device, view(), reload);
-    const db = qs("[data-detach]", head);
-    if (db) db.onclick = async () => {
-      if (!(await confirmDialog({ title: `${dv.name} von ${par.name} lösen?`, text: `${dv.type === "agent" ? "Der Agent" : "Das Gerät"} ist danach wieder ein eigenes Gerät in der Liste. Werte, Einstellungen und Alarme bleiben erhalten.`, button: "Lösen", tone: "", ic: "eject" }))) return;
-      run(db, async () => { await POST(`/api/devices/${enc(id)}/detach`); seriesCache.clear(); await reload(); }, `${dv.name} ist wieder ein eigenes Gerät.`);
-    };
     qsa("[data-suggest]", head).forEach((b) => b.onclick = () => {
       const g = (data.suggest || [])[+b.dataset.suggest];
-      if (g) run(b, async () => { await POST(`/api/devices/${enc(g.id)}/attach`, { agent_id: id, node: g.node || "" }); await reload(); }, `${dv.name} gehört jetzt zu ${g.name}.`);
+      if (g) run(b, async () => { await POST(`/api/devices/${enc(g.id)}/attach`, { agent_id: id, node: g.node || "" }); seriesCache.clear(); await reload(); }, `${dv.name} gehört jetzt zu ${g.name}.`);
     });
   };
 
@@ -2385,8 +2395,42 @@ PAGES["/devices/:id"] = async (el, token) => {
       if (tab === "overview") drawOverview();
       else if (tab === "charts") await chartsTab(body, data.device, data.status || {}, alive, attachedViews());
       else if (tab === "alerts") { body.innerHTML = ""; await alertsBlock(body, `device=${enc(id)}&state=all`, { device: false, emptyTitle: "Noch keine Alarme", emptyText: "Hier erscheint, wann welcher Check auffällig war." }, alive); }
-      else await deviceSettingsTab(body, data.device, alive, reload, view());
+      else await settingsTab(alive);
     } catch (e) { if (alive()) body.innerHTML = callout("red", "Konnte nicht geladen werden", esc(e.message)); }
+  };
+
+  // settingsTab: with attached devices a switch chooses whose settings are shown; an attached one
+  // also gets what the page head offers for the device itself.
+  const settingsTab = async (alive) => {
+    const att = attachedViews(), a = att.find((x) => x.device.id === setDev);
+    if (!a && setDev !== id) { setDev = id; history.replaceState({}, "", setPath(id)); } // detached or deleted meanwhile
+    if (!att.length) return deviceSettingsTab(body, data.device, alive, reload, view());
+    const dv = a ? a.device : data.device, ag = dv.agent || {};
+    const facts = a ? [dv.host ? `<span class="mono">${esc(dv.host)}</span>` : "", ag.platform ? esc([ag.platform, ag.platform_version].filter(Boolean).join(" ")) : "", ag.version ? `Agent <span class="mono">${esc(ag.version)}</span>` : "", dv.node ? `Knoten ${esc(dv.node)}` : "", a.status.last_poll ? `Kontakt ${esc(fmtAgo(a.status.last_poll))}` : "noch kein Kontakt"].filter(Boolean).join(" · ") : "";
+    body.innerHTML = `<div class="set-src"><div class="seg" role="group" aria-label="Einstellungen für">${[data.device, ...att.map((x) => x.device)].map((d) => `<button type="button" data-set-dev="${esc(d.id)}" aria-pressed="${d.id === dv.id}">${esc(d.id === id ? `${d.name} (${srcLabel(d.type)})` : `${srcName(d)} ${d.name}`)}</button>`).join("")}</div>
+      ${a ? `<div class="set-src-dev"><span class="muted small">${facts}</span><div class="flex">${pollBtn(dv)}
+        <button class="btn gray" type="button" data-src-edit>${icon("pencil")} Bearbeiten</button>
+        <button class="btn gray" type="button" data-src-detach>${icon("eject")} Lösen</button>
+        <button class="ib red" type="button" data-src-del title="Löschen" aria-label="${esc(dv.name)} löschen">${icon("trash")}</button></div></div>` : ""}</div><div data-set-body></div>`;
+    qsa("[data-set-dev]", body).forEach((b) => b.onclick = async () => {
+      setDev = b.dataset.setDev;
+      history.replaceState({}, "", setPath(id, setDev));
+      await drawTab();
+      const n = qs(`[data-set-dev="${CSS.escape(setDev)}"]`, body);
+      if (n) n.focus();
+    });
+    if (a) {
+      bindPoll(body);
+      const changed = async () => { await reload(); if (tab === "settings") await drawTab(); };
+      qs("[data-src-edit]", body).onclick = (e) => run(e.currentTarget, async () => deviceForm((await GET(`/api/devices/${enc(dv.id)}`)).device, dv.type, changed));
+      qs("[data-src-del]", body).onclick = () => deleteDevice(dv, changed);
+      const db = qs("[data-src-detach]", body);
+      db.onclick = async () => {
+        if (!(await confirmDialog({ title: `${dv.name} von ${data.device.name} lösen?`, text: `${dv.type === "agent" ? "Der Agent" : "Das Gerät"} ist danach wieder ein eigenes Gerät in der Liste. Werte, Einstellungen und Alarme bleiben erhalten.`, button: "Lösen", tone: "", ic: "eject" }))) return;
+        run(db, async () => { await POST(`/api/devices/${enc(dv.id)}/detach`); seriesCache.clear(); await changed(); }, `${dv.name} ist wieder ein eigenes Gerät.`);
+      };
+    }
+    await deviceSettingsTab(qs("[data-set-body]", body), dv, alive, reload, a ? a.status : view());
   };
 
   // drawOverview renders the checks and keeps focus, inner scroll positions and open panels.
@@ -2570,7 +2614,7 @@ PAGES["/devices/:id"] = async (el, token) => {
     tab = b.dataset.tab;
     tabs.forEach((x) => { x.setAttribute("aria-selected", x === b); x.tabIndex = x === b ? 0 : -1; });
     if (focus) b.focus();
-    history.replaceState({}, "", location.pathname + (tab === "overview" ? "" : "#" + tab));
+    history.replaceState({}, "", location.pathname + (tab === "overview" ? "" : tab === "settings" && setDev !== id ? "#settings=" + enc(setDev) : "#" + tab));
     drawTab();
   };
   tabs.forEach((b, i) => {
@@ -2582,11 +2626,12 @@ PAGES["/devices/:id"] = async (el, token) => {
   drawHead();
   await drawTab();
   const show = (r) => {
+    if (moved(r)) return;
     data = r; drawHead();
     // no redraw while a mode menu is open or a change is being saved
     if (tab === "overview" && !modeMenuOpen && !busy) drawTab();
   };
-  if (token === pageToken) onPolled = (d, r) => { if (d === id) show(r); };
+  if (token === pageToken) onPolled = (d, r) => { if (d === id) show(r); else if (devOf(d)) reload(); };
   every(30000, token, async () => {
     const r = await GET(`/api/devices/${enc(id)}`);
     if (token === pageToken) show(r);
@@ -2726,7 +2771,7 @@ function attachDialog(dv, st, done) {
         const f = qs('[data-field="agent_id"]', dl);
         let h = qs(".hint", f);
         if (!h) { h = document.createElement("span"); h.className = "hint"; f.insertBefore(h, qs(".err", f)); }
-        h.textContent = free.length ? "Nur Agents, die noch zu keinem Gerät gehören." : "Alle angemeldeten Agents gehören schon zu einem Gerät. Installiere einen neuen oder löse einen Agent auf seiner Seite.";
+        h.textContent = free.length ? "Nur Agents, die noch zu keinem Gerät gehören." : "Alle angemeldeten Agents gehören schon zu einem Gerät. Installiere einen neuen oder löse einen Agent in den Einstellungen seines Geräts.";
         show();
       };
       // the one-liners depend on the node: GET /api/agents?device=<id>&node=<node>
@@ -3186,6 +3231,8 @@ function modeBtn(c) {
 const cardTone = (c) => (isQuiet(c) || (c.absent && c.state === "ok") ? "quiet" : c.acked ? "ok" : ["ok", "warn", "crit"].includes(c.state) ? c.state : "unknown");
 
 // checkPath is the URL of the check page; ":" stays readable, "/" is encoded.
+// setPath is the settings tab of a device, showing the settings of dev (the device or an attached one).
+const setPath = (id, dev = id) => `/devices/${enc(id)}#settings${dev === id ? "" : "=" + enc(dev)}`;
 const checkPath = (devId, key) => `/devices/${enc(devId)}/checks/${enc(key).replace(/%3A/gi, ":")}`;
 // A device page lists the checks of its attached devices (an agent on a Proxmox host) as its own;
 // they carry dev = the attached device's id, so links, rules and alerts stay that device's.
@@ -5297,7 +5344,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
       : par ? [`/devices/${enc(par.id)}`, par.name] : [`/devices/${enc(dv.id)}`, dv.name];
     const group = (c && c.group) || hGroup || "";
     // a check of an attached device is one of its parent's: the source only says where it comes from
-    const sub = [par ? `über ${esc(SRC_LABELS[dv.type] || TYPE_LABELS[dv.type] || dv.type)} <a href="/devices/${enc(dv.id)}" data-go title="Details und Einstellungen">${esc(dv.name)}</a>` : "", group ? esc(group) : "", c && c.since ? `Zustand ${sinceCell(c)}` : "", data.status && data.status.last_poll ? `<span title="Letzte Prüfung ${esc(fmtTime(data.status.last_poll, true))}">geprüft ${esc(fmtAgo(data.status.last_poll))}</span>` : "", `<span class="mono">${esc(key)}</span>`].filter(Boolean).join(" · ");
+    const sub = [par ? `über ${esc(srcName(dv))} ${can("admin") ? `<a href="${setPath(par.id, dv.id)}" data-go title="Einstellungen">${esc(dv.name)}</a>` : esc(dv.name)}` : "", group ? esc(group) : "", c && c.since ? `Zustand ${sinceCell(c)}` : "", data.status && data.status.last_poll ? `<span title="Letzte Prüfung ${esc(fmtTime(data.status.last_poll, true))}">geprüft ${esc(fmtAgo(data.status.last_poll))}</span>` : "", `<span class="mono">${esc(key)}</span>`].filter(Boolean).join(" · ");
     const mode = ruleMode(dv.rules || [], key);
     const modeL = c && isNew(c) ? "Neu – entscheiden" : RULE_MODE_SHORT[mode];
     const modeB = c && key !== REACH_KEY ? `<button class="btn gray ck-mode${isQuiet(c) ? " quiet" : ""}" type="button" data-ck-mode data-fk="mode" aria-haspopup="menu" aria-expanded="false" aria-label="Überwachung: ${esc(modeL)} – ändern">${icon(c && isNew(c) ? "sparkles" : mode === "quiet" ? "eye" : "bell")} ${esc(modeL)}</button>` : "";
@@ -5398,7 +5445,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
 
   const drawThr = () => {
     const { c } = check();
-    const link = `<a class="btn gray sm" href="/devices/${enc(id)}#settings" data-go>${icon("pencil")} Schwellwerte ändern</a>`;
+    const link = `<a class="btn gray sm" href="${setPath(data.parent ? data.parent.id : id, id)}" data-go>${icon("pencil")} Schwellwerte ändern</a>`;
     const headH = `<div class="panel-head"><div class="panel-title">Schwellwerte</div>${link}</div>`;
     if (settings === undefined) { thrBox.innerHTML = headH + `<div class="flex muted small"><span class="spinner"></span> Lade …</div>`; return; }
     if (settings === null) { thrBox.innerHTML = headH + `<p class="muted small">Die Schwellwerte konnten nicht geladen werden.</p>`; return; }
@@ -5794,7 +5841,7 @@ PAGES["/agents"] = async (el, token) => {
             <tr><td>Server-Adresse</td><td class="mono">${esc(r.server_url || "—")}<div class="t-sub" style="font-family:var(--font)">So erreichen die Agents diesen Server. Ändern unter <a href="/settings" data-go>Einstellungen → Allgemein</a>.</div></td></tr>
             <tr><td>Fingerabdruck</td><td><span class="mono small">${esc(r.fingerprint || "—")}</span><div class="t-sub">Der Agent prüft das Zertifikat dieses Servers anhand des Fingerabdrucks – auch wenn es selbst signiert ist.</div></td></tr>
             <tr><td>Version</td><td>${esc(r.version || "—")}</td></tr>
-            <tr><td>Updates</td><td>${r.auto_update ? `${pill("automatisch", "green")} <span class="small muted">Agents aktualisieren sich selbst auf diese Version.</span>` : `${pill("aus")} <span class="small muted">Einschalten unter <a href="/settings#agents" data-go>Einstellungen → Agents</a>.</span>`}</td></tr>
+            <tr><td>Updates</td><td>${r.auto_update ? `${pill("automatisch", "green")} <span class="small muted">Agents aktualisieren sich selbst auf diese Version.</span>${(r.rollout || []).map((x) => `<div class="t-sub">${x.stopped ? `${pill("angehalten", "amber")} ` : ""}${esc(x.text)}</div>`).join("")}` : `${pill("aus")} <span class="small muted">Einschalten unter <a href="/settings#agents" data-go>Einstellungen → Agents</a>.</span>`}</td></tr>
           </table></div>
         <div class="panel flush"><div class="panel-head"><div class="panel-title">Agent-Dateien</div></div>
           ${bins.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>System</th><th>Datei</th><th class="num">Größe</th><th>SHA-256</th><th></th></tr></thead><tbody>
@@ -8799,7 +8846,7 @@ PAGES["/settings"] = async (el, token) => {
       <div class="panel"><div class="panel-head"><div class="panel-title">Agents</div></div>
         <form class="form" data-agentset novalidate><div class="form-error" hidden></div>
           <div class="section"><div class="section-title">Aktualisierung</div>
-          ${field({ name: "auto_update", label: "Agents automatisch aktualisieren", type: "checkbox", value: agc.auto_update, hint: "Ältere Agents laden beim nächsten Bericht die Version dieses Servers, prüfen die Prüfsumme und starten neu." })}
+          ${field({ name: "auto_update", label: "Agents automatisch aktualisieren", type: "checkbox", value: agc.auto_update, hint: "Ältere Agents laden die Version dieses Servers, prüfen sie und starten neu – zuerst zwei je Betriebssystem, die übrigen, wenn sie dort 30 Minuten läuft. Startet sie nicht richtig, kehrt der Agent zur bisherigen Version zurück." })}
           </div>
           <div class="section"><div class="section-title">Windows- und Linux-Updates</div>
           <p class="hint" style="margin:-8px 0 0">Ob ausstehende Updates überwacht werden, stellst du auf der Seite <a href="/updates" data-go>Updates</a> unter „Überwachung einstellen“ ein.</p></div>

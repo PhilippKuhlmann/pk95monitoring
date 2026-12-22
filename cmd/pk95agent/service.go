@@ -38,6 +38,7 @@ WantedBy=multi-user.target
 type program struct {
 	cfgPath string
 	log     *slog.Logger
+	trial   *agent.Trial // this version is new and has to prove itself
 	cancel  context.CancelFunc
 	done    chan struct{}
 }
@@ -68,6 +69,7 @@ func (p *program) loop(ctx context.Context) {
 	for {
 		a, err := agent.New(p.cfgPath, p.log)
 		if err == nil {
+			a.Trial = p.trial
 			err = a.Run(ctx)
 			if errors.Is(err, agent.ErrRestart) {
 				exe := ""
@@ -130,13 +132,19 @@ func runService(args []string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := agent.Load(abs); err != nil && service.Interactive() {
-		return fmt.Errorf("%w – zuerst „pk95agent install“ ausführen", err)
-	}
 	exe, _ := os.Executable()
 	log := slog.New(slog.NewTextHandler(logWriter(abs), nil))
 	slog.SetDefault(log)
-	s, err := newServiceWith(&program{cfgPath: abs, log: log}, abs, exe)
+	// Before anything else that could fail in a new version.
+	target := exe
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		target = r
+	}
+	trial := agent.BeginTrial(abs, target, log)
+	if _, err := agent.Load(abs); err != nil && service.Interactive() {
+		return fmt.Errorf("%w – zuerst „pk95agent install“ ausführen", err)
+	}
+	s, err := newServiceWith(&program{cfgPath: abs, log: log, trial: trial}, abs, exe)
 	if err != nil {
 		return err
 	}
@@ -291,7 +299,7 @@ func samePath(a, b string) bool {
 func removeConfig(cfgPath string) bool {
 	dir := filepath.Dir(cfgPath)
 	removed := false
-	for _, p := range []string{cfgPath, agent.BufferPath(cfgPath), filepath.Join(dir, "agent.log"), filepath.Join(dir, "agent.log.1")} {
+	for _, p := range []string{cfgPath, agent.BufferPath(cfgPath), agent.UpdateStatePath(cfgPath), filepath.Join(dir, "agent.log"), filepath.Join(dir, "agent.log.1")} {
 		if os.Remove(p) == nil {
 			removed = true
 		}

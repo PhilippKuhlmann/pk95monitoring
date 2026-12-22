@@ -285,6 +285,9 @@ func TestRunPublicDemo(t *testing.T) {
 	if list, _ := os.ReadDir(tmp); len(list) != 1 {
 		t.Errorf("%d entries in the temporary directory", len(list))
 	}
+	if list, _ := filepath.Glob(filepath.Join(tmp, "*", "backups", "pk95mon-*.tar.gz")); len(list) != 8 {
+		t.Errorf("sample backups %v", list)
+	}
 	cancel()
 	select {
 	case err := <-errc:

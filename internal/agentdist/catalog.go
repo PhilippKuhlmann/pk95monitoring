@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"pk95monitoring/internal/release"
 )
 
 // Binary is one agent build offered for download.
@@ -30,13 +32,7 @@ var Targets = []struct{ OS, Arch string }{
 }
 
 // FileName is the file of a build in the agent directory, e.g. pk95agent-windows-amd64.exe.
-func FileName(goos, goarch string) string {
-	name := "pk95agent-" + goos + "-" + goarch
-	if goos == "windows" {
-		name += ".exe"
-	}
-	return name
-}
+func FileName(goos, goarch string) string { return release.AgentFile(goos, goarch) }
 
 type cached struct {
 	size  int64
@@ -83,6 +79,30 @@ func (c *Catalog) Lookup(goos, goarch string) (Binary, string, bool) {
 		}
 	}
 	return Binary{}, "", false
+}
+
+// Signed returns the vendor's description of the release and its signature, empty when the
+// binaries are not signed. The agents check them, the server only passes them on.
+func (c *Catalog) Signed() (manifest, signature string) {
+	m, err := readSmall(filepath.Join(c.dir, release.ManifestFile))
+	if err != nil {
+		return "", ""
+	}
+	s, err := readSmall(filepath.Join(c.dir, release.SigFile))
+	if err != nil {
+		return "", ""
+	}
+	return m, s
+}
+
+func readSmall(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, release.MaxManifest+1))
+	return string(b), err
 }
 
 func (c *Catalog) binary(goos, goarch string) (Binary, string) {

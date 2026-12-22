@@ -281,6 +281,7 @@ type Core struct {
 
 	mu      sync.Mutex // guards devices, rt, open, windows and winActive
 	devices map[string]model.Device
+	rollout *agentRollout // loaded with the first use (loadRollout)
 	rt      map[string]*devState
 	open    map[string]*openAlert // by alertKey(device, check)
 	windows map[string]MaintWindow

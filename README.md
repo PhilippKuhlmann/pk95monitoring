@@ -25,11 +25,11 @@ Oberfläche: was sie bedeuten und was zu tun ist.
 | Bereich | Umfang |
 |---|---|
 | **Virtualisierung** | Proxmox VE (Cluster, Knoten, VMs, Container, ZFS, SMART, Replikation) und Hyper-V (VMs, Prüfpunkte, Replikat) |
-| **Server** | Linux und Windows mit Agent: CPU, Arbeitsspeicher, Festplatten, Dienste, Updates, Systemprotokolle |
+| **Server** | Linux und Windows mit Agent: CPU, Arbeitsspeicher, Festplatten, Dienste, Updates, Virenschutz, Systemprotokolle |
 | **Anwendungen** | Active Directory, SQL Server, Docker und Podman – vom Agent selbst erkannt |
 | **Sicherungen** | Proxmox-Sicherungen, Proxmox Backup Server, Veeam Backup & Replication |
 | **Netzwerk** | Switches, NAS und Drucker per SNMP, UniFi-Konsolen mit Access Points und Kameras |
-| **Firewalls** | OPNsense, Sophos Firewall, Securepoint UTM: VPN-Tunnel, Hochverfügbarkeit, Dienste, Lizenzen |
+| **Firewalls** | OPNsense, Sophos Firewall, Securepoint UTM: VPN-Tunnel, Hochverfügbarkeit, Dienste, Lizenzen, Firmware-Updates |
 | **Hardware** | iDRAC, iLO, XCC und Supermicro über Redfish; USV über SNMP oder NUT |
 | **Cloud und Web** | Microsoft 365 / Entra ID, Webseiten, Zertifikate, Domains, Ping, TCP-Ports, DNS |
 
@@ -37,10 +37,13 @@ Dazu kommen:
 
 - **Eigene Dashboards** aus Balken, Säulen, Torten, Ringen, Tachos, Verläufen, Zahlen, offenen Problemen, Text und Uhr, z. B. für alle Hardware-Server – auch im Vollbild auf dem Fernseher, etwa mit einem Raspberry Pi. Die Übersichtsseite lässt sich genauso frei gestalten
 - **Alarme** per E-Mail, Telegram, ntfy, Gotify oder Webhook – mit Regeln, Eskalation, Ruhezeiten und Wartungsfenstern
+- **Abhängigkeiten:** Fällt ein Switch aus, meldet sich nur er und nicht jedes Gerät dahinter
 - **Statusseiten** für Kunden hinter einem geheimen Link, je Seite für die letzte Stunde, 24 Stunden oder 30 Tage
 - **Prognosen und Fristen:** wann ein Speicher voll ist, wann Zertifikate, Domains und Lizenzen ablaufen
 - **Netzwerk-Scan**, der noch nicht überwachte Geräte findet und einen passenden Vorschlag macht
 - **Verlauf** bis zu einem Jahr und Verfügbarkeitsberichte, auf Wunsch jeden Monat per E-Mail
+- **Benutzer** mit drei Rollen, Anmeldung mit Passkey oder Zwei-Faktor-Code
+- **Eigene Sicherung** jede Nacht, Wiederherstellen per Klick, und ein Lebenszeichen nach außen, falls das Monitoring selbst ausfällt
 
 Die vollständige Liste steht unter [Alle Funktionen](docs/features.md).
 
@@ -58,6 +61,10 @@ Die vollständige Liste steht unter [Alle Funktionen](docs/features.md).
 <tr>
 <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/eventlog-dark.webp"><img src="docs/images/eventlog-light.webp" alt="Auffällige Ereignisse aus Windows- und Linux-Protokollen"></picture><br><b>Systemprotokolle</b> – Windows und Linux, nach Regeln gefiltert</td>
 <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/expiry-dark.webp"><img src="docs/images/expiry-light.webp" alt="Ablaufende Zertifikate, Domains, Lizenzen und volle Speicher"></picture><br><b>Ablaufdaten</b> – Zertifikate, Domains, Lizenzen, Speicher</td>
+</tr>
+<tr>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/boards-dark.webp"><img src="docs/images/boards-light.webp" alt="Dashboard mit Säulen, Balken, Ringen und Uhr"></picture><br><b>Dashboards</b> – frei gestaltbar, auch für den Fernseher</td>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/updates-dark.webp"><img src="docs/images/updates-light.webp" alt="Update-Stand aller Server mit offenen Sicherheitsupdates"></picture><br><b>Updates</b> – Windows, Linux, Proxmox und Firewalls</td>
 </tr>
 </table>
 
@@ -136,6 +143,9 @@ unberührt. Strg+C beendet sie. Für eine Demo hinter einem Proxy siehe
 3. **Benachrichtigungen einrichten:** *Einstellungen → Benachrichtigungen*, dann „Testnachricht senden“.
 4. **Feinschliff:** [Schwellwerte und Wartung](docs/monitoring.md#schwellwerte-und-alarme) anpassen und bei Bedarf eine
    [Statusseite](docs/monitoring.md#statusseiten) einschalten.
+5. **Absichern:** Unter *Einstellungen → Sicherung* eine Sicherung herunterladen und woanders aufbewahren. Mit dem
+   [Lebenszeichen](docs/monitoring.md#lebenszeichen-wenn-das-monitoring-selbst-ausfällt) erfährst du auch, wenn das
+   Monitoring selbst ausfällt.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/agents-dark.webp"><img src="docs/images/agents-light.webp" alt="Seite „Agents“ mit den fertigen Befehlen für Linux und Windows"></picture>
 
@@ -153,10 +163,10 @@ unter [Releases](https://github.com/PhilippKuhlmann/pk95monitoring/releases).
 
 | Seite | Inhalt |
 |---|---|
-| [Installation und Betrieb](docs/installation.md) | Mehrere Kunden auf einem Host, Reverse Proxy, Umgebungsvariablen, Passkeys, Zwei-Faktor-Anmeldung, Sicherung, Update, Sicherheit |
+| [Installation und Betrieb](docs/installation.md) | Mehrere Kunden auf einem Host, Reverse Proxy, Umgebungsvariablen, Benutzer und Rollen, Passkeys, Zwei-Faktor-Anmeldung, Passwort vergessen, Sicherung, Update, Sicherheit |
 | [Geräte anbinden](docs/devices.md) | Proxmox, Backup-Server, Veeam, SNMP, USV, Redfish, Firewalls, UniFi, Microsoft 365 |
-| [Agent für Linux und Windows](docs/agents.md) | Installation, Befehle, Active Directory, Hyper-V, SQL Server, Docker |
-| [Überwachen und benachrichtigen](docs/monitoring.md) | Checks auswählen, Schwellwerte, Benachrichtigungen, Statusseiten, Updates, Netzwerk-Scan |
+| [Agent für Linux und Windows](docs/agents.md) | Installation, Befehle, Virenschutz, Active Directory, Hyper-V, SQL Server, Docker |
+| [Überwachen und benachrichtigen](docs/monitoring.md) | Checks auswählen, Schwellwerte, Benachrichtigungen, Abhängigkeiten, Wartungsfenster, Dashboards, Statusseiten, Systemprotokolle, Berichte, Netzwerk-Scan |
 | [Externe API und Zentrale](docs/api.md) | Nur lesende API und Push an eine zentrale Instanz |
 | [Alle Funktionen](docs/features.md) | Die vollständige Liste |
 | [Entwicklung](docs/development.md) | Bauen, testen, Releases; Architektur in [DESIGN.md](DESIGN.md) (englisch) |
@@ -166,7 +176,7 @@ unter [Releases](https://github.com/PhilippKuhlmann/pk95monitoring/releases).
 ```
 Docker-Host
 └─ Container pk95monitoring (je Kunde einer)          Port 8443 (HTTPS, Weboberfläche + Agent-Endpunkte)
-   ├─ /data                                           SQLite-Datenbank, Zertifikat, Einrichtungscode
+   ├─ /data                                           SQLite-Datenbank, Zertifikat, Einrichtungscode, Sicherungen
    ├─ /opt/pk95monitoring/agents                      pk95agent für Linux amd64/arm64 und Windows amd64
    │
    ├─→ Proxmox VE      :8006  REST-API mit API-Token, Zertifikat per Fingerabdruck gepinnt

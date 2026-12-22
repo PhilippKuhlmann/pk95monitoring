@@ -37,6 +37,7 @@ the overview for them. Shared types: `internal/model/model.go` (read it first �
 | `internal/collect/partialtest` | test helper: the areas a collector reports as unread |
 | `internal/collect/netcheck` | ping, HTTP, TLS, TCP, DNS |
 | `internal/agent` | agent runtime (collect, push, buffer, self-update, service) |
+| `internal/release`, `cmd/pk95release` | signed agent releases: format and check; key generation and signing |
 | `internal/eventrules` | System log rules (Windows event log, Linux journal): built-in rules, merge, validation, XPath and journalctl queries, evaluation (pure Go; used by agent, core and demo) |
 | `internal/netscan` | network scan: expands ranges, pings, tries TCP ports, SNMP v2c system group, web title/certificate, Redfish root; classifies hosts with a suggestion |
 | `internal/antivirus` | Virus scanners on Windows: Microsoft Defender (Get-MpComputerStatus, Get-MpThreatDetection) and Securepoint Antivirus Pro (service GuardX, guardx.conf, application log): PowerShell queries, parsers and checks (pure Go; used by the Windows agent and the demo) |
@@ -67,7 +68,7 @@ the overview for them. Shared types: `internal/model/model.go` (read it first �
 | `deploy/updater.sh` | update helper on the Docker host (systemd path unit; see "Server update") |
 | `Dockerfile`, `docker-compose.yml` | image (linux/amd64, linux/arm64) with the server and the agent binaries for linux/amd64, linux/arm64, windows/amd64 |
 | `Makefile` | `test`, `vet`, `fmt`, `check` (vet incl. the agent's per-OS files, gofmt, `node --check`), `build`, `agents` (→ `dist/agents/`), `demo`, `docker` |
-| `.github/workflows/release.yml` | CI on push/PR (check, test, agent cross-build, image build); tag `v*`: push image to ghcr.io, GitHub release with agent binaries + `SHA256SUMS` |
+| `.github/workflows/release.yml` | CI on push/PR (check, test, agent cross-build, image build); tag `v*`: push image to ghcr.io, GitHub release with the signed agent binaries + `SHA256SUMS` |
 
 `internal/fake/fakepve`, `fakesnmp`, `fakenut` and `fakehook` must NOT import `internal/core` (the collectors' tests import them).
 
@@ -547,10 +548,12 @@ when given). `POST /api/devices/{id}/attach {agent_id, node}` takes any device i
 angehängt/gelöst". `GET /api/devices/{id}` has `parent` for every attached device and `suggest` for every
 unattached one.
 
-- The attached agent keeps its own id, checks, metrics, thresholds, rules, alerts and detail page
-  (`/devices/<childId>`, with a link back to the parent), but the parent's page shows both as one device: the
-  name has the badge of the sources (`srcText`, e.g. "API + Agent") and the sub line links each attached device
-  ("Agent srv-pve02 0.41.2"); the overview lists the attached checks among the parent's own (`fullView`; same
+- The attached agent keeps its own id, checks, metrics, thresholds, rules and alerts, but has no page of its own:
+  `/devices/<childId>` leads to the parent (`moved`; `#settings` to `/devices/<parentId>#settings=<childId>`), whose page
+  shows both as one device. The settings tab has a switch between the parent and its attached devices (`settingsTab`),
+  with edit, detach and delete of the attached one; notes about a disabled, waiting or silenced attached device stand in
+  the parent's head. The name has the badge of the sources (`srcText`, e.g. "API + Agent") and the sub line names each
+  attached device ("Agent srv-pve02 0.41.2", for administrators a link to its settings); the overview lists the attached checks among the parent's own (`fullView`; same
   sections, groups, counts, filter, bulk bar, ✓ and mode buttons). They carry `dev` = the child's id: links go to
   the child's check pages, rules are saved on the child (`saveRules` with a Map device → fn, `groupKeys` per
   device, selection uids `"@<child id>|<key>"`), new and vanished checks go to the child's discovery. In a
@@ -1129,7 +1132,7 @@ Authenticated:
   without its token)
 - `POST /api/devices/{id}/poll` → `{status}` (polls now; an agent cannot be polled, only its network checks: the UI – `checkNow` – then waits
   for a new `device.agent.last_seen`, counting down to the expected report)
-- `POST /api/devices/{id}/maintenance {until, note}` (until 0 = end) → Device. Ending a maintenance a window set
+- `POST /api/devices/{id}/maintenance {until, note}` (until 0 = end) → Device; also for the devices attached to it. Ending a maintenance a window set
   keeps `{until: now, window, start}`, so the window does not start it again in that occurrence.
 - `GET /api/maintenance` → `{windows:[WindowView]}` (by name); `POST /api/maintenance` (MaintWindow) and
   `PUT /api/maintenance/{id}` → WindowView (422 with German errors on name, repeat, date, weekdays, week, day,
@@ -1292,7 +1295,7 @@ Authenticated:
 - `GET /api/events?severity=&before=&limit=` (limit default 50, max 500) → `{events, more}` (Event as in ProxBackup: `{id, ts, severity, source, title, body, details}`).
   With `page=<n>` (from 1; beyond the end = the last one) or `at=<unix>` (the page with the newest entry from before that
   time) also `{page, pages, total, keep_days}`, `keep_days` being the retention
-- `GET /api/agents[?device=<id>&node=<node>]` → `{enroll_key, server_url, fingerprint, version, auto_update, linux_cmd, windows_cmd, binaries:[{os, arch, file, size, sha256, available}], agents:[DeviceRow]}` (`linux_cmd`/`windows_cmd` empty when the binary is missing; see Agent → one-liners; with `device` the commands include `--device <id> [--node <node>]`, 404 for an unknown device, 400 for an agent; `agents` = all agent devices incl. attached ones)
+- `GET /api/agents[?device=<id>&node=<node>]` → `{enroll_key, server_url, fingerprint, version, auto_update, linux_cmd, windows_cmd, binaries:[{os, arch, file, size, sha256, available}], agents:[DeviceRow], rollout:[{os, stopped, text}]}` (`linux_cmd`/`windows_cmd` empty when the binary is missing; see Agent → one-liners; with `device` the commands include `--device <id> [--node <node>]`, 404 for an unknown device, 400 for an agent; `agents` = all agent devices incl. attached ones)
 - `POST /api/agents/key` → `{enroll_key}` (rotate)
 - `GET /api/settings` → `{general:{instance, public_url, retention_raw_days, retention_5m_days, retention_1h_days, retention_event_days, retention_alert_days, renotify_hours, notify_delay_min}, notify: notify.Settings (redacted), thresholds:[Threshold], threshold_profiles:[{id, name, thresholds:[Threshold]}], defaults:[Threshold], central:{enabled, url, has_token, interval}, agent:{auto_update, windows_services:[string], linux_services:[string], event_rules:[EventRule], event_ignore:[EventIgnore]}, updates:{windows, linux, proxmox}, sessions:{idle_minutes, max_hours}}` (`sessions`: 0 = never, else 5–1440 minutes and 1–720 hours, the idle time shorter than the maximum; `updates`, default all true: whose OS update checks are monitored – `UpdateSettings.watches`; a source that is off has its `updates` / `pve:updates:<node>` checks dropped on ingest, saving drops the current ones and ends their alerts without notification, and `AgentReply.skip_updates` stops the search on the agent; firmware checks are not affected; service lists: names or patterns, ≤ 200 entries of ≤ 256 characters, never `null`; `event_rules` holds only changed built-in and own central rules – the UI edits them through `/api/eventlog`)
 - `PUT /api/settings` (same shape; missing sections unchanged) → same as GET. `threshold_profiles` replaces the whole
@@ -1406,10 +1409,32 @@ is on and the address has the same origin. A changed list triggers the next push
   are reported with "Schreibgeschützt eingehängt" (warn) – the kernel remounts a file system this way after an error.
 - Files are written to a temp file, synced and renamed (config, buffer, binary). Commands the agent runs may keep
   their output open for at most 5 s after they ended (`runCapped`).
-- Self-update when `AgentReply.Update` is set (setting `agent.auto_update`, default on): download,
-  verify SHA-256, replace binary, restart. Only over authenticated HTTPS (`Client.Authenticated`: CA or
+- Self-update when `AgentReply.Update` is set (setting `agent.auto_update`, default on): check the vendor's signature,
+  download, verify SHA-256, replace binary, restart. Only over authenticated HTTPS (`Client.Authenticated`: CA or
   fingerprint, not `http://` or `--insecure`), never to an older version (a development build has no order), only from the server's own origin (absolute URLs elsewhere refused,
   redirects only same-origin, at most 5).
+- Agent releases (`internal/release`, `cmd/pk95release`; same scheme as PK95 Patch): `agent-release.json` `{product, version,
+  released, files:{<file name>:{sha256, size}}}` and `.sig` (base64 Ed25519 over `"pk95monitoring agent release v1\n"` + the exact
+  bytes) lie next to the binaries; the server passes both on in `AgentUpdate.manifest` / `signature` and does not check them.
+  An agent with `release.Keys` (public keys, comma-separated, built in) installs only what the manifest lists for exactly the
+  offered version and its platform, with the same SHA-256; nothing is downloaded before. `Keys` empty = the SHA-256 of the
+  server only (builds before a key exists); a key that is set but unreadable refuses everything. The workflow builds the agents
+  once (job `agents`), signs them for a tag with the secret `AGENT_SIGNING_KEY` and puts the same files into the image
+  (build context `agents` in place of the Dockerfile stage) and the release; key without secret or not matching = the
+  release fails, neither = unsigned with a warning.
+- Trial of a new version (`agent/trial.go`): the updater keeps the old binary as `<exe>.old` and writes `update.json` next to the
+  config (`{exe, from, to, at, starts, failed?, reported?}`) before it replaces the binary. `run` calls `BeginTrial` first: it
+  counts the start; the 4th one without a finished trial, or 10 min after a start without a report the server accepted, puts the
+  old binary back and starts it. The trial ends with a delivered report ≥ 5 min after the start (`.old` and note removed). The
+  old version reports `update_failed {version, error, rolled_back}` once and does not install that version for 24 h. Failed
+  installations (signature, download …) are reported the same way without `rolled_back`. `install`/`uninstall` drop the
+  note. Agents up to 1.0.0-rc.1 do not write it: no way back for their update.
+- Staged distribution (`core/rollout.go`, setting `agent_rollout` `{version, agents:{<device>:{os, offered, since, kept, noted,
+  failed}}, open:{<os>:ts}, stopped:{<os>:device name}}`, new for every server version): per operating system 2 agents get the
+  offer first (whichever report first), all others when both (fewer agents: all) have reported with the new version for 30 min, or one has
+  for a day. A pilot that still runs the old version 15 min after the offer gives its place away, one that stays away keeps
+  it. `rolled_back` of a pilot, later of 3 agents, stops the operating system (event "Agents", notified); switching
+  `agent.auto_update` off resets the state. Buffered reports get no offer.
 - One-liners (`agentdist.Commands`, shown on the Agents page; a missing binary = empty command):
   - Linux: `{ printf "PK95_KEY='%s'\n" '<key>'; curl -fsSL [-k --pinnedpubkey 'sha256//<SPKI>'] '<url>/agent/install.sh'; } | $(command -v sudo) bash -s -- [--fingerprint <hex>] --sha256-amd64 <hex> --sha256-arm64 <hex>`
     (`-k`/pin/fingerprint only for a self-signed certificate; the key line comes first in the script stream, so the
@@ -1538,7 +1563,7 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   `demo` instead of a setup code. `fake/public.go` replays the past before the server listens: 30 days of history
   (`store.WriteHistory`, samples get sparser with age), ended problems, problems of different age (`problemAge`: the
   clock of the engine is set back for the first look at a device), an acknowledged alert, a finished network scan, the
-  new VM and the vanished container. Start: about 12 s on a laptop, 110 MiB.
+  new VM and the vanished container. `demoBackups` lists backups of the server itself (empty files, downloads are locked). Start: about 12 s on a laptop, 110 MiB.
 - Lock: `Server.ServeHTTP` asks `demoAllows` before any route; what is not in `demoOpen` (`internal/api/demo.go`) gets
   `403 {"error": "In der Demo nicht möglich."}`. Also locked are reading routes: API tokens, passkeys, accounts, `/agent/*`,
   `/api/v1/*`. `GET /api/agents` shows a placeholder for the enrollment key. The simulated agents call

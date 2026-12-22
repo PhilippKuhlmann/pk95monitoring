@@ -549,6 +549,9 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 		}
 		c.mu.Unlock()
 	}
+	if old.Agent.AutoUpdate && !s.Agent.AutoUpdate {
+		c.resetRollout() // switched on again, a stopped version gets another chance
+	}
 	if s.Updates != old.Updates {
 		c.dropUpdateChecks(s.Updates)
 	}

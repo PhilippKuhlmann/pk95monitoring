@@ -2,10 +2,12 @@
 
 # Überwachen und benachrichtigen
 
-Checks auswählen, Schwellwerte, Alarme, Benachrichtigungen, eigene Dashboards, Übersichten und Statusseiten.
+Checks auswählen, Schwellwerte, Alarme, Benachrichtigungen, Wartung, eigene Dashboards, Übersichten, Berichte und Statusseiten.
 
 - [Was wird überwacht? – Checks auswählen](#was-wird-überwacht--checks-auswählen)
+- [Neue und verschwundene Dienste](#neue-und-verschwundene-dienste)
 - [Schwellwerte und Alarme](#schwellwerte-und-alarme)
+- [Wartungsfenster](#wartungsfenster)
 - [Benachrichtigungen](#benachrichtigungen)
 - [Abhängigkeiten zwischen Geräten](#abhängigkeiten-zwischen-geräten)
 - [Lebenszeichen: wenn das Monitoring selbst ausfällt](#lebenszeichen-wenn-das-monitoring-selbst-ausfällt)
@@ -13,6 +15,8 @@ Checks auswählen, Schwellwerte, Alarme, Benachrichtigungen, eigene Dashboards, 
 - [Statusseiten](#statusseiten)
 - [Sicherungen (Übersicht)](#sicherungen-übersicht)
 - [Updates überwachen oder nicht](#updates-überwachen-oder-nicht)
+- [Systemprotokolle](#systemprotokolle)
+- [Berichte](#berichte)
 - [Speicherprognose](#speicherprognose)
 - [Netzwerk-Scan](#netzwerk-scan)
 
@@ -110,6 +114,18 @@ auch wenn das Gerät erst zuletzt abgeschaltet wurde; der Monatsbericht nennt ih
 **Wartung:** Was während einer Wartung ausfällt, löst keinen Alarm aus und zählt als verfügbar. Ein Ausfall, der schon
 vor der Wartung begann, zählt weiter, bis er behoben ist.
 
+## Neue und verschwundene Dienste
+
+Bei der ersten Abfrage merkt sich der Server, was ein Gerät liefert. Kommt später etwas dazu (eine neue VM, eine
+Festplatte, ein Dienst) oder fehlt etwas, warnt der Check **Dienste-Inventur**, und die Geräteseite zeigt es oben:
+
+- **Neu gefunden:** Die Werte werden schon aufgezeichnet, Alarme gibt es aber erst nach dem **Übernehmen**.
+- **Verschwunden:** Fehlt ein Dienst in zwei Abfragen hintereinander, steht er hier, bis er wiederkommt oder du ihn
+  entfernst.
+
+Sollen neue Dienste ohne Rückfrage überwacht werden, schaltest du am Gerät **Neue Dienste automatisch überwachen** ein.
+Was eine neue Version des Servers oder Agents zusätzlich prüft, gilt nicht als neu gefunden.
+
 ## Schwellwerte und Alarme
 
 Jeder Check hat einen Zustand: OK, Warnung, Kritisch oder Unbekannt. Gemessene Werte werden mit Schwellwerten
@@ -172,6 +188,16 @@ Alles dazu steht im Menü **Schwellwerte**:
   keine Benachrichtigungen, die Werte werden weiter aufgezeichnet. Schon offene Alarme bleiben bestehen, samt
   Quittierung, und laufen nach der Wartung weiter; was in der Wartung wieder in Ordnung kommt, endet ohne
   Benachrichtigung. „Keine Alarme“ am Gerät schaltet sie dauerhaft ab und beendet die offenen.
+
+## Wartungsfenster
+
+Für geplante Arbeiten legst du im Menü **Wartungsfenster** eine Wartung im Voraus an, für einzelne Geräte oder ganze
+Ordner samt Unterordnern:
+
+- **Wiederholung:** einmalig, täglich, wöchentlich oder monatlich, auch „2 Tage nach dem 2. Dienstag“ für den
+  Microsoft-Patchday. Ein Fenster dauert 15 Minuten bis 7 Tage.
+- **Während des Fensters** gibt es keine neuen Alarme und keine Benachrichtigungen, wie bei der Wartung am Gerät.
+- **Auf der Statusseite ankündigen:** Name, Notiz und Zeit stehen dort ab 14 Tage vorher, mit den betroffenen Diensten.
 
 ## Benachrichtigungen
 
@@ -248,7 +274,7 @@ in der Geräteliste auswählen und **Abhängigkeit setzen**. Auch Ketten gehen, 
 ## Lebenszeichen: wenn das Monitoring selbst ausfällt
 
 Steht der Server oder ist das Internet beim Kunden weg, kann das Monitoring niemanden mehr benachrichtigen. Unter
-**Einstellungen → API → Lebenszeichen** ruft es deshalb regelmäßig (1 bis 60 Minuten) eine Adresse außerhalb auf. Bleiben die
+**Einstellungen → Schnittstellen → Lebenszeichen** ruft es deshalb regelmäßig (1 bis 60 Minuten) eine Adresse außerhalb auf. Bleiben die
 Aufrufe aus, schlägt der Dienst dort Alarm:
 
 - **PK95 Uptime:** einen Push-Monitor anlegen und dessen Adresse eintragen (`https://uptime.example.com/api/push/…`).
@@ -414,11 +440,34 @@ Linux und Proxmox-Knoten (Standard: alle an):
 
 - Die Update-Checks verschwinden überall, offene Alarme dazu enden ohne Benachrichtigung. Das gilt auch für „Neustart
   erforderlich“ und fehlgeschlagene Updates.
-- Agents suchen dann nicht mehr nach Updates (ab dieser Version des Agents).
+- Agents suchen dann nicht mehr nach Updates.
 - Wieder eingeschaltet, erscheinen die Checks mit der nächsten Meldung bzw. Abfrage.
 - Firmware-Updates von Firewalls und UniFi-Geräten sind davon nicht betroffen.
 
 Nur einzelne Rechner ausnehmen: unter *Updates* den Rechner öffnen und oben „Überwachen“ auf „Ausblenden“ stellen.
+
+## Systemprotokolle
+
+Der Agent liest alle fünf Minuten die Windows-Ereignisanzeige bzw. das systemd-Journal und meldet nur, was eine **Regel**
+trifft. Kein Protokoll ist je fehlerfrei, deshalb zählt nicht jeder Fehler.
+
+- **Mitgelieferte Regeln** gibt es z. B. für Festplattenfehler, Bluescreens, abgestürzte Dienste, gesperrte Konten,
+  fehlgeschlagene Anmeldungen und zu wenig Arbeitsspeicher. „Alle Fehler“ ist absichtlich aus.
+- **Eigene Regeln** filtern nach Protokoll, Quelle, Ereignis-ID, Stufe und Text. Du legst fest, ab wie vielen Meldungen
+  in welchem Zeitraum gewarnt wird.
+- **Ignorieren** an einer Meldung legt eine Ausnahme an. Sie zählt dann bei keiner Regel mehr.
+
+Unter **Systemprotokolle** gelten Regeln für alle Server. Für einen einzelnen schaltest du sie am Gerät unter
+**Einstellungen → Systemprotokoll** ab oder ergänzt eigene.
+
+## Berichte
+
+Die Seite **Berichte** zeigt Verfügbarkeit, Ausfälle und Beeinträchtigungen aller Geräte für 7 oder 30 Tage, diesen oder
+den letzten Monat oder einen eigenen Zeitraum. **Drucken / PDF** macht daraus ein Dokument für den Kunden. Was als
+Ausfall zählt, steht unter [Betriebskritisch oder nicht](#betriebskritisch-oder-nicht-für-berichte).
+
+Den **Monatsbericht** schaltest du unter **Einstellungen → Benachrichtigungen** ein. Er geht am Monatsersten ab 6 Uhr für den
+Vormonat per E-Mail hinaus, mit einer Liste aller Geräte als CSV-Datei. Dort gibt es auch eine Vorschau.
 
 ## Speicherprognose
 
