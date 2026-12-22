@@ -555,6 +555,7 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 	if s.Updates != old.Updates {
 		c.dropUpdateChecks(s.Updates)
 	}
+	c.rejudgeAll(old)
 	return nil, nil
 }
 

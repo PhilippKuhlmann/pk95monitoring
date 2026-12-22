@@ -4467,7 +4467,7 @@ async function deviceSettingsTab(box, dv, alive, reload, st = {}) {
           <div class="field wide"><span class="fl">Eigene Regeln dieses Geräts</span><div data-ev-own></div></div>
           <div class="field wide"><span class="fl">Ausnahmen dieses Geräts</span><div data-ev-ignl></div></div>
         </div></div>` : ""}
-      <div class="flex"><button class="btn" type="submit">Speichern</button><span class="muted small">Gilt ab der nächsten Abfrage${dv.type === "agent" ? " bzw. dem nächsten Bericht des Agents" : ""}.</span></div>
+      <div class="flex"><button class="btn" type="submit">Speichern</button><span class="muted small">Schwellwerte und Regeln gelten sofort${dv.type === "agent" ? ", Dienste und Systemprotokoll ab dem nächsten Bericht des Agents" : ""}.</span></div>
     </form>`;
   const form = qs("[data-dset]", box);
   const rb = qs("[data-rebind]", form);
@@ -5379,7 +5379,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
       data.device.thresholds = r && Array.isArray(r.thresholds) ? r.thresholds : cur.thresholds;
       await reload();
     } finally { busy--; }
-  }, "Gespeichert – gilt ab der nächsten Abfrage.");
+  }, "Gespeichert.");
 
   const drawHead = () => {
     const dv = data.device, par = data.parent || null, { c, hidden, name: hName, group: hGroup, pending } = check();
@@ -5962,7 +5962,7 @@ function updateSourcesDialog(set, done) {
       }
       const r = await PUT("/api/settings", body);
       const back = UPD_SOURCES.some(([k]) => r.updates[k] && !cur[k]);
-      toast(back ? "Gespeichert – eingeschaltete Systeme erscheinen mit ihrer nächsten Meldung." : body.thresholds ? "Gespeichert – gilt ab der nächsten Abfrage." : "Gespeichert.");
+      toast(back ? "Gespeichert – eingeschaltete Systeme erscheinen mit ihrer nächsten Meldung." : "Gespeichert.");
       done();
     },
   });
