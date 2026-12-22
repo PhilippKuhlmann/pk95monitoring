@@ -281,7 +281,7 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
 | unifi | `unifi:protect` | UniFi Protect | only on errors: no rights = warn, other errors unknown |
 | opnsense | `opn:system` | System | `system_information` versions (Version, Kernel, OpenSSL), `system_time` uptime text → `uptime` (s), loadavg → `cpu.load1`; unknown while `system_time` fails |
 | opnsense | `opn:mem`, `opn:disk`, `opn:temp` | Arbeitsspeicher, Datenträger /, Temperatur | `system_resources` memory total/used → `mem.usage`; `system_disk` devices[mountpoint "/"].used_pct → `disk.usage`; highest `system_temperature` → `temp` |
-| opnsense | `updates` | Firmware-Updates | `core/firmware/status` (cached result, never triggers a check): status update = warn with `updates.pending` (all_packages), upgrade = ok "Neue Hauptversion", error = warn, none with "check for update" in status_msg = unknown (never checked); shown on the updates page |
+| opnsense | `updates` | Firmware-Updates | `core/firmware/status` (cached result, never triggers a check): status update = info with `updates.pending` (all_packages), upgrade = info "Neue Hauptversion", error = warn, none with "check for update" in status_msg = unknown (never checked); shown on the updates page |
 | opnsense | `opn:gw:<name>` | Gateway <name> | Gateways: status none = ok "Online", force_down = ok, down = crit, loss/delay = warn; `gw.latency` (ms), `gw.loss` (%) parsed from "9.8 ms" / "0.0 %" |
 | opnsense | `opn:ipsec:<phase1desc>` | IPsec <name> | VPN: `ipsec/sessions/search_phase1` connected false = crit; of several with one name the lowest ikeid keeps the key, the others get " (<ikeid>)"; install-time, bytes in/out as facts |
 | opnsense | `opn:wg:<instance>/<peer>` | WireGuard <peer> | VPN: `wireguard/service/show` type peer; peer-status online = ok, stale = warn, offline (never) = ok; same name again: " (<first 8 characters of the public key>)" |
@@ -297,7 +297,7 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
 | snmp (securepoint) | `snmp:wg:<peer>` | WireGuard <peer> | handshake older than 5 min = warn, none = ok "noch nie verbunden" |
 | snmp (securepoint) | `snmp:services`, `snmp:av`, `snmp:conntrack` | UTM-Dienste, Virenmuster, Verbindungstabelle | apps in error(4) = warn (unlicensed AV scanner and eNoService(9) skipped); AV pattern state fail = warn; `conntrack.usage` (80/95), `conntrack.count` |
 | snmp (securepoint) | `snmp:ovpn:<name>` | OpenVPN <name> | instance state 1/5 = warn, 2/3/4 = ok, else unknown; `vpn.clients` |
-| snmp (securepoint) | `updates` | Firmware-Updates | `comVersion` new ≠ installed = warn; `updates.pending` 0/1, facts Installiert, Neueste Version |
+| snmp (securepoint) | `updates` | Firmware-Updates | `comVersion` new ≠ installed = info; `updates.pending` 0/1, facts Installiert, Neueste Version |
 | snmp (sophos) | `snmp:services` | Firewall-Dienste | Dienste: `sfosXGServiceStatus` dead/frozen = crit, core services (Apache, Database, Network, Garner) stopped/exiting = warn; `services.failed` |
 | m365 | `m365:tenant` | Mandant | Microsoft 365: name, default domain, verified domains; an unverified domain = warn |
 | m365 | `m365:sync` | Entra Connect Sync | Microsoft 365 (only with `onPremisesSyncEnabled`): `m365.sync_age`; never synced = warn |
@@ -442,7 +442,11 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
    A polled device without a poll for max(10×interval, 15 min) becomes critical (`checkUnpolled`: no free poll slot).
 3. Threshold state needs `Count` consecutive bad values (`CheckStatus.Pending`), going back to ok
    is immediate. Native states (service stopped …) are immediate.
-4. Effective check state = worst(native, thresholds). `CheckStatus.Reason` e.g.
+4. States of a check, from good to bad: `ok`, `info`, `unknown`, `warn`, `crit`. `info` = fine, but worth knowing: updates
+   to install (`updates`, `pve:updates:<node>` with `updates.pending` > 0; set in `evaluate` for all agent versions; security
+   updates warn by the threshold of `updates.security`). It raises no alert and no message and counts as ok for the device, the
+   totals, the status page and the reports; devices are never `info`. An alert that goes back to it ends ("Nur noch Info: …").
+   Effective check state = worst(native, thresholds). `CheckStatus.Reason` e.g.
    `"Festplatte / 91 % ≥ 85 %"`. Device state = worst of all checks that are not unknown (unknown only when every check is unknown, e.g. no data yet; a single check without permission must not colour the device) (`reach` crit when unreachable:
    poll error twice in a row; agent: no report for max(3×interval, 180 s)).
    Separate checks (`model.SeparateCheck`: `updates`, `pve:updates:<node>`, `ev:<rule>`, `eventlog` of agents

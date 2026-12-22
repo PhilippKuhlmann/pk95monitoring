@@ -1,7 +1,10 @@
 package core
 
 import (
+	"context"
+	"strings"
 	"testing"
+	"time"
 
 	"pk95monitoring/internal/model"
 )
@@ -69,5 +72,67 @@ func TestUpdateSettingsWatches(t *testing.T) {
 		if !DefaultSettings().Updates.watches(tc.typ, tc.os, tc.key) {
 			t.Errorf("default %s %s %s is off", tc.typ, tc.os, tc.key)
 		}
+	}
+}
+
+// Updates to install are an information: no alert, no message, the device stays ok. Security
+// updates and a pending reboot are warnings as before.
+func TestPendingUpdatesAreInfo(t *testing.T) {
+	e := newEnv(t, Options{})
+	id := e.agentDevice(t, "srv", nil)
+	report := func(state string, pending, security float64) model.CheckStatus {
+		t.Helper()
+		e.clk.Add(time.Minute)
+		e.report(t, id, diskCheck(10), model.Check{Key: "updates", Name: "Updates", Group: "Updates", State: state, Message: "Text",
+			Metrics: []model.Metric{{Name: "updates.pending", Value: pending}, {Name: "updates.security", Value: security}}})
+		e.wait()
+		return mustCheck(t, e.c.Status(id), "updates")
+	}
+	quiet := func(what string, sent int) {
+		t.Helper()
+		if got := e.rec.titles(); len(e.c.open) != 0 || len(got) != sent || e.c.Status(id).State != model.StateOK {
+			t.Errorf("%s: open %v, sent %v, device %s", what, activeKeys(e), got, e.c.Status(id).State)
+		}
+	}
+	if cs := report(model.StateOK, 0, 0); cs.State != model.StateOK {
+		t.Errorf("up to date: %+v", cs)
+	}
+	if cs := report(model.StateOK, 4, 0); cs.State != model.StateInfo || cs.Reason != "" {
+		t.Errorf("pending: %+v", cs)
+	}
+	quiet("pending", 0)
+	ov, err := e.c.Overview(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ov.Totals.ChecksWarn != 0 || ov.Totals.ChecksUnknown != 0 || ov.Outlook.Updates.State != model.StateOK || ov.Outlook.Updates.Pending != 1 {
+		t.Errorf("overview %+v, %+v", ov.Totals, ov.Outlook.Updates)
+	}
+	if cs := report(model.StateOK, 4, 1); cs.State != model.StateWarn {
+		t.Errorf("security: %+v", cs)
+	}
+	if len(e.c.open) != 1 {
+		t.Errorf("security: open %v", activeKeys(e))
+	}
+	// Only the others are left: the alert ends, and its message does not claim all is done.
+	if cs := report(model.StateOK, 3, 0); cs.State != model.StateInfo {
+		t.Errorf("rest: %+v", cs)
+	}
+	quiet("rest", 2)
+	if got := e.rec.titles(); !strings.HasPrefix(got[len(got)-1], "Nur noch Info: srv") {
+		t.Errorf("titles %v", got)
+	}
+	if cs := report(model.StateWarn, 3, 0); cs.State != model.StateWarn {
+		t.Errorf("reboot: %+v", cs)
+	}
+	// Who wants to be warned about every update sets a threshold.
+	report(model.StateOK, 0, 0)
+	d, _ := e.c.Device(id)
+	d.Thresholds = []model.Threshold{{Metric: "updates.pending", Warn: ptr(1)}}
+	if _, fields, err := e.c.SaveDevice(d); err != nil || len(fields) > 0 {
+		t.Fatal(err, fields)
+	}
+	if cs := report(model.StateOK, 1, 0); cs.State != model.StateWarn {
+		t.Errorf("threshold: %+v", cs)
 	}
 }

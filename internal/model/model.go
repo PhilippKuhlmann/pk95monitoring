@@ -11,6 +11,7 @@ import (
 // Check and device states, from good to bad.
 const (
 	StateOK      = "ok"
+	StateInfo    = "info"    // fine, but worth knowing (an update is available): only checks, never an alert
 	StateUnknown = "unknown" // no data yet, or the value could not be read
 	StateWarn    = "warn"
 	StateCrit    = "crit"
@@ -21,14 +22,14 @@ func Rank(state string) int {
 	switch state {
 	case StateOK:
 		return 0
-	case StateUnknown:
+	case StateInfo:
 		return 1
 	case StateWarn:
-		return 2
-	case StateCrit:
 		return 3
+	case StateCrit:
+		return 4
 	}
-	return 1
+	return 2 // StateUnknown and everything else
 }
 
 // Worst returns the more severe of two states.

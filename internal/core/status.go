@@ -134,11 +134,10 @@ func orderChecks(list []model.CheckStatus) []model.CheckStatus {
 	return list
 }
 
-// deviceState is the worst state of all checks that are not unknown (unknown only when no
-// check has data) and a short German reason.
-// devState is the state a check contributes to its device: an acknowledged problem counts as ok.
+// devStateOf is the state a check contributes to its device: an acknowledged problem and a mere
+// information count as ok.
 func devStateOf(cs model.CheckStatus) string {
-	if cs.Acked {
+	if cs.Acked || cs.State == model.StateInfo {
 		return model.StateOK
 	}
 	return cs.State
@@ -275,6 +274,8 @@ func stateWord(state string) string {
 		return "Kritisch"
 	case model.StateWarn:
 		return "Warnung"
+	case model.StateInfo:
+		return "Info"
 	case model.StateOK:
 		return "OK"
 	}
@@ -525,6 +526,9 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 		delete(c.open, k)
 		if (muted == "" || maint) && exists && !quiet {
 			title := fmt.Sprintf("Wieder OK: %s – %s", name, oa.a.CheckName)
+			if cs.State == model.StateInfo {
+				title = fmt.Sprintf("Nur noch Info: %s – %s", name, oa.a.CheckName)
+			}
 			body := cs.Message
 			if body == "" {
 				body = "Der Check ist wieder in Ordnung."

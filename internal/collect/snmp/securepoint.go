@@ -170,14 +170,15 @@ func (p *poll) securepoint() {
 	p.securepointBackup()
 }
 
-// securepointUpdate reports the firmware the UTM offers (comVerNew, "none" without one).
+// securepointUpdate reports the firmware the UTM offers (comVerNew, "none" without one). It does
+// not tell whether that fixes a vulnerability, so it is an information.
 func (p *poll) securepointUpdate(installed, offered string) {
 	ck := model.Check{Key: "updates", Name: "Firmware-Updates", Group: "Updates", State: model.StateOK,
 		Message: installed + " · Kein Update gemeldet", Facts: map[string]string{"Installiert": installed}}
 	n := 0.0
 	if offered != "" && offered != installed {
 		n = 1
-		ck.State, ck.Message = model.StateWarn, installed+" · Update verfügbar ("+offered+")"
+		ck.State, ck.Message = model.StateInfo, installed+" · Update verfügbar ("+offered+")"
 		ck.Facts["Neueste Version"] = offered
 	}
 	ck.Metrics = []model.Metric{{Name: "updates.pending", Value: n}}

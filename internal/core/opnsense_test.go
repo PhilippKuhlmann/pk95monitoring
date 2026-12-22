@@ -31,7 +31,7 @@ func TestOPNsenseDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	// pending updates are listed on the updates page and leave the device state alone
-	if up, _ := findCheck(st, "updates"); st.State != model.StateOK || up.State != model.StateWarn {
+	if up, _ := findCheck(st, "updates"); st.State != model.StateOK || up.State != model.StateInfo {
 		t.Errorf("state %s, updates %+v", st.State, up)
 	}
 	for _, k := range []string{"reach", "opn:system", "opn:gw:WAN_TELEKOM", "opn:ipsec:Filiale Süd", "opn:carp", "opn:svc:unbound", "updates"} {

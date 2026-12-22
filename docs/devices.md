@@ -210,7 +210,7 @@ Der Management-Port muss vom Monitoring aus per HTTPS erreichbar sein.
 - **Hochverfügbarkeit (CARP):** Master oder Backup; uneinheitlich (Teile Master, Teile Backup) oder INIT = kritisch,
   abgeschaltet/Wartungsmodus = Warnung.
 - **Dienste:** jeder eingerichtete Dienst (Unbound, DHCP, OpenVPN, IPsec …) – gestoppt = kritisch.
-- **Firmware-Updates** stehen auf der Seite *Updates* (ausstehend = Warnung). OPNsense sucht nur nach Updates, wenn
+- **Firmware-Updates** stehen auf der Seite *Updates* (ausstehend = Info, ohne Alarm). OPNsense sucht nur nach Updates, wenn
   man es anstößt – am besten unter *System → Einstellungen → Cron* „Firmware-Updates prüfen“ einplanen.
 - **System:** Version, Laufzeit, Arbeitsspeicher, Datenträger, Temperatur. Fehlt dem Schlüssel ein Recht, nennt der
   Check „API-Abfrage“ den Bereich.

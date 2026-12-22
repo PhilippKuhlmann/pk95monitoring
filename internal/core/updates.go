@@ -39,6 +39,14 @@ func isUpdateCheck(key string) bool {
 	return key == "updates" || strings.HasPrefix(key, "pve:updates:")
 }
 
+// updatesPending reports whether ch is an update check with updates to install. Security updates
+// warn on top of that by the threshold of updates.security.
+func updatesPending(ch model.Check) bool {
+	return isUpdateCheck(ch.Key) && slices.ContainsFunc(ch.Metrics, func(m model.Metric) bool {
+		return m.Name == "updates.pending" && m.Value > 0
+	})
+}
+
 // agentOS is the operating system of an agent device, "" for others.
 func agentOS(d model.Device) string {
 	if d.Agent == nil {

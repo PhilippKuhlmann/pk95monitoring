@@ -445,6 +445,12 @@ Linux und Proxmox-Knoten (Standard: alle an):
 - Wieder eingeschaltet, erscheinen die Checks mit der nächsten Meldung bzw. Abfrage.
 - Firmware-Updates von Firewalls und UniFi-Geräten sind davon nicht betroffen.
 
+**Info statt Warnung:** Stehen nur normale Updates aus, zeigt der Check „Info“: kein Alarm, keine Nachricht, und das Gerät
+bleibt auf OK. Zu finden sind sie unter *Updates* → „Offene Updates“. Sicherheitsupdates, ein nötiger Neustart und
+fehlgeschlagene Updates bleiben eine Warnung. OPNsense und Securepoint melden nicht, ob ein Firmware-Update eine
+Sicherheitslücke schließt – es steht dort deshalb immer als Info. Willst du trotzdem gewarnt werden, lege am Gerät einen
+Schwellwert für „Ausstehende Updates“ an (Warnung ab 1).
+
 Nur einzelne Rechner ausnehmen: unter *Updates* den Rechner öffnen und oben „Überwachen“ auf „Ausblenden“ stellen.
 
 ## Systemprotokolle
