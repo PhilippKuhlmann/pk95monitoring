@@ -140,7 +140,7 @@ func (c *Core) dashboard(now int64, keep func(model.Device) bool) (Totals, []Das
 			}
 			t.Checks++
 			switch cs.State {
-			case model.StateOK:
+			case model.StateOK, model.StateInfo:
 				t.ChecksOK++
 			case model.StateWarn:
 				t.ChecksWarn++

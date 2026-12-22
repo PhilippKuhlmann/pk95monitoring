@@ -78,7 +78,7 @@ func TestCollect(t *testing.T) {
 		t.Errorf("temp %v", v)
 	}
 	up := must(t, m, "updates")
-	if up.State != model.StateWarn || up.Message != "25.7.6 · 3 Updates verfügbar (25.7.7)" {
+	if up.State != model.StateInfo || up.Message != "25.7.6 · 3 Updates verfügbar (25.7.7)" {
 		t.Errorf("updates: %+v", up)
 	}
 	if v, _ := metric(up, "updates.pending"); v != 3 {

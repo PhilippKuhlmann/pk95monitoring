@@ -80,7 +80,7 @@ func TestSecurepointUTM(t *testing.T) {
 	clk.advance(time.Minute)
 	m = collect(t, c, d)
 	want := map[string]string{"snmp:vpn:Zentrale-Lager": model.StateCrit, "snmp:ipsec-subnets": model.StateCrit, "snmp:wg:Lager-Kasse": model.StateWarn,
-		"snmp:cluster": model.StateCrit, "snmp:ovpn:Filiale-Nord": model.StateWarn, "snmp:ovpn:Einwahl-Mitarbeiter": model.StateUnknown, "updates": model.StateWarn, "snmp:services": model.StateWarn, "snmp:av": model.StateWarn, "snmp:lic:UTM": model.StateCrit}
+		"snmp:cluster": model.StateCrit, "snmp:ovpn:Filiale-Nord": model.StateWarn, "snmp:ovpn:Einwahl-Mitarbeiter": model.StateUnknown, "updates": model.StateInfo, "snmp:services": model.StateWarn, "snmp:av": model.StateWarn, "snmp:lic:UTM": model.StateCrit}
 	for k, st := range want {
 		if ck := mustCheck(t, m, k); ck.State != st {
 			t.Errorf("%s: %s (%s), want %s", k, ck.State, ck.Message, st)

@@ -198,9 +198,9 @@ const byName = (a, b) => String(a.name || "").localeCompare(String(b.name || "")
 // ---------- labels ----------
 const TYPE_LABELS = { proxmox: "Proxmox VE", agent: "Agent", snmp: "SNMP", nut: "USV (NUT)", net: "Netzwerk", veeam: "Veeam", pbs: "Proxmox Backup Server", redfish: "Hardware (Redfish)", m365: "Microsoft 365", unifi: "UniFi-Konsole", opnsense: "OPNsense" };
 const TYPE_ICONS = { proxmox: "server", agent: "desktop", snmp: "signal", nut: "bolt", net: "globe", veeam: "archive", pbs: "archive", redfish: "cpu", m365: "apps", unifi: "signal", opnsense: "shield" };
-const STATES = { ok: ["OK", "green"], warn: ["Warnung", "amber"], crit: ["Kritisch", "rose"], unknown: ["Unbekannt", ""], maintenance: ["Wartung", "blue"], disabled: ["Deaktiviert", ""] };
-const SDOT = { ok: "ok", warn: "warning", crit: "error", unknown: "", maintenance: "blue", disabled: "" };
-const RANK = { ok: 0, disabled: 0, maintenance: 0, unknown: 1, warn: 2, crit: 3 };
+const STATES = { ok: ["OK", "green"], info: ["Info", "blue"], warn: ["Warnung", "amber"], crit: ["Kritisch", "rose"], unknown: ["Unbekannt", ""], maintenance: ["Wartung", "blue"], disabled: ["Deaktiviert", ""] };
+const SDOT = { ok: "ok", info: "blue", warn: "warning", crit: "error", unknown: "", maintenance: "blue", disabled: "" };
+const RANK = { ok: 0, disabled: 0, maintenance: 0, info: 1, unknown: 2, warn: 3, crit: 4 };
 // srcText says where the data of a device with attached devices comes from ("API + Agent" for a
 // Proxmox host with the agent on it); attTag is its badge in lists (DeviceRow.attached_types)
 // and next to the name on the device page.
@@ -3228,7 +3228,7 @@ function modeBtn(c) {
   return ackBtn(c) + `<button class="ib sm-ib ck-mode ${q ? "quiet" : ""}" type="button" data-mode-key="${esc(ckUid(c))}" data-fk="m:${esc(ckUid(c))}" aria-haspopup="menu" aria-expanded="false" title="Überwachung: ${isNew(c) ? "neu, noch nicht entschieden" : q ? "nur anzeigen" : "überwachen"}" aria-label="Überwachung von ${esc(c.name)} einstellen">${icon("eye")}</button>`;
 }
 // cardTone: colour of a check card, its left bar and its sparkline.
-const cardTone = (c) => (isQuiet(c) || (c.absent && c.state === "ok") ? "quiet" : c.acked ? "ok" : ["ok", "warn", "crit"].includes(c.state) ? c.state : "unknown");
+const cardTone = (c) => (isQuiet(c) || (c.absent && c.state === "ok") ? "quiet" : c.acked ? "ok" : ["ok", "info", "warn", "crit"].includes(c.state) ? c.state : "unknown");
 
 // checkPath is the URL of the check page; ":" stays readable, "/" is encoded.
 // setPath is the settings tab of a device, showing the settings of dev (the device or an attached one).
@@ -3712,7 +3712,7 @@ function checksView(dv, st) {
 // ckSummary: the counts line above the checks with the switch between list and cards.
 function ckSummary(st, view) {
   const checks = st.checks || [];
-  const counts = { ok: 0, warn: 0, crit: 0, unknown: 0 };
+  const counts = { ok: 0, info: 0, warn: 0, crit: 0, unknown: 0 };
   checks.forEach((c) => { const s = c.acked ? "ok" : c.state; counts[s in counts ? s : "unknown"]++; });
   const acked = checks.filter((c) => c.acked).length;
   const quiet = checks.filter((c) => c.mode === "quiet").length, fresh = checks.filter(isNew).length, gone = (st.vanished || []).length;
@@ -5895,19 +5895,20 @@ function updateSourcesDialog(cur, done) {
 
 PAGES["/updates"] = async (el, token) => {
   const UF_KEY = "pk95mon-upd-filter";
-  let filter = lsGet(UF_KEY) === "all" ? "all" : "todo";
+  let filter = ["open", "all"].includes(lsGet(UF_KEY)) ? lsGet(UF_KEY) : "todo";
   const [data, set] = await Promise.all([GET("/api/updates"), GET("/api/settings")]);
   if (token !== pageToken) return;
   const rows = data.rows || [], watch = set.updates || {};
   const off = UPD_SOURCES.filter(([k]) => !watch[k]).map(([, l]) => l), allOff = off.length === UPD_SOURCES.length;
   const offText = off.length > 1 ? `${off.slice(0, -1).join(", ")} und ${off[off.length - 1]}` : off[0] || "";
   const n = (v) => (v == null ? null : Math.round(v));
-  const todo = (r) => r.state !== "ok" || r.reboot || (n(r.security) || 0) > 0 || (n(r.failed) || 0) > 0;
+  const open = (r) => (n(r.pending) || 0) > 0;
+  const todo = (r) => !["ok", "info"].includes(r.state) || r.reboot || (n(r.security) || 0) > 0 || (n(r.failed) || 0) > 0;
   const count = (f) => rows.filter(f).length;
   const sec = count((r) => (n(r.security) || 0) > 0), reboot = count((r) => r.reboot), old = count((r) => (n(r.age) ?? 0) >= 35), failed = count((r) => (n(r.failed) || 0) > 0);
   const stat = (label, v, sub, cls) => `<div class="panel rp-stat ${cls}"><div class="rp-stat-l">${esc(label)}</div><div class="rp-stat-v">${v}</div><div class="t-sub">${sub}</div></div>`;
   const draw = () => {
-    const list = filter === "todo" ? rows.filter(todo) : rows;
+    const list = filter === "todo" ? rows.filter(todo) : filter === "open" ? rows.filter(open) : rows;
     const body = list.map((r) => {
       const pend = n(r.pending), secN = n(r.security), age = n(r.age), fail = n(r.failed);
       const st = r.acked ? pill("Quittiert", "green", true) : statePill(r.state);
@@ -5935,7 +5936,7 @@ PAGES["/updates"] = async (el, token) => {
       ${stat("Länger als 35 Tage nicht gepatcht", old, "seit der letzten Installation", old ? "rp-bad" : "rp-ok")}
       ${stat("Fehlgeschlagene Updates", failed, "in den letzten 30 Tagen", failed ? "rp-bad" : "rp-ok")}
     </div>
-    <div class="rp-bar"><div class="seg" role="group" aria-label="Filter"><button type="button" data-uf="todo">Handlungsbedarf <span class="seg-n">${count(todo)}</span></button><button type="button" data-uf="all">Alle <span class="seg-n">${rows.length}</span></button></div></div>
+    <div class="rp-bar"><div class="seg" role="group" aria-label="Filter"><button type="button" data-uf="todo">Handlungsbedarf <span class="seg-n">${count(todo)}</span></button><button type="button" data-uf="open">Offene Updates <span class="seg-n">${count(open)}</span></button><button type="button" data-uf="all">Alle <span class="seg-n">${rows.length}</span></button></div></div>
     <div data-ulist></div>`);
   qs("[data-upd-set]", el).onclick = () => updateSourcesDialog(watch, () => { if (token === pageToken) render(); });
   qsa("[data-uf]", el).forEach((b) => b.onclick = () => { filter = b.dataset.uf; lsSet(UF_KEY, filter); draw(); });

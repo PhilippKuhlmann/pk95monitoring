@@ -249,7 +249,7 @@ func thresholdsOf(ch model.Check, lists ...[]model.Threshold) thrResult {
 // none at all, or with lost (see keepLost) not all of those at fault. A check that is fine
 // without values (a guest that was shut down) misses nothing.
 func valuesGone(ch model.Check, native string, lost bool, atFault []model.AlertMetric) bool {
-	if native == model.StateOK {
+	if native == model.StateOK || native == model.StateInfo {
 		return false
 	}
 	has := func(name, inst string) bool {
@@ -272,8 +272,11 @@ func (c *Core) evaluate(d model.Device, rt *devState, prev map[string]model.Chec
 	ch, lost := c.keepLost(ch, p, now)
 	ch = c.withForecast(d.ID, ch, now)
 	native := ch.State
-	if model.Rank(native) == 1 || native == "" {
+	if model.Rank(native) == model.Rank(model.StateUnknown) {
 		native = model.StateUnknown
+	}
+	if native == model.StateOK && updatesPending(ch) {
+		native = model.StateInfo // here and not in the agent, so it holds for all agent versions
 	}
 	lists := append(append([][]model.Threshold{d.Thresholds}, shared...), model.DefaultThresholds())
 	tr := thresholdsOf(ch, lists...)

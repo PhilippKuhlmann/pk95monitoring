@@ -1110,6 +1110,7 @@ details.sp > .flex { padding: 0 16px 16px; }
 .svc-card:active { transform: scale(0.995); }
 .svc-card:has(.svc-link:focus-visible) { outline: 2px solid var(--c500); outline-offset: 2px; }
 .svc-card.st-ok { border-left-color: var(--green-dot); }
+.svc-card.st-info { border-left-color: var(--c500); }
 .svc-card.st-warn { border-left-color: var(--amber-dot); }
 .svc-card.st-crit { border-left-color: var(--rose-dot); }
 .svc-card.st-unknown, .svc-card.st-quiet { border-left-color: var(--faint); }
@@ -1172,7 +1173,7 @@ tr.row-link, .toner.row-link { cursor: pointer; }
 
 /* check page */
 .ckd-now { display: grid; gap: 8px; border-left: 3px solid var(--faint); }
-.ckd-now.st-ok { border-left-color: var(--green-dot); } .ckd-now.st-warn { border-left-color: var(--amber-dot); } .ckd-now.st-crit { border-left-color: var(--rose-dot); }
+.ckd-now.st-ok { border-left-color: var(--green-dot); } .ckd-now.st-info { border-left-color: var(--c500); } .ckd-now.st-warn { border-left-color: var(--amber-dot); } .ckd-now.st-crit { border-left-color: var(--rose-dot); }
 .ckd-now .svc-val { font-size: 28px; } .ckd-now .svc-val.word, .ckd-now .svc-val.rxtx { font-size: 22px; }
 .ckd-now .svc-sec { font-size: 14px; }
 .ckd-msg { font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; }
@@ -1222,13 +1223,14 @@ tr.row-link, .toner.row-link { cursor: pointer; }
 .sv-table td.sv-sum { color: var(--ink-2); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .sv-dot { color: var(--faint); }
 .sv-why { font-weight: 600; }
-.sv-why.warn { color: var(--amber-ink); } .sv-why.crit { color: var(--rose-ink); } .sv-why.unknown { color: var(--muted); }
+.sv-why.info { color: var(--muted); } .sv-why.warn { color: var(--amber-ink); } .sv-why.crit { color: var(--rose-ink); } .sv-why.unknown { color: var(--muted); }
 .sv-table td.sv-since { width: 1%; white-space: nowrap; font-size: 12.5px; color: var(--muted); }
 .sv-table td.act { width: 1%; padding-right: 12px; }
 .sv-table .tspark { width: 88px; height: 22px; }
 /* the state as a bar at the left edge of the row, as on the cards */
 .sv-row > td:first-child { box-shadow: inset 3px 0 0 var(--faint); }
 .sv-row.st-ok > td:first-child { box-shadow: inset 3px 0 0 var(--green-dot); }
+.sv-row.st-info > td:first-child { box-shadow: inset 3px 0 0 var(--c500); }
 .sv-row.st-warn > td:first-child { box-shadow: inset 3px 0 0 var(--amber-dot); }
 .sv-row.st-crit > td:first-child { box-shadow: inset 3px 0 0 var(--rose-dot); }
 /* the values of a UPS below its check: indented with a guide line, the value in the text colour */
@@ -1257,6 +1259,7 @@ tr.row-link, .toner.row-link { cursor: pointer; }
   .sv-table tr.sv-row { display: grid; grid-template-columns: 38px auto minmax(0, 1fr) auto; align-items: center; column-gap: 6px; padding: 6px 8px 8px 0;
     border-top: 1px solid var(--line-soft); box-shadow: inset 3px 0 0 var(--faint); }
   .sv-table tr.sv-row.st-ok { box-shadow: inset 3px 0 0 var(--green-dot); }
+  .sv-table tr.sv-row.st-info { box-shadow: inset 3px 0 0 var(--c500); }
   .sv-table tr.sv-row.st-warn { box-shadow: inset 3px 0 0 var(--amber-dot); }
   .sv-table tr.sv-row.st-crit { box-shadow: inset 3px 0 0 var(--rose-dot); }
   .sv-table tr.sv-row[hidden], .sv-table tr.sv-gh[hidden] { display: none; }

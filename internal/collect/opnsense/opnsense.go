@@ -557,14 +557,15 @@ func (p *poll) firmware() {
 	}
 	msg := str(st["status_msg"])
 	switch state := str(st["status"]); state {
-	case "update":
-		ck.State = model.StateWarn
+	case "update": // OPNsense does not tell which of them fix a vulnerability
+		ck.State = model.StateInfo
 		ck.Message = fmt.Sprintf("%d %s verfügbar", n, plural(n, "Update", "Updates"))
 		if l := ck.Facts["Neueste Version"]; l != "" {
 			ck.Message += " (" + l + ")"
 		}
 		ck.Metrics = []model.Metric{{Name: "updates.pending", Value: float64(n)}}
 	case "upgrade":
+		ck.State = model.StateInfo
 		ck.Message = "Neue Hauptversion verfügbar"
 		if v := str(st["upgrade_major_version"]); v != "" {
 			ck.Message += " (" + v + ")"
