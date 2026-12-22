@@ -141,7 +141,7 @@ func TestPendingUpdatesAreInfo(t *testing.T) {
 }
 
 // Whether updates to install are an information or a warning is chosen for all devices and can
-// differ for one of them; security updates warn in either case.
+// differ for one of them. Security updates have a threshold of their own: they warn until it is off.
 func TestPendingUpdatesWarnOrInfo(t *testing.T) {
 	e := newEnv(t, Options{})
 	a, b := e.agentDevice(t, "a", nil), e.agentDevice(t, "b", func(d *model.Device) {
@@ -167,6 +167,20 @@ func TestPendingUpdatesWarnOrInfo(t *testing.T) {
 	}
 	if got := state(b, 1); got != model.StateWarn {
 		t.Errorf("security updates: %s", got)
+	}
+	e.wait()
+	open := len(e.c.open)
+	d, _ := e.c.Device(b)
+	d.Thresholds = append(d.Thresholds, model.Threshold{Metric: "updates.security", Disabled: true})
+	if _, fields, err := e.c.SaveDevice(d); err != nil || len(fields) > 0 {
+		t.Fatal(err, fields)
+	}
+	if got := state(b, 1); got != model.StateInfo {
+		t.Errorf("security updates as information: %s", got)
+	}
+	e.wait()
+	if len(e.c.open) != open-1 || e.c.Status(b).State != model.StateOK {
+		t.Errorf("the alert stays: %v, device %s", activeKeys(e), e.c.Status(b).State)
 	}
 }
 

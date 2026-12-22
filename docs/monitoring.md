@@ -454,13 +454,20 @@ bleibt auf OK. In der Übersicht und in der Kachel „Offene Probleme“ stehen 
 fehlgeschlagene Updates bleiben eine Warnung. OPNsense und Securepoint melden nicht, ob ein Firmware-Update eine
 Sicherheitslücke schließt – es steht dort deshalb als Info.
 
-Willst du bei jedem offenen Update gewarnt werden, stellst du das um:
+Das lässt sich umstellen, in drei Stufen:
+
+- **Nur Info:** kein Alarm, auch nicht bei Sicherheitsupdates.
+- **Sicherheitsupdates als Warnung:** alle anderen Updates sind nur eine Info (Standard).
+- **Warnung:** Schon ein offenes Update löst einen Alarm aus.
+
+Ein nötiger Neustart, fehlgeschlagene Updates und zu lange keine Installation (Windows) warnen weiterhin. Du stellst es
+hier ein:
 
 - **Alle Geräte:** *Updates* → „Überwachung einstellen“ → „Offene Updates melden als“.
-- **Ein Gerät:** Auf der Geräteseite den Check „Updates“ (Firewall: „Firmware-Updates“) öffnen, oben „Offene Updates“ →
-  „Nur Info“ oder „Warnung“. Das geht vor der Einstellung für alle Geräte.
+- **Ein Gerät:** Auf der Geräteseite den Check „Updates“ (Firewall: „Firmware-Updates“) öffnen, oben „Offene Updates“.
+  Das geht vor der Einstellung für alle Geräte.
 
-Gespeichert wird die Wahl als Schwellwert für „Ausstehende Updates“; unter *Schwellwerte* kannst du daraus auch z. B.
+Gespeichert wird die Wahl als Schwellwert für „Ausstehende Updates“ und „Sicherheitsupdates“; unter *Schwellwerte* kannst du daraus auch z. B.
 „Warnung ab 5“ machen oder sie in einem Profil festlegen. Sie gilt ab der nächsten Abfrage.
 
 Nur einzelne Rechner ausnehmen: unter *Updates* den Rechner öffnen und oben „Überwachen“ auf „Ausblenden“ stellen.

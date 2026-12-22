@@ -2885,19 +2885,32 @@ function setRemovable(list, key, mode, detected) {
   return !mode || absentMode(rest, key, detected) === mode ? rest : [...rest, { match: key, absent: mode }];
 }
 // ---------- updates to install: information or warning ----------
-// It is a threshold of updates.pending: warn from 1, or switched off (disabled) for a mere information.
-const UPD_PENDING = "updates.pending";
+// Two thresholds make it: updates.pending and, where security updates are told apart, updates.security.
+// Each warns from 1 or is switched off (disabled) for a mere information.
+const UPD_PENDING = "updates.pending", UPD_SECURITY = "updates.security";
 // pendingMode: "info", "warn" or "own" for any other threshold (e.g. warn from 5).
 const pendingMode = (t) => !t || t.disabled ? "info" : t.warn === 1 && !isNum(t.crit) && !t.below && !(t.count > 1) ? "warn" : "own";
-const PENDING_WORD = { info: "Info", warn: "Warnung", own: "Eigener Schwellwert" };
+// updMode: "info" for all updates, "sec" when only security updates warn, "warn" for every update, or "own".
+const updMode = (pending, security) => { const m = pendingMode(pending); return m === "info" && security && !security.disabled ? "sec" : m; };
+const PENDING_WORD = { info: "Info", sec: "Info, Sicherheit warnt", warn: "Warnung", own: "Eigener Schwellwert" };
 // setPending sets it for one metric in a list of thresholds; "" drops it (the next list decides).
 function setPending(list, metric, mode) {
   const rest = (list || []).filter((t) => t.metric !== metric);
   return !mode ? rest : [...rest, mode === "warn" ? { metric, warn: 1 } : { metric, disabled: true }];
 }
-const pendingModes = (def) => [
+// setUpdMode sets both for one instance (":node" or ""). secBelow: the next lists warn about security updates
+// already; hasSec: the check tells them apart. An own threshold for them (e.g. warn from 5) stays while they warn.
+function setUpdMode(list, inst, mode, secBelow, hasSec) {
+  const sec = UPD_SECURITY + inst, l = setPending(list, UPD_PENDING + inst, mode === "sec" ? "info" : mode);
+  if (!hasSec) return l;
+  if (mode === "info") return setPending(l, sec, "info");
+  if (mode && l.some((t) => t.metric === sec && !t.disabled)) return l;
+  return setPending(l, sec, mode === "sec" && !secBelow ? "warn" : "");
+}
+const pendingModes = (def, hasSec) => [
   ["", `Wie eingestellt (${PENDING_WORD[def]})`, "sparkles", "Wie bei „Updates“ für alle Geräte oder im Profil festgelegt"],
-  ["info", "Nur Info", "info", "Offene Updates werden angezeigt, lösen aber keinen Alarm aus"],
+  ["info", "Nur Info", "info", hasSec ? "Kein Alarm, auch nicht bei Sicherheitsupdates" : "Offene Updates werden angezeigt, lösen aber keinen Alarm aus"],
+  ...(hasSec ? [["sec", "Sicherheitsupdates als Warnung", "shield", "Alle anderen offenen Updates sind nur eine Info"]] : []),
   ["warn", "Warnung", "warn", "Schon ein offenes Update löst einen Alarm aus"],
 ];
 const ABSENT_MODES = [
@@ -5357,11 +5370,11 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
   }, "Gespeichert.");
 
   // savePending changes how updates to install are reported the same way
-  const savePending = (btn, metric, mode) => run(btn, async () => {
+  const savePending = (btn, set) => run(btn, async () => {
     busy++;
     try {
       const cur = (await GET(`/api/devices/${enc(id)}`)).device;
-      cur.thresholds = setPending(cur.thresholds, metric, mode);
+      cur.thresholds = set(cur.thresholds || []);
       const r = await PUT(`/api/devices/${enc(id)}`, cur);
       data.device.thresholds = r && Array.isArray(r.thresholds) ? r.thresholds : cur.thresholds;
       await reload();
@@ -5391,8 +5404,10 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     const impB = c && key !== REACH_KEY ? `<button class="btn gray" type="button" data-ck-impact data-fk="impact" aria-haspopup="menu" aria-expanded="false" title="${esc(crit ? IMPACT_SUB.high : IMPACT_SUB.low)}" aria-label="Für Berichte: ${esc(impL)}${impM ? "" : " (Vorgabe)"} – ändern">${icon(crit ? "warn" : "info")} ${esc(impL)}</button>` : "";
     // updates to install: information or warning
     const pm = c && updateCheck(key) && settings ? (c.metrics || []).find((x) => x.n === UPD_PENDING) : null;
-    const pMetric = pm ? UPD_PENDING + (pm.i ? `:${pm.i}` : "") : "", pOwn = pm ? (dv.thresholds || []).find((t) => t.metric === pMetric) : null;
-    const pEff = (list) => { const e = effThreshold(list, settings, UPD_PENDING, pm.i || "", profileOf(settings, dv)); return pendingMode(e && e.t); };
+    const pInst = pm && pm.i ? `:${pm.i}` : "", pSec = !!pm && c.metrics.some((x) => x.n === UPD_SECURITY);
+    const pIsOwn = (t) => t.metric === UPD_PENDING + pInst || (pSec && t.metric === UPD_SECURITY + pInst);
+    const pThr = (list, n) => { const e = effThreshold(list, settings, n, pm.i || "", profileOf(settings, dv)); return e && e.t; };
+    const pEff = (list) => updMode(pThr(list, UPD_PENDING), pSec && pThr(list, UPD_SECURITY));
     const pNow = pm ? pEff(dv.thresholds) : "";
     const updB = (pm ? `<button class="btn gray" type="button" data-ck-pending data-fk="pending" aria-haspopup="menu" aria-expanded="false" aria-label="Offene Updates: ${esc(PENDING_WORD[pNow])} – ändern">${icon(pNow === "info" ? "info" : "warn")} Offene Updates: ${esc(PENDING_WORD[pNow])}</button>` : "") +
       (updateCheck(key) ? `<a class="btn gray" href="/updates" data-go>${icon(SECTION_ICONS["/updates"])} Zu Updates</a>` : "");
@@ -5431,11 +5446,11 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     if (ub) ub.onclick = () => saveRules(ub, (rs) => setExactRule(rs, key, "alert"));
     const pb = qs("[data-ck-pending]", head);
     if (pb) pb.onclick = () => {
-      const def = pEff((dv.thresholds || []).filter((t) => t !== pOwn));
-      modeMenu(pb, { title: "Offene Updates", current: pOwn ? pendingMode(pOwn) : "", options: pendingModes(def),
-        hint: pNow === "own" ? "Zurzeit gilt ein eigener Schwellwert für „Ausstehende Updates“." : (c.metrics || []).some((x) => x.n === "updates.security") ? "Sicherheitsupdates warnen unabhängig davon."
+      const rest = (list) => (list || []).filter((t) => !pIsOwn(t));
+      modeMenu(pb, { title: "Offene Updates", current: (dv.thresholds || []).some(pIsOwn) ? pNow : "", options: pendingModes(pEff(rest(dv.thresholds)), pSec),
+        hint: pNow === "own" ? "Zurzeit gilt ein eigener Schwellwert für „Ausstehende Updates“." : pSec ? "Ein nötiger Neustart, fehlgeschlagene Updates und zu lange keine Installation (Windows) warnen weiterhin."
           : "Dieses Gerät meldet nicht, ob ein Update eine Sicherheitslücke schließt.",
-        onPick: (mo) => savePending(pb, pMetric, mo) });
+        onPick: (mo) => savePending(pb, (list) => { const s = pSec && pThr(rest(list), UPD_SECURITY); return setUpdMode(list, pInst, mo, !!s && !s.disabled, pSec); }) });
     };
     const rb = qs("[data-ck-removable]", head);
     if (rb) rb.onclick = () => {
@@ -5929,19 +5944,21 @@ const UPD_SOURCES = [["windows", "Windows", "Alle Windows-Rechner mit Agent."],
   ["proxmox", "Proxmox-Knoten", "Über die Proxmox-API."]];
 // set: the settings; next to the sources it chooses whether updates to install are an information or a warning.
 function updateSourcesDialog(set, done) {
-  const cur = set.updates || {}, below = findThr(belowGlobal(set), UPD_PENDING), thr = findThr(set.thresholds, UPD_PENDING) || below, mode = pendingMode(thr);
+  const cur = set.updates || {}, below = findThr(belowGlobal(set), UPD_PENDING), thr = findThr(set.thresholds, UPD_PENDING) || below;
+  const secBelow = findThr(belowGlobal(set), UPD_SECURITY), mode = updMode(thr, findThr(set.thresholds, UPD_SECURITY) || secBelow);
   return formDialog({
     title: "Updates überwachen", ic: "shield", button: "Speichern", cls: "",
     text: "Kümmert sich ein Patch-Management um die Updates, schalte sie hier aus. Dann gibt es dafür keine Anzeige und keine Alarme mehr – auch nicht für einen ausstehenden Neustart nach Updates.",
     fields: [...UPD_SOURCES.map(([k, l, h]) => ({ name: k, label: l, type: "checkbox", value: cur[k], hint: h, wide: true })),
       { name: "pending", label: "Offene Updates melden als", type: "select", value: mode, wide: true,
-        options: [["info", "Info – anzeigen, ohne Alarm"], ["warn", "Warnung – Alarm schon ab einem offenen Update"], ...(mode === "own" ? [["own", `Eigener Schwellwert – ${thrText(thr)}`]] : [])],
-        hint: "Gilt für alle Geräte, auch für Firewalls. Für ein einzelnes Gerät stellst du es auf der Seite seines Update-Checks um. Gemeldete Sicherheitsupdates, ein nötiger Neustart und fehlgeschlagene Updates warnen immer." }],
+        options: [["info", "Nur Info – kein Alarm, auch nicht bei Sicherheitsupdates"], ["sec", "Info – nur Sicherheitsupdates als Warnung"], ["warn", "Warnung – Alarm schon ab einem offenen Update"], ...(mode === "own" ? [["own", `Eigener Schwellwert – ${thrText(thr)}`]] : [])],
+        hint: "Gilt für alle Geräte, auch für Firewalls. Für ein einzelnes Gerät stellst du es auf der Seite seines Update-Checks um. Ein nötiger Neustart, fehlgeschlagene Updates und zu lange keine Installation (Windows) warnen weiterhin." }],
     submit: async (v) => {
       const body = { updates: Object.fromEntries(UPD_SOURCES.map(([k]) => [k, !!v[k]])) };
       if (v.pending !== mode) {
         const list = (await GET("/api/settings")).thresholds; // the current ones: they may have changed since the page was opened
-        body.thresholds = setPending(list, UPD_PENDING, v.pending === "info" && pendingMode(below) === "info" ? "" : v.pending);
+        body.thresholds = setUpdMode(list, "", v.pending, !!secBelow && !secBelow.disabled, true);
+        if (v.pending !== "warn" && pendingMode(below) === "info") body.thresholds = setPending(body.thresholds, UPD_PENDING, "");
       }
       const r = await PUT("/api/settings", body);
       const back = UPD_SOURCES.some(([k]) => r.updates[k] && !cur[k]);
