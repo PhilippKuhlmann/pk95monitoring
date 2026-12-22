@@ -36,10 +36,18 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("HTTP %d", e.Code)
 }
 
-// Permanent reports whether a retry cannot succeed: 4xx except 401, 408 and 429.
+// Permanent reports whether the server itself refused the content of the request, so that
+// sending it again cannot succeed: 400 and 422 with the server's error text, and 413. Every
+// other answer may come from something in between (a reverse proxy without its backend answers
+// 404, a firewall 403) and must not cost the report.
 func (e *StatusError) Permanent() bool {
-	return e.Code >= 400 && e.Code < 500 &&
-		e.Code != http.StatusUnauthorized && e.Code != http.StatusRequestTimeout && e.Code != http.StatusTooManyRequests
+	switch e.Code {
+	case http.StatusRequestEntityTooLarge:
+		return true
+	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		return e.Msg != ""
+	}
+	return false
 }
 
 // IsPermanent reports whether err is a StatusError that will not go away by retrying.

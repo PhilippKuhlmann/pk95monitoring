@@ -150,3 +150,48 @@ func TestScan(t *testing.T) {
 		t.Errorf("order %v %v", hosts[0].IP, hosts[4].IP)
 	}
 }
+
+type panicTransport struct{}
+
+func (panicTransport) RoundTrip(*http.Request) (*http.Response, error) { panic("odd page") }
+
+// A panic while probing one host must neither end the scan nor lose what is known of the host.
+func TestScanSurvivesPanics(t *testing.T) {
+	addrs := []netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2"), netip.MustParseAddr("192.0.2.3")}
+	client, server := net.Pipe()
+	defer server.Close()
+	hosts := Scan(context.Background(), Options{Addrs: addrs, Community: "public", Ports: []int{PortPVE, PortHTTPS},
+		Ping: func(_ context.Context, ip netip.Addr) bool {
+			if ip == addrs[0] {
+				panic("ping")
+			}
+			return ip == addrs[1]
+		},
+		Dial: func(_ context.Context, addr string) (net.Conn, error) {
+			if strings.HasPrefix(addr, "192.0.2.1:") || strings.HasSuffix(addr, ":443") {
+				return client, nil
+			}
+			return nil, errors.New("closed")
+		},
+		SNMP: func(_ context.Context, ip netip.Addr, _ string) (*SNMPInfo, bool) {
+			if ip == addrs[2] {
+				return &SNMPInfo{Descr: "HP LaserJet"}, true
+			}
+			panic("snmp")
+		},
+		HTTP:   &http.Client{Transport: panicTransport{}},
+		Lookup: func(context.Context, netip.Addr) string { return "" },
+	})
+	if len(hosts) != 3 {
+		t.Fatalf("hosts %+v", hosts)
+	}
+	if h := hosts[0]; h.IP != "192.0.2.1" || h.Kind != KindProxmox || len(h.Ports) != 2 {
+		t.Errorf("host 1: %+v", h)
+	}
+	if h := hosts[1]; !h.Ping || h.Kind == "" {
+		t.Errorf("host 2: %+v", h)
+	}
+	if h := hosts[2]; h.SNMP == nil {
+		t.Errorf("host 3: %+v", h)
+	}
+}

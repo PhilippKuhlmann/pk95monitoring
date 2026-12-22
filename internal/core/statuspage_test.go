@@ -523,3 +523,43 @@ func TestStatusPageMigration(t *testing.T) {
 		t.Fatal("a deleted page came back")
 	}
 }
+
+// A device added to a service later must not turn the earlier outages of the others into partial ones.
+func TestStatusHistoryNewMember(t *testing.T) {
+	now := time.Date(2026, 11, 11, 10, 0, 0, 0, time.Local)
+	edges := statusRanges[StatusMonth].edges(now)
+	down := now.AddDate(0, 0, -10).Unix()
+	old := member{reach: true, d: model.Device{ID: "old", Created: now.AddDate(0, 0, -100).Unix()},
+		alerts: []model.Alert{{CheckKey: reachKey, Severity: model.StateCrit, Started: down, Ended: down + 7200}}}
+	added := func(at time.Time) member {
+		return member{reach: true, d: model.Device{ID: "new", Created: at.Unix()}}
+	}
+	cp := StatusComponent{Mode: StatusOutage}
+	_, alone := componentHistory(cp, []member{old}, edges, true, now.Unix())
+	h, av := componentHistory(cp, []member{old, added(now.Add(-time.Hour))}, edges, true, now.Unix())
+	if d := h[19]; d.State != PubCrit || d.Down != 7200 || d.Limited != 0 || *av != *alone || *av >= 100 {
+		t.Errorf("added later: %+v, %v %% (alone %v %%)", d, *av, *alone)
+	}
+	// added in the middle of the outage: from then on it kept a part of the service up
+	h, _ = componentHistory(cp, []member{old, added(time.Unix(down+3600, 0))}, edges, true, now.Unix())
+	if d := h[19]; d.Down != 3600 || d.Limited != 3600 {
+		t.Errorf("added during the outage: %+v", d)
+	}
+}
+
+// The jobs are all a backup server has: they count for its service now and in the history.
+func TestStatusHistoryBackupServer(t *testing.T) {
+	now := time.Date(2026, 11, 11, 10, 0, 0, 0, time.Local)
+	alerts := []model.Alert{{CheckKey: "veeam:job:1", Severity: model.StateCrit, Started: now.Unix() - 7200, CritFrom: now.Unix() - 7200}}
+	today := func(typ string) StatusBar {
+		m := member{reach: true, d: model.Device{ID: "x", Type: typ, Created: now.AddDate(0, 0, -60).Unix()}, alerts: alerts}
+		h, _ := componentHistory(StatusComponent{Mode: StatusAll}, []member{m}, statusRanges[StatusMonth].edges(now), true, now.Unix())
+		return h[statusDays-1]
+	}
+	if b := today(model.TypeVeeam); b.State != PubCrit || b.Down != 7200 {
+		t.Errorf("backup server %+v", b)
+	}
+	if b := today(model.TypeProxmox); b.State != PubOK { // elsewhere backups have their own page
+		t.Errorf("other device %+v", b)
+	}
+}

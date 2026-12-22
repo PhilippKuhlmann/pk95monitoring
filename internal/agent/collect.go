@@ -106,6 +106,9 @@ type Collector struct {
 	prevNetAt time.Time
 	cpuModel  string
 	cores     [2]int // physical, logical
+	disks     lastChecks
+	mounts    mountModes
+	services  lastChecks // services picked by patterns (Linux), all services (Windows)
 	plat      platformState
 }
 
@@ -145,7 +148,7 @@ func (c *Collector) Report(ctx context.Context, cfg Config) model.AgentReport {
 		checks = append(checks, ch)
 	}
 	checks = append(checks, memChecks(ctx)...)
-	checks = append(checks, diskChecks(ctx)...)
+	checks = append(checks, c.diskChecks(ctx)...)
 	checks = append(checks, c.netChecks(ctx)...)
 	checks = append(checks, c.platformChecks(ctx, cfg, h)...)
 
@@ -299,13 +302,18 @@ func memChecks(ctx context.Context) []model.Check {
 	return out
 }
 
-func diskChecks(ctx context.Context) []model.Check {
+func (c *Collector) diskChecks(ctx context.Context) []model.Check {
 	parts, err := disk.PartitionsWithContext(ctx, false)
 	if err != nil {
-		return nil
+		return c.disks.update(nil, err)
+	}
+	c.mounts.observe(parts)
+	if runtime.GOOS == "linux" {
+		b, _ := os.ReadFile("/etc/fstab")
+		c.mounts.fstab = parseFstab(string(b))
 	}
 	var out []model.Check
-	for _, p := range filterPartitions(parts) {
+	for _, p := range filterPartitions(parts, c.mounts.lostWrite) {
 		u, err := disk.UsageWithContext(ctx, p.Mountpoint)
 		if err != nil || u.Total == 0 {
 			continue // CD drive without medium, stale network mount …
@@ -314,27 +322,37 @@ func diskChecks(ctx context.Context) []model.Check {
 		if runtime.GOOS == "windows" {
 			mount = winMount(mount)
 		}
-		facts := map[string]string{"Dateisystem": p.Fstype}
-		if p.Device != "" && p.Device != mount {
-			facts["Gerät"] = p.Device
-		}
-		// a removable medium (USB disk) may be missing: the core keeps its check as absent
-		removable := diskRemovable(p.Device, mount)
-		if removable != "" {
-			facts["Wechseldatenträger"] = removable
-		}
-		out = append(out, model.Check{
-			Key: "disk:" + mount, Name: "Festplatte " + mount, Group: groupDisks, State: model.StateOK,
-			Message: fmt.Sprintf("%s belegt, %s von %s frei", pct(u.UsedPercent), humanBytes(float64(u.Free)), humanBytes(float64(u.Total))),
-			Metrics: []model.Metric{
-				{Name: "disk.usage", Instance: mount, Value: round2(u.UsedPercent), Unit: "%"},
-				{Name: "disk.used", Instance: mount, Value: float64(u.Used), Unit: "B"},
-				{Name: "disk.total", Instance: mount, Value: float64(u.Total), Unit: "B"},
-			},
-			Facts: facts, Removable: removable != "",
-		})
+		out = append(out, diskCheck(p, u, mount, diskRemovable(p.Device, mount), c.mounts.lostWrite(p)))
 	}
-	return out
+	return c.disks.update(out, nil)
+}
+
+// diskCheck builds "disk:<mount>". removable is "USB", "ja" or "" (a removable medium may be
+// missing: the core keeps its check as absent); lost = read-only although it should be writable.
+func diskCheck(p disk.PartitionStat, u *disk.UsageStat, mount, removable string, lost bool) model.Check {
+	facts := map[string]string{"Dateisystem": p.Fstype}
+	if p.Device != "" && p.Device != mount {
+		facts["Gerät"] = p.Device
+	}
+	if removable != "" {
+		facts["Wechseldatenträger"] = removable
+	}
+	ch := model.Check{
+		Key: "disk:" + mount, Name: "Festplatte " + mount, Group: groupDisks, State: model.StateOK,
+		Message: fmt.Sprintf("%s belegt, %s von %s frei", pct(u.UsedPercent), humanBytes(float64(u.Free)), humanBytes(float64(u.Total))),
+		Metrics: []model.Metric{
+			{Name: "disk.usage", Instance: mount, Value: round2(u.UsedPercent), Unit: "%"},
+			{Name: "disk.used", Instance: mount, Value: float64(u.Used), Unit: "B"},
+			{Name: "disk.total", Instance: mount, Value: float64(u.Total), Unit: "B"},
+		},
+		Facts: facts, Removable: removable != "",
+	}
+	if lost {
+		ch.State = model.StateWarn
+		ch.Message = "Schreibgeschützt eingehängt – vermutlich nach einem Dateisystemfehler · " + ch.Message
+		facts["Schreibgeschützt"] = "ja"
+	}
+	return ch
 }
 
 // winMount normalizes "c:\\" to "C:"; volume mount folders keep their case.

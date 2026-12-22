@@ -8,6 +8,7 @@ package unifi
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -64,6 +65,10 @@ type session struct {
 	pass     string
 	http     *http.Client
 	loggedIn bool
+	csrf     string // sent with the logout
+	// The applications this console has answered for. A proxy error (502, 503) of one it never
+	// had means "not installed", of one it had "not running at the moment".
+	network, protect bool
 }
 
 // New returns a Collector.
@@ -74,9 +79,33 @@ func (c *Collector) Forget(deviceID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if s := c.devs[deviceID]; s != nil {
-		s.http.CloseIdleConnections()
+		go s.close() // waits for a running poll
 	}
 	delete(c.devs, deviceID)
+}
+
+// close ends the session on the console, which keeps only a limited number per user, and
+// closes the connections. Errors do not matter: the session then expires.
+func (s *session) close() {
+	defer func() { _ = recover() }()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	defer s.http.CloseIdleConnections()
+	if !s.loggedIn {
+		return
+	}
+	s.loggedIn = false
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.base+"/api/auth/logout", nil)
+	if err != nil {
+		return
+	}
+	req.Header.Set("X-CSRF-Token", s.csrf)
+	if resp, err := s.http.Do(req); err == nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		resp.Body.Close()
+	}
 }
 
 func port(p int) int {
@@ -176,7 +205,7 @@ func (s *session) login(ctx context.Context) error {
 	low := strings.ToLower(string(b))
 	switch {
 	case resp.StatusCode == http.StatusOK:
-		s.loggedIn = true
+		s.loggedIn, s.csrf = true, resp.Header.Get("X-CSRF-Token")
 		return nil
 	case resp.StatusCode == http.StatusNotFound:
 		return errors.New("Keine UniFi-OS-Konsole (Anmeldung unter /api/auth/login fehlt) – ältere Controller ohne UniFi OS werden nicht unterstützt")
@@ -209,6 +238,9 @@ func (s *session) get(ctx context.Context, path string, out any) error {
 		}
 		b, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 		resp.Body.Close()
+		if t := resp.Header.Get("X-Updated-CSRF-Token"); t != "" {
+			s.csrf = t
+		}
 		if err != nil {
 			return friendly(err)
 		}
@@ -236,7 +268,7 @@ func (n *numStr) UnmarshalJSON(b []byte) error {
 	if s == "" || s == "null" {
 		return nil
 	}
-	if v, err := strconv.ParseFloat(s, 64); err == nil {
+	if v, err := strconv.ParseFloat(s, 64); err == nil && httpx.Finite(v) {
 		*n = numStr(v)
 	}
 	return nil // unknown formats are left out
@@ -290,8 +322,23 @@ type sysinfo struct {
 	UpdateAvailable bool   `json:"update_available"`
 }
 
-type list[T any] struct {
-	Data []T `json:"data"`
+// getList reads a list of UniFi Network. An answer without one is an error: its devices would
+// look removed.
+func getList[T any](ctx context.Context, s *session, path string) ([]T, error) {
+	var res struct {
+		Meta struct {
+			RC  string `json:"rc"`
+			Msg string `json:"msg"`
+		} `json:"meta"`
+		Data []T `json:"data"`
+	}
+	if err := s.get(ctx, path, &res); err != nil {
+		return nil, err
+	}
+	if res.Meta.RC == "error" || res.Data == nil {
+		return nil, fmt.Errorf("unerwartete Antwort von %s (%s)", path, cmpOr(httpx.Clip(res.Meta.Msg), "keine Daten"))
+	}
+	return res.Data, nil
 }
 
 // ---- Protect ----
@@ -326,7 +373,7 @@ type hardDrive struct {
 }
 
 type bootstrap struct {
-	NVR struct {
+	NVR *struct {
 		MarketName          string `json:"marketName"`
 		Version             string `json:"version"`
 		FirmwareVersion     string `json:"firmwareVersion"`
@@ -352,7 +399,8 @@ type bootstrap struct {
 // ---- Collect ----
 
 // Collect polls one console. It returns an error when the console cannot be reached or
-// rejects the login; UniFi Protect is optional.
+// rejects the login. UniFi Network and Protect are both optional; what could not be read of
+// them is reported as a *model.Partial along with the checks of the rest.
 func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check, error) {
 	if d.UniFi == nil || strings.TrimSpace(d.UniFi.Username) == "" {
 		return nil, errors.New("Zugang zur UniFi-Konsole fehlt (Benutzer und Kennwort)")
@@ -364,7 +412,7 @@ func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check,
 	s := c.devs[d.ID]
 	if s == nil || s.sig != signature(d.Host, *d.UniFi) {
 		if s != nil {
-			s.http.CloseIdleConnections()
+			go s.close()
 		}
 		s = newSession(d.Host, *d.UniFi)
 		c.devs[d.ID] = s
@@ -375,72 +423,141 @@ func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check,
 	return collect(ctx, s, d.UniFi.Site, c.now())
 }
 
+// proxyError reports whether err is the answer of the console for an application that is not
+// installed or not running.
+func proxyError(err error) bool {
+	switch status(err) {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
+
+// readSites lists the sites to monitor; missing reports a console without UniFi Network (UNVR).
+func readSites(ctx context.Context, s *session, onlySite string) (sites []site, multi, missing bool, err error) {
+	all, err := getList[site](ctx, s, "/proxy/network/api/self/sites")
+	switch {
+	case err == nil:
+		s.network = true
+	case status(err) == http.StatusNotFound, proxyError(err) && !s.network && onlySite == "":
+		return nil, false, true, nil
+	default:
+		return nil, false, false, err
+	}
+	var names []string
+	for _, st := range all {
+		if onlySite == "" || strings.EqualFold(onlySite, st.Name) || strings.EqualFold(onlySite, st.Desc) {
+			sites = append(sites, st)
+		}
+		names = append(names, cmpOr(st.Desc, st.Name))
+	}
+	if onlySite != "" && len(sites) == 0 {
+		return nil, false, false, &siteError{onlySite, names}
+	}
+	return sites, len(all) > 1, false, nil
+}
+
+// siteError: the configured site does not exist on the console.
+type siteError struct {
+	want string
+	have []string
+}
+
+func (e *siteError) Error() string {
+	return fmt.Sprintf("Standort „%s“ gibt es auf der Konsole nicht (vorhanden: %s)", e.want, httpx.Clip(strings.Join(e.have, ", ")))
+}
+
 func collect(ctx context.Context, s *session, onlySite string, now time.Time) ([]model.Check, error) {
-	var sites list[site]
-	if err := s.get(ctx, "/proxy/network/api/self/sites", &sites); err != nil {
-		switch status(err) {
-		case http.StatusForbidden:
+	var part model.Partial
+	sites, multi, missing, err := readSites(ctx, s, onlySite)
+	var netErr error // UniFi Network could not be read completely
+	if err != nil {
+		var se *siteError
+		switch {
+		case status(err) == http.StatusForbidden:
 			return nil, errors.New("Der Benutzer darf UniFi Network nicht lesen – Rolle „Nur anzeigen“ für Network vergeben")
-		case http.StatusNotFound, http.StatusBadGateway, http.StatusServiceUnavailable:
-			sites.Data = nil // a console without Network (UNVR): Protect only
-		default:
+		case !proxyError(err) || errors.As(err, &se):
 			return nil, err
 		}
+		netErr = err // Network restarts; Protect may still answer
+		part.Add(fmt.Errorf("UniFi Network: %w", err), "unifi:wan:", "unifi:dev:")
 	}
 	var checks []model.Check
 	var gateway *netDevice
 	netVersion, netUpdate := "", false
-	multi := len(sites.Data) > 1
-	for _, st := range sites.Data {
-		if onlySite != "" && !strings.EqualFold(onlySite, st.Name) && !strings.EqualFold(onlySite, st.Desc) {
-			continue
+	for _, st := range sites {
+		base := "/proxy/network/api/s/" + url.PathEscape(st.Name)
+		devs, devErr := getList[netDevice](ctx, s, base+"/stat/device")
+		if status(devErr) == http.StatusForbidden {
+			return nil, devErr
 		}
-		var devs list[netDevice]
-		if err := s.get(ctx, "/proxy/network/api/s/"+url.PathEscape(st.Name)+"/stat/device", &devs); err != nil {
-			return nil, err
-		}
-		var hs list[health]
-		_ = s.get(ctx, "/proxy/network/api/s/"+url.PathEscape(st.Name)+"/stat/health", &hs)
+		hs, wanErr := getList[health](ctx, s, base+"/stat/health")
 		if netVersion == "" {
-			var si list[sysinfo]
-			if s.get(ctx, "/proxy/network/api/s/"+url.PathEscape(st.Name)+"/stat/sysinfo", &si) == nil && len(si.Data) > 0 {
-				netVersion, netUpdate = si.Data[0].Version, si.Data[0].UpdateAvailable
+			if si, err := getList[sysinfo](ctx, s, base+"/stat/sysinfo"); err == nil && len(si) > 0 { // a fact only
+				netVersion, netUpdate = si[0].Version, si[0].UpdateAvailable
 			}
 		}
 		label := ""
 		if multi {
 			label = cmpOr(st.Desc, st.Name)
 		}
-		for i := range devs.Data {
-			if isGateway(devs.Data[i].Type) && gateway == nil {
-				gateway = &devs.Data[i]
+		for i := range devs {
+			if isGateway(devs[i].Type) && gateway == nil {
+				gateway = &devs[i]
 			}
 		}
-		if ch, ok := wanCheck(st.Name, label, hs.Data, devs.Data); ok {
-			checks = append(checks, ch)
+		wan, ok := wanCheck(st.Name, label, hs, devs)
+		if devErr != nil {
+			netErr = devErr
+			part.Add(fmt.Errorf("Geräte (%s): %w", cmpOr(st.Desc, st.Name), devErr), "unifi:dev:")
+			if wan.State == model.StateOK { // the state of the second WAN port is not known
+				ok, wanErr = false, cmp.Or(wanErr, devErr)
+			}
 		}
-		checks = append(checks, deviceChecks(devs.Data, label)...)
+		if ok {
+			checks = append(checks, wan)
+		} else if wanErr != nil {
+			part.Add(fmt.Errorf("Internetverbindung (%s): %w", cmpOr(st.Desc, st.Name), wanErr), "unifi:wan:"+st.Name)
+		}
+		checks = append(checks, deviceChecks(devs, label)...)
 	}
 
-	var bs bootstrap
-	protect := true
-	if err := s.get(ctx, "/proxy/protect/api/bootstrap", &bs); err != nil {
-		protect = false
-		switch status(err) {
-		case http.StatusNotFound, http.StatusBadGateway, http.StatusServiceUnavailable:
-			// Protect is not installed or not running
-		case http.StatusForbidden, http.StatusUnauthorized:
-			checks = append(checks, model.Check{Key: "unifi:protect", Name: "UniFi Protect", Group: groupProtect, State: model.StateWarn,
-				Message: "Der Benutzer darf UniFi Protect nicht lesen – Rolle „Nur anzeigen“ für Protect vergeben"})
-		default:
-			checks = append(checks, model.Check{Key: "unifi:protect", Name: "UniFi Protect", Group: groupProtect, State: model.StateUnknown,
-				Message: "Protect nicht lesbar: " + err.Error()})
-		}
-	}
-	if protect {
+	bs, err := readProtect(ctx, s)
+	protect := err == nil
+	switch {
+	case protect:
 		checks = append(checks, protectChecks(bs)...)
+	case status(err) == http.StatusNotFound, proxyError(err) && !s.protect:
+		if missing { // neither application: this is no console that could be monitored
+			return nil, errors.New("Auf der Konsole antwortet weder UniFi Network noch UniFi Protect")
+		}
+	case status(err) == http.StatusForbidden, status(err) == http.StatusUnauthorized:
+		checks = append(checks, model.Check{Key: "unifi:protect", Name: "UniFi Protect", Group: groupProtect, State: model.StateWarn,
+			Message: "Der Benutzer darf UniFi Protect nicht lesen – Rolle „Nur anzeigen“ für Protect vergeben"})
+	default:
+		part.Add(fmt.Errorf("UniFi Protect: %w", err), "unifi:nvr", "unifi:disk:", "unifi:cam:")
+		checks = append(checks, model.Check{Key: "unifi:protect", Name: "UniFi Protect", Group: groupProtect, State: model.StateUnknown,
+			Message: "Protect nicht lesbar: " + err.Error()})
 	}
-	return append([]model.Check{consoleCheck(gateway, netVersion, netUpdate, bs, protect)}, checks...), nil
+	console := consoleCheck(gateway, netVersion, netUpdate, bs, protect)
+	if netErr != nil { // its CPU, memory and temperature come from the gateway
+		console.State = model.StateUnknown
+		console.Message += " · UniFi Network nicht lesbar: " + netErr.Error()
+	}
+	return append([]model.Check{console}, checks...), part.Err()
+}
+
+// readProtect reads the bootstrap of UniFi Protect.
+func readProtect(ctx context.Context, s *session) (bootstrap, error) {
+	var bs bootstrap
+	if err := s.get(ctx, "/proxy/protect/api/bootstrap", &bs); err != nil {
+		return bs, err
+	}
+	if bs.NVR == nil {
+		return bs, errors.New("unerwartete Antwort von UniFi Protect (kein Rekorder)")
+	}
+	s.protect = true
+	return bs, nil
 }
 
 func cmpOr(a, b string) string {
@@ -790,8 +907,10 @@ type TestResult struct {
 // Test logs in and reads Network and Protect once.
 func Test(ctx context.Context, host string, cfg model.UniFiConfig) (TestResult, error) {
 	s := newSession(host, cfg)
-	defer s.http.CloseIdleConnections()
+	defer s.close()
+	s.mu.Lock()
 	checks, err := collect(ctx, s, cfg.Site, time.Now())
+	s.mu.Unlock()
 	if err != nil {
 		return TestResult{}, err
 	}

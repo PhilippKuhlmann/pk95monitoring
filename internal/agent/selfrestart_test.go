@@ -36,10 +36,12 @@ func TestParseJournal(t *testing.T) {
 {"__REALTIME_TIMESTAMP":"1763100300000000","_COMM":"app","_UID":"1000","MESSAGE":[72,105,255]}
 {"__REALTIME_TIMESTAMP":"1763100400000000","PRIORITY":"2","SYSLOG_IDENTIFIER":"smartd","_COMM":"logger","_UID":"1000","UNIT":"sshd.service","_SYSTEMD_UNIT":"user@1000.service","MESSAGE":"Device: /dev/sda, FAILED SMART self-check"}
 {"__REALTIME_TIMESTAMP":"1763100500000000","PRIORITY":"6","SYSLOG_IDENTIFIER":"postfix/smtpd","_COMM":"smtpd","_UID":"107","MESSAGE":"connect from x"}
+{"__REALTIME_TIMESTAMP":"1763100600000000","PRIORITY":"0","SYSLOG_IDENTIFIER":"smartd","_COMM":"smartd","_UID":"1000","MESSAGE":"Device: /dev/sda, FAILED SMART self-check"}
+{"__REALTIME_TIMESTAMP":"1763100700000000","PRIORITY":"6","SYSLOG_IDENTIFIER":"x","_COMM":"SSHD","_UID":"1000","MESSAGE":"Failed password for root"}
 -- No entries --
 `
 	l := parseJournal(out)
-	if len(l) != 6 {
+	if len(l) != 8 {
 		t.Fatalf("%+v", l)
 	}
 	if l[0].Log != eventrules.LogKernel || l[0].Source != "kernel" || l[0].Level != 3 || l[0].Time != 1763100000 {
@@ -61,5 +63,13 @@ func TestParseJournal(t *testing.T) {
 	// A non-root daemon under its own name keeps it.
 	if l[5].Source != "postfix/smtpd" {
 		t.Errorf("own name lost: %+v", l[5])
+	}
+	// The command name is chosen by the sender as well: a copied binary named smartd is not
+	// the root service the built-in rule listens to.
+	rule, _ := eventrules.Default("smart")
+	for _, e := range l[6:] {
+		if eventrules.RootSource(e.Source) || eventrules.Match(rule, e) {
+			t.Errorf("another user's process passed as a system service: %+v", e)
+		}
 	}
 }

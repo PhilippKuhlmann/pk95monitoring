@@ -134,42 +134,26 @@ func install(args []string) error {
 	if err != nil {
 		return err
 	}
-	_, statusErr := s.Status()
-	installed := statusErr == nil
-	if installed {
-		fmt.Println("Vorhandener Dienst wird gestoppt …")
-		_ = s.Stop()
-		waitStopped(s)
-	}
-
-	// Write the config only after the old service stopped: it would otherwise save its own
-	// config (old token) when the server changes its settings. Re-install keeps the service
-	// settings the server pushed before.
-	cfg, _ := agent.Load(*cfgPath)
-	cfg.Server, cfg.Token, cfg.DeviceID = srv, reg.Token, reg.DeviceID
-	cfg.Fingerprint, cfg.Insecure = fp, *insecure
-	if reg.Interval > 0 {
-		cfg.Interval = reg.Interval
-	}
-	if err := agent.Save(*cfgPath, cfg); err != nil {
-		return fmt.Errorf("Konfiguration speichern (%s): %w", *cfgPath, err)
-	}
-
-	if err := installBinary(target); err != nil {
-		return fmt.Errorf("Programm nach %s kopieren: %w", target, err)
-	}
-
-	if installed {
-		_ = s.Uninstall()
-	}
-	if err := s.Install(); err != nil {
-		return fmt.Errorf("Dienst einrichten: %w", err)
-	}
-	if err := agent.ConfigureRecovery(agent.ServiceName); err != nil {
-		fmt.Fprintln(os.Stderr, "Hinweis: Wiederherstellungsoptionen des Dienstes nicht gesetzt:", err)
-	}
-	if err := s.Start(); err != nil {
-		return fmt.Errorf("Dienst starten: %w", err)
+	err = replaceService(s, func() error {
+		// Write the config only after the old service stopped: it would otherwise save its own
+		// config (old token) when the server changes its settings. Re-install keeps the service
+		// settings the server pushed before.
+		cfg, _ := agent.Load(*cfgPath)
+		cfg.Server, cfg.Token, cfg.DeviceID = srv, reg.Token, reg.DeviceID
+		cfg.Fingerprint, cfg.Insecure = fp, *insecure
+		if reg.Interval > 0 {
+			cfg.Interval = reg.Interval
+		}
+		if err := agent.Save(*cfgPath, cfg); err != nil {
+			return fmt.Errorf("Konfiguration speichern (%s): %w", *cfgPath, err)
+		}
+		if err := installBinary(target); err != nil {
+			return fmt.Errorf("Programm nach %s kopieren: %w", target, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	fmt.Printf("\nPK95 Monitoring Agent %s ist installiert und läuft.\n", version)
 	fmt.Printf("  Gerät:         %s\n", reg.DeviceID)

@@ -125,7 +125,7 @@ func TestThresholdsAndRebuild(t *testing.T) {
 	}
 	vols := []volume{{ID: "v", Name: "Daten", RAIDType: "RAID6", Status: status{State: "Enabled", Health: "Warning"},
 		Operations: []operation{{OperationName: "Rebuild", PercentageComplete: num{37, true}}}}}
-	cs := storageChecks(storageRes{ID: "s"}, vols, []drive{{ID: "d", Status: status{State: "Enabled", Health: "Critical"}}})
+	cs := storageChecks(storageRes{ID: "s"}, counts{1, 1}, vols, []drive{{ID: "d", Status: status{State: "Enabled", Health: "Critical"}}})
 	if v := cs[1]; v.State != model.StateWarn || !strings.Contains(v.Message, "Wiederaufbau 37 %") {
 		t.Errorf("rebuild %+v", v)
 	}

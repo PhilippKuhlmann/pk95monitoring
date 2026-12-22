@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -335,5 +336,27 @@ func TestHomeBoard(t *testing.T) {
 	}
 	if _, errs, _ = e.c.SaveBoard(Board{Name: "x", Tiles: []Tile{{Kind: TileEvents, Size: "huge"}}}); errs["tiles.0.size"] == "" {
 		t.Errorf("size accepted: %v", errs)
+	}
+}
+
+// JSON has no infinity: absurd values of one agent must not cost the whole dashboard.
+func TestTileOverflow(t *testing.T) {
+	e := newEnv(t, Options{})
+	id := e.agentDevice(t, "broken", nil)
+	var ms []model.Metric
+	for i := range 4 {
+		ms = append(ms, model.Metric{Name: "cpu.usage", Instance: fmt.Sprint(i), Value: 1.7e308, Unit: "%"})
+	}
+	e.report(t, id, metricCheck("cpu", "CPU", ms...))
+	for _, tl := range []Tile{
+		{Kind: TileNumber, Metric: "cpu.usage", Group: GroupAll, Agg: "sum"},
+		{Kind: TileNumber, Metric: "cpu.usage", Group: GroupAll, Agg: "avg"},
+		{Kind: TileLine, Metric: "cpu.usage", Group: GroupAll, Agg: "sum"},
+		{Kind: TilePie, Metric: "cpu.usage", Group: GroupSeries, Limit: 1}, // the rest is a sum too
+	} {
+		d := e.tile(t, tl)
+		if _, err := json.Marshal(d); err != nil || len(d.Items) != 1 {
+			t.Errorf("%s %s: %d items, %v", tl.Kind, tl.Agg, len(d.Items), err)
+		}
 	}
 }

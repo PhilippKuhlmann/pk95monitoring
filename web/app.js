@@ -541,6 +541,7 @@ function showErrors(root, err) {
   else if (box && Object.keys(err.fields).some((k) => !qs(`[data-field="${CSS.escape(k)}"]`, root))) { box.textContent = Object.values(err.fields).join(" "); box.hidden = false; }
   const first = qs('[aria-invalid="true"]', root);
   if (first) { const sec = first.closest("details"); if (sec) sec.open = true; }
+  else if (box && !box.hidden) box.scrollIntoView({ block: "nearest" }); // the form may be scrolled down
 }
 // stripErr removes the section prefix ("notify.", "general." …) so errors of PUT /api/settings
 // land at the plain field names of the section forms.
@@ -820,6 +821,20 @@ function every(ms, token, fn) {
   pageTimer = setTimeout(tick, ms);
 }
 
+// keepView runs draw, which replaces the content of root, and keeps what the person had there: the
+// keyboard focus and the opened <details data-keep>. The focused control is found again by its
+// data-fk, else by its link or its data attribute (what it does).
+function keepView(root, draw) {
+  const open = new Map(qsa("details[data-keep]", root).map((x) => [x.dataset.keep, x.open]));
+  const ae = document.activeElement, had = ae && ae !== root && root.contains(ae);
+  const at = had && (["data-fk", "href"].find((n) => ae.hasAttribute(n)) || ae.getAttributeNames().find((n) => n.startsWith("data-")));
+  const sel = at && `[${at}="${CSS.escape(ae.getAttribute(at))}"]`, nth = at ? qsa(sel, root).indexOf(ae) : 0;
+  draw();
+  qsa("details[data-keep]", root).forEach((x) => { if (open.has(x.dataset.keep)) x.open = open.get(x.dataset.keep); });
+  const n = at && qsa(sel, root)[nth];
+  if (n) n.focus({ preventScroll: true });
+}
+
 // ---------- "Jetzt prüfen" ----------
 // The server polls most devices itself; an agent reports on its own, so checking one means waiting
 // for its next report. The running checks are kept here by device id: the buttons (data-poll) show
@@ -833,7 +848,7 @@ const pollText = (p) => {
 };
 const pollInner = (id, small) => { const p = polls.get(id); return (p ? `<span class="spinner"></span>` : icon("refresh")) + (small ? "" : ` <span class="poll-t">${esc(pollText(p))}</span>`); };
 // pollBtn: small = icon only (device list)
-const pollBtn = (d, small) => `<button class="${small ? "ib sm-ib" : "btn gray"}" type="button" data-poll="${esc(d.id)}" data-fk="poll" ${small ? `title="${esc(pollText(polls.get(d.id)))}" aria-label="${esc(d.name)} jetzt prüfen"` : ""} ${d.enabled === false ? "disabled" : ""} ${polls.has(d.id) ? `aria-disabled="true" aria-busy="true"` : ""}>${pollInner(d.id, small)}</button>`;
+const pollBtn = (d, small) => `<button class="${small ? "ib sm-ib" : "btn gray"}" type="button" data-poll="${esc(d.id)}" data-fk="poll:${esc(d.id)}" ${small ? `title="${esc(pollText(polls.get(d.id)))}" aria-label="${esc(d.name)} jetzt prüfen"` : ""} ${d.enabled === false ? "disabled" : ""} ${polls.has(d.id) ? `aria-disabled="true" aria-busy="true"` : ""}>${pollInner(d.id, small)}</button>`;
 const pollBtns = (id) => qsa(`[data-poll="${CSS.escape(id)}"]`);
 function paintPoll(id) {
   const p = polls.get(id);
@@ -1264,7 +1279,7 @@ PAGES["/"] = async (el, token) => {
     const probSum = [nOpenOff ? `<span class="ps crit">${nOpenOff} offline</span>` : "", nOpenCrit ? `<span class="ps crit">${nOpenCrit} kritisch</span>` : "",
       nOpenWarn ? `<span class="ps warn">${nOpenWarn} ${nOpenWarn === 1 ? "Warnung" : "Warnungen"}</span>` : ""].filter(Boolean).join("");
     const probTone = nOpenOff || nOpenCrit ? "crit" : nOpenWarn ? "warn" : "ok";
-    const probTable = () => `<div class="dash-scroll" tabindex="0" role="region" aria-label="Offene Probleme"><table class="dash-tab">${HEAD(PCOLS)}${groups.map(([word, dot, l]) =>
+    const probTable = () => `<div class="dash-scroll" tabindex="0" data-fk="problems" role="region" aria-label="Offene Probleme"><table class="dash-tab">${HEAD(PCOLS)}${groups.map(([word, dot, l]) =>
       `<tbody>${only ? "" : `<tr class="ds-group"><th colspan="6" scope="rowgroup"><span class="sdot ${dot}" aria-hidden="true"></span>${word} <span class="muted">${l.length}</span></th></tr>`}${l.map((p) => line(p, false)).join("")}</tbody>`).join("")}</table></div>`;
     const PCOLS = ["Status", "Gerät", "Dienst", "Meldung", "Seit"];
     const probPanel = `<section class="panel flush dash-prob ${probTone}" aria-label="Offene Probleme"><div class="panel-head"><div class="panel-title">${{ offline: "Geräte offline", warn: "Warnungen", crit: "Kritisch" }[only] || "Offene Probleme"}
@@ -1272,18 +1287,18 @@ PAGES["/"] = async (el, token) => {
         ${only ? `<button class="btn gray sm" type="button" data-only="">${icon("x")} Filter aufheben</button>` : `<a class="btn gray sm" href="/alerts" data-go>Alle Alarme</a>`}</div>
         ${lines.length ? probTable()
     : only ? "" : `<div class="dash-ok">${icon("check")}<b>Alles in Ordnung</b><span>${acked.length ? "Es gibt keine offenen Probleme." : "Alle Geräte sind erreichbar, kein Dienst hat ein Problem."}</span></div>`}
-        ${acked.length ? `<details class="dash-ackd" ${ackedOpen || (only && !lines.length) ? "open" : ""}><summary>${icon("chevron-down", "sm")} Quittiert <span class="muted">${acked.length}</span></summary>${table(PCOLS, acked.map((p) => line(p, true)))}</details>` : ""}</section>`;
+        ${acked.length ? `<details class="dash-ackd" ${ackedOpen || (only && !lines.length) ? "open" : ""}><summary data-fk="acked">${icon("chevron-down", "sm")} Quittiert <span class="muted">${acked.length}</span></summary>${table(PCOLS, acked.map((p) => line(p, true)))}</details>` : ""}</section>`;
     const evList = recent.filter((ev) => evFilter === "all" || ["warning", "critical"].includes(ev.severity));
     const evPanel = `<div class="panel flush"><div class="panel-head"><div class="panel-title">Letzte 12 Stunden <span class="muted small">${evList.length}</span></div>
         <div class="seg" role="group" aria-label="Ereignisse filtern">${[["all", "Alle"], ["warn", "Nur Probleme"]].map(([k, l]) => `<button type="button" data-evf="${k}" aria-pressed="${evFilter === k}">${l}</button>`).join("")}</div></div>
         ${evList.length ? table(["Status", "Gerät", "Ereignis", "Details", "Zeit"], evList.slice(0, DASH_EVENTS).map(dashEvent)) : `<div class="rows"><div class="row muted">${recent.length ? "Keine Warnungen oder Fehler in den letzten 12 Stunden." : "In den letzten 12 Stunden ist nichts passiert."}</div></div>`}
         <a class="dash-more" href="/events" data-go>Alle Ereignisse</a></div>`;
 
-    // a refresh keeps the place in the list (and the keyboard focus on it); another filter starts at the top
-    const was = qs(".dash-scroll", el), top = was && was.dataset.only === only ? was.scrollTop : 0, focused = !!was && document.activeElement === was;
-    el.innerHTML = `<div class="dash">` + head(frame.sub) + frame.notice + badges + frame.meta + outlookRow(r.outlook || {}) + probPanel + evPanel + `</div>`;
+    // a refresh keeps the place in the list; another filter starts at the top
+    const was = qs(".dash-scroll", el), top = was && was.dataset.only === only ? was.scrollTop : 0;
+    keepView(el, () => { el.innerHTML = `<div class="dash">` + head(frame.sub) + frame.notice + badges + frame.meta + outlookRow(r.outlook || {}) + probPanel + evPanel + `</div>`; });
     const box = qs(".dash-scroll", el);
-    if (box) { box.dataset.only = only; box.scrollTop = top; if (focused) box.focus({ preventScroll: true }); }
+    if (box) { box.dataset.only = only; box.scrollTop = top; }
     // redraw after a click and keep the keyboard focus on the control (or on the first badge button)
     const redraw = async (sel) => { await draw(false); const x = qs(sel, el) || qs(".sbadge:not(:disabled)", el); if (x) x.focus({ preventScroll: true }); };
     qsa("[data-only]", el).forEach((b) => b.onclick = () => { const prev = only; only = b.dataset.only === only ? "" : b.dataset.only; redraw(`.sbadge[data-only="${only || prev}"]`); });
@@ -1392,7 +1407,7 @@ PAGES["/devices"] = async (el, token) => {
     const box = qs("[data-list]", el);
     const filtering = !!(q || f.state || f.type);
     const rows = view === "folders" ? renderTree(folderTree(list), 0, filtering, []) : list.map((d) => devRow(d, 0, true));
-    box.innerHTML = list.length ? `<div class="panel flush"><div class="table-wrap"><table class="resp dev-table ${view === "folders" ? "dev-folders" : ""}"><thead><tr><th class="dt-sel">${selBox("data-dsel-all", "Alle angezeigten Geräte auswählen")}</th><th>Zustand</th><th>Gerät</th><th>Checks</th><th>CPU</th><th>RAM</th><th>Disk</th><th><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
+    const html = list.length ? `<div class="panel flush"><div class="table-wrap"><table class="resp dev-table ${view === "folders" ? "dev-folders" : ""}"><thead><tr><th class="dt-sel">${selBox("data-dsel-all", "Alle angezeigten Geräte auswählen")}</th><th>Zustand</th><th>Gerät</th><th>Checks</th><th>CPU</th><th>RAM</th><th>Disk</th><th><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
       ${rows.join("")}
       </tbody></table></div></div><p class="muted small" style="margin:0 12px">${list.length} von ${all.length} Geräten</p>
       <div class="sv-bulk" data-dbulk hidden><span class="sv-bulk-n" data-dbulk-n></span>
@@ -1400,6 +1415,7 @@ PAGES["/devices"] = async (el, token) => {
         <button class="btn ghost sm" type="button" data-sel-clear>Auswahl aufheben</button></div>` :
       (all.length ? empty("Nichts gefunden", "Kein Gerät passt zu den Filtern.", `<button class="btn gray" type="button" data-reset>Filter zurücksetzen</button>`, "search") :
         empty("Noch keine Geräte", "Proxmox VE, SNMP-Geräte und Netzwerk-Checks fügst du hier hinzu, Linux- und Windows-Server mit dem Agent.", `<div class="flex" style="justify-content:center"><button class="btn need-admin" type="button" data-add2>${icon("plus")} Gerät hinzufügen</button><a class="btn gray" href="/agents" data-go>Agent installieren</a></div>`, "server"));
+    keepView(box, () => { box.innerHTML = html; });
     bindPoll(box);
     bindRowLinks(box);
     // folders: open/close, rename
@@ -1415,15 +1431,22 @@ PAGES["/devices"] = async (el, token) => {
       const path = b.dataset.frename, devs = all.filter((d) => inFolder(d.group, path));
       formDialog({
         title: "Ordner umbenennen", ic: "folder", cls: "", button: "Umbenennen",
-        text: `${devs.length} ${devs.length === 1 ? "Gerät liegt" : "Geräte liegen"} in „${esc(path)}“ und seinen Unterordnern. Mit „/“ verschiebst du den Ordner in einen anderen, z. B. <code>Standort A/Server</code>.`,
+        text: `${devs.length} ${devs.length === 1 ? "Gerät liegt" : "Geräte liegen"} in „${esc(path)}“ und seinen Unterordnern. Mit „/“ verschiebst du den Ordner in einen anderen, z. B. <code>Standort A/Server</code>. Gibt es den neuen Ordner schon, werden beide zusammengelegt. Benachrichtigungsregeln, Wartungsfenster, Statusseiten und Dashboards für diesen Ordner ziehen mit um.`,
         fields: [{ name: "group", label: "Neuer Name", value: path, required: true, wide: true }],
         submit: async (v) => {
           const to = v.group.split("/").map((x) => x.trim()).filter(Boolean).join("/");
-          const byGroup = new Map();
-          for (const d of devs) { const ng = to + String(d.group).slice(path.length); if (!byGroup.has(ng)) byGroup.set(ng, []); byGroup.get(ng).push(d.id); }
-          for (const [g, ids] of byGroup) await POST("/api/devices/group", { ids, group: g });
-          if (closed.delete(path)) { closed.add(to); saveClosed(); }
-          toast(`Ordner in „${to}“ umbenannt.`);
+          if (!to) throw Object.assign(new Error("Bitte die markierten Felder prüfen."), { fields: { group: "Bitte einen Namen eingeben." } });
+          if (to === path) return;
+          const r = await POST("/api/folders/rename", { from: path, to });
+          const moved = (p) => to + p.slice(path.length);
+          for (const p of [...closed].filter((x) => inFolder(x, path))) { closed.delete(p); closed.add(moved(p)); }
+          to.split("/").slice(0, -1).forEach((_, i, a) => closed.delete(a.slice(0, i + 1).join("/"))); // show where it went
+          saveClosed();
+          if (inFolder(f.group, path)) { f.group = moved(f.group); syncUrl(); }
+          const also = [["rules", "Benachrichtigungsregel", "Benachrichtigungsregeln"], ["windows", "Wartungsfenster", "Wartungsfenster"], ["pages", "Statusseite", "Statusseiten"], ["boards", "Dashboard", "Dashboards"]]
+            .filter(([k]) => int(r[k])).map(([k, one, many]) => plural(int(r[k]), one, many));
+          toast(`Ordner in „${to}“ umbenannt.${also.length ? ` Angepasst: ${also.join(", ")}.` : ""}`);
+          state.ovAt = 0;
           await load();
         },
       });
@@ -2165,7 +2188,7 @@ PAGES["/devices/:id"] = async (el, token) => {
     const reach = (c, typ) => (c.key === REACH_KEY ? { ...c, name: `${c.name || c.key} (${srcLabel(typ)})` } : c);
     const all = (f) => [...(st[f] || []).map((c) => reach(c, data.device.type)), ...on.flatMap((a) => {
       const lab = attLabel(a.device, data.device);
-      return (a.status[f] || []).map((c) => reach({ ...c, dev: a.device.id, name: lab ? `${lab} · ${c.name || c.key}` : c.name }, a.device.type));
+      return (a.status[f] || []).map((c) => reach({ ...c, dev: a.device.id, watch: (a.device.snmp || {}).interfaces, name: lab ? `${lab} · ${c.name || c.key}` : c.name }, a.device.type));
     })];
     return { ...st, checks: all("checks"), hidden: all("hidden"), vanished: all("vanished") };
   };
@@ -2240,7 +2263,7 @@ PAGES["/devices/:id"] = async (el, token) => {
       const agent = dv.type === "agent";
       notes += callout("", `Gehört ${agent ? "dieser Server" : "dieses Gerät"} zu ${g.name}${g.node ? ` (Knoten ${g.node})` : ""}?`,
         `${agent ? "Hostname oder IP-Adressen passen" : "Die Adresse passt"} zu <b>${esc(g.name)}</b> (${esc(TYPE_LABELS[g.type] || g.type)}). Zugeordnet ist es ein Gerät: Die Checks ${agent ? "des Agents" : "dieses Geräts"} stehen dort in der Liste wie die eigenen, in den Listen steht nur noch ${esc(g.name)}.`,
-        `<button class="btn sm" type="button" data-suggest="${i}">${icon("link")} Zuordnen</button>`);
+        `<button class="btn sm" type="button" data-suggest="${i}" data-fk="sug:${esc(g.id)}">${icon("link")} Zuordnen</button>`);
     });
     if (mt) notes += callout("", `Wartung bis ${fmtTime(dv.maintenance.until, true)}`, (dv.maintenance.note ? esc(dv.maintenance.note) + " – " : "") + "Alarme und Benachrichtigungen sind bis dahin stumm, die Werte werden weiter aufgezeichnet.", `<button class="btn gray sm" type="button" data-maint-end>${icon("stop")} Wartung beenden</button>`);
     if (dv.enabled === false) notes += callout("yellow", "Deaktiviert", "Dieses Gerät wird nicht abgefragt." + (can("admin") ? " Unter „Bearbeiten“ schaltest du es wieder ein." : ""));
@@ -2259,12 +2282,13 @@ PAGES["/devices/:id"] = async (el, token) => {
         sec ? `<a class="btn gray sm" href="${sec}" data-go>${icon(SECTION_ICONS[sec] || "list")} Zu ${esc(label)}</a>` : "");
     }
     if (dv.type === "agent" && !st.last_poll) notes += callout("", "Wartet auf den Agent", "Der Agent hat noch keinen Bericht geschickt. Läuft der Dienst <code>pk95agent</code> auf dem Server?");
-    head.innerHTML = pageHead(`${esc(dv.name)} ${statePill(s)}${att.length ? attTag(dv, att.map((a) => a.device.type)) : ""}`, sub,
+    const html = pageHead(`${esc(dv.name)} ${statePill(s)}${att.length ? attTag(dv, att.map((a) => a.device.type)) : ""}`, sub,
       `${pollBtn(dv)}
        ${dv.type !== "agent" && dv.type !== "m365" && !par ? `<button class="btn gray" type="button" data-attach>${icon("link")} Anhängen</button>` : ""}
        <button class="btn gray" type="button" data-maint>${icon("wrench")} Wartung</button>
        <button class="btn gray need-admin" type="button" data-edit>${icon("pencil")} Bearbeiten</button>
        <button class="ib red need-admin" type="button" data-del title="Löschen" aria-label="Gerät löschen">${icon("trash")}</button>`, par ? [`/devices/${enc(par.id)}`, par.name] : ["/devices", "Geräte"]) + notes;
+    keepView(head, () => { head.innerHTML = html; });
     bindPoll(head);
     qs("[data-maint]", head).onclick = () => maintenanceDialog(data.device, reload);
     const me = qs("[data-maint-end]", head);
@@ -2456,16 +2480,17 @@ PAGES["/devices/:id"] = async (el, token) => {
     });
     bindRowLinks(body);
     qsa("[data-port-alarm]", body).forEach((cb) => cb.onchange = async () => {
-      const name = cb.dataset.portAlarm, descr = cb.dataset.descr, on = cb.checked;
+      const name = cb.dataset.portAlarm, descr = cb.dataset.descr, dev = cb.dataset.dev, on = cb.checked;
       const same = (x) => lc(x) === lc(name) || (descr && lc(x) === lc(descr));
       const edit = (list) => { const out = (list || []).filter((x) => !same(x)); if (on) out.push(name); return out; };
       cb.disabled = true;
       try {
         let next = null;
-        const r = await saveDevice((cur) => { cur.snmp = { ...(cur.snmp || {}) }; cur.snmp.interfaces = next = edit(cur.snmp.interfaces); });
-        data.device.snmp = { ...(data.device.snmp || {}), interfaces: r && r.snmp && Array.isArray(r.snmp.interfaces) ? r.snmp.interfaces : next };
+        const r = await saveDevice((cur) => { cur.snmp = { ...(cur.snmp || {}) }; cur.snmp.interfaces = next = edit(cur.snmp.interfaces); }, dev);
+        const own = devOf(dev);
+        if (own) own.snmp = { ...(own.snmp || {}), interfaces: r && r.snmp && Array.isArray(r.snmp.interfaces) ? r.snmp.interfaces : next };
         const sec = cb.closest(".ck-group"), cnt = sec && qs("[data-port-count]", sec);
-        if (cnt) cnt.textContent = portCount((view().checks || []).filter((c) => c.key.startsWith("snmp:if:") && (c.group || "Weitere") === (sec.dataset.group || "")), data.device.snmp.interfaces || []);
+        if (cnt) cnt.textContent = portCount((fullView().checks || []).filter((c) => c.key.startsWith("snmp:if:") && (c.group || "Weitere") === (sec.dataset.group || "")), data.device);
         toast(`Link-Alarm für ${name} ${on ? "eingeschaltet" : "ausgeschaltet"} – gilt ab der nächsten Abfrage.`);
       } catch (e) { if (cb.isConnected) cb.checked = !on; toastErr(e); }
       finally { if (cb.isConnected) { cb.disabled = false; cb.focus(); } }
@@ -3378,10 +3403,15 @@ function portState(c) {
 }
 const portName = (c) => c.key.slice("snmp:if:".length);
 const lc = (s) => String(s ?? "").toLowerCase();
-const portWatched = (watch, name, descr) => watch.some((w) => lc(w) === lc(name) || (descr && lc(w) === lc(descr)));
-function portCount(list, watch) {
+// portWatched: with an alarm when the link fails. The list of these ports belongs to the port's own
+// device: an attached one brings its list along (c.watch, see fullView).
+const portWatched = (dv, c) => {
+  const name = portName(c), descr = (c.facts || {}).Beschreibung;
+  return ((c.dev ? c.watch : (dv.snmp || {}).interfaces) || []).some((w) => lc(w) === lc(name) || (descr && lc(w) === lc(descr)));
+};
+function portCount(list, dv) {
   const up = list.filter((c) => portState(c) === "up").length;
-  const al = list.filter((c) => portWatched(watch, portName(c), (c.facts || {}).Beschreibung)).length;
+  const al = list.filter((c) => portWatched(dv, c)).length;
   return `${list.length} ${list.length === 1 ? "Port" : "Ports"} · ${up} verbunden · ${al} mit Link-Alarm`;
 }
 const portShown = (ps, f) => f === "all" || (f === "up" ? ps === "up" : f === "down" ? ps === "down" || ps === "admin" : true);
@@ -3398,14 +3428,13 @@ function poeCell(c) {
 const portTitle = (n) => (/^port\b/i.test(String(n)) ? String(n) : "Port " + n);
 // portView: the port table; a click on a row (or the port name) opens the port's check page with its charts.
 function portView(list, dv) {
-  const watch = (dv.snmp && dv.snmp.interfaces) || [];
   const f = portFilters.get(dv.id) || "all";
   const hasPoe = list.some((c) => isNum(mval(c, "poe.port")) || (c.facts || {}).PoE);
   const hasNb = list.some((c) => (c.facts || {}).Nachbar || (c.facts || {})["Nachbar-Port"]);
   const cols = 9 + hasPoe + hasNb;
   const rows = [...list].sort(stateFirst).map((c) => {
     const name = portName(c), fa = c.facts || {}, ps = portState(c);
-    const on = portWatched(watch, name, fa.Beschreibung);
+    const on = portWatched(dv, c);
     const rx = mval(c, "if.rx"), tx = mval(c, "if.tx"), er = mval(c, "if.errors");
     const [pl, ptone] = PORT_ST[ps];
     const tone = isQuiet(c) ? "" : c.state === "crit" ? "rose" : c.state === "warn" ? "amber" : ptone;
@@ -3413,7 +3442,7 @@ function portView(list, dv) {
     const poe = hasPoe ? poeCell(c) : "", nb = fa.Nachbar || "", nbp = fa["Nachbar-Port"] || "";
     const hasTraffic = isNum(rx) || isNum(tx);
     return `<tr data-pst="${ps}" ${rowLink(dv.id, c)} ${portShown(ps, f) ? "" : "hidden"} class="row-link ${ps === "up" ? "" : "pt-off"}">
-      ${td("Port", `<a class="row-main" href="${checkPath(dv.id, c.key)}" data-go data-fk="r:${esc(c.key)}" aria-label="${esc(portTitle(name))} – Verlauf anzeigen"><b>${esc(name)}</b></a>${pendingTag(c)}${fa.Beschreibung && fa.Beschreibung !== name ? `<div class="t-sub" title="${esc(fa.Beschreibung)}">${esc(fa.Beschreibung)}</div>` : ""}`, "pt-port")}
+      ${td("Port", `<a class="row-main" href="${checkPath(ckDev(dv.id, c), c.key)}" data-go data-fk="r:${esc(ckUid(c))}" aria-label="${esc(portTitle(name))} – Verlauf anzeigen"><b>${esc(name)}</b></a>${pendingTag(c)}${fa.Beschreibung && fa.Beschreibung !== name ? `<div class="t-sub" title="${esc(fa.Beschreibung)}">${esc(fa.Beschreibung)}</div>` : ""}`, "pt-port")}
       ${td("Status", `<span class="flex pt-stl">${pill(pl, tone, !!tone && ps !== "up")}${isQuiet(c) ? `<span class="tag" title="${quietWord(c)} – kein Alarm">${quietWord(c)}</span>` : ""}</span>${extra || MUTED_TITLE[c.muted] && isQuiet(c) ? `<div class="t-sub">${reasonHTML({ ...c, reason: extra, msg: "" })}</div>` : ""}${isNum(er) && er > 0 ? `<div class="t-sub">Fehler ${esc(fmtVal(er, "1/s"))}</div>` : ""}`, "pt-st")}
       ${td("Geschwindigkeit", esc(fa.Geschwindigkeit || "—"), "small nowrap pt-meta" + (fa.Geschwindigkeit ? "" : " pt-empty"))}
       ${td("Alias", fa.Alias ? esc(fa.Alias) : '<span class="muted">—</span>', "small pt-meta pt-alias" + (fa.Alias ? "" : " pt-empty"))}
@@ -3421,12 +3450,12 @@ function portView(list, dv) {
       ${hasNb ? td("Nachbar", nb || nbp ? `${esc(nb || "—")}${nbp ? `<div class="t-sub mono">${esc(nbp)}</div>` : ""}` : '<span class="muted">—</span>', "small pt-meta pt-nb" + (nb || nbp ? "" : " pt-empty")) : ""}
       ${td("Empfangen", esc(isNum(rx) ? fmtVal(rx, "B/s") : "—"), "num small pt-meta" + (isNum(rx) ? "" : " pt-empty"))}
       ${td("Senden", esc(isNum(tx) ? fmtVal(tx, "B/s") : "—"), "num small pt-meta" + (isNum(tx) ? "" : " pt-empty"))}
-      <td class="spark-cell pt-spark${hasTraffic ? "" : " pt-empty"}">${hasTraffic ? sparkBox(dv.id, c.key, { names: ["if.rx", "if.tx"], inst: instOf(c, "if.rx") ?? instOf(c, "if.tx") }, cardTone(c), "tspark") : ""}</td>
-      <td class="pt-alarm"><label class="check"><input type="checkbox" ${can("admin") ? "" : "disabled"} data-port-alarm="${esc(name)}" data-descr="${esc(fa.Beschreibung || "")}" data-fk="pa:${esc(name)}" ${on ? "checked" : ""} aria-label="Alarm bei Link-Ausfall für Port ${esc(name)}"><span class="pt-alarm-t" aria-hidden="true">Alarm bei Link-Ausfall</span></label></td>
+      <td class="spark-cell pt-spark${hasTraffic ? "" : " pt-empty"}">${hasTraffic ? sparkBox(ckDev(dv.id, c), c.key, { names: ["if.rx", "if.tx"], inst: instOf(c, "if.rx") ?? instOf(c, "if.tx") }, cardTone(c), "tspark") : ""}</td>
+      <td class="pt-alarm"><label class="check"><input type="checkbox" ${can("admin") ? "" : "disabled"} data-port-alarm="${esc(name)}" data-dev="${esc(ckDev(dv.id, c))}" data-descr="${esc(fa.Beschreibung || "")}" data-fk="pa:${esc(ckUid(c))}" ${on ? "checked" : ""} aria-label="Alarm bei Link-Ausfall für Port ${esc(name)}"><span class="pt-alarm-t" aria-hidden="true">Alarm bei Link-Ausfall</span></label></td>
       <td class="act ck-act pt-mode">${modeBtn(c)}</td></tr>`;
   });
   const none = !list.some((c) => portShown(portState(c), f));
-  return `<div class="port-bar"><span class="muted small" data-port-count>${esc(portCount(list, watch))}</span>
+  return `<div class="port-bar"><span class="muted small" data-port-count>${esc(portCount(list, dv))}</span>
       <div class="seg" role="group" aria-label="Ports filtern">${[["all", "Alle"], ["up", "Verbunden"], ["down", "Ohne Link"]].map(([k, l]) => `<button type="button" data-pf="${k}" data-fk="pf:${k}" aria-pressed="${k === f}">${l}</button>`).join("")}</div></div>
     <div class="port-scroll" data-keep-scroll="ports"><table class="resp ck-table port-table"><thead><tr><th>Port</th><th>Status</th><th>Geschwindigkeit</th><th>Alias</th>${hasPoe ? "<th>PoE</th>" : ""}${hasNb ? "<th>Nachbar</th>" : ""}<th class="num">Empfangen</th><th class="num">Senden</th><th class="spark-h" title="Datenverkehr der letzten 6 Stunden">6 Std.</th><th class="pt-alarm-h">Alarm bei Link-Ausfall</th><th><span class="sr-only">Überwachung</span></th></tr></thead>
     <tbody>${rows.join("")}<tr class="pt-none" ${none ? "" : "hidden"}><td colspan="${cols}" class="muted small">Keine Ports in dieser Auswahl.</td></tr></tbody></table></div>`;
@@ -3474,7 +3503,7 @@ const KIND_VIEWS = {
       ${td("Frei", (used && tot ? esc(fmtBytes(Math.max(0, tot.v - used.v))) : "—") + (fullIn(c) ? `<div class="t-sub ${mval(c, "forecast.days") < 30 ? "warn-ink" : ""}">${esc(fullIn(c))}</div>` : ""), "num small")}${u ? sparkTd(dv.id, c, u.n) : `<td class="spark-cell"></td>`}${actTd(c)}</tr>`;
   })),
   port: (list, dv) => portView(list, dv),
-  toner: (list, dv) => `<div class="toner-list">${[...list].sort(stateFirst).map((c) => { const t = mval(c, "printer.toner"); return `<div class="toner row-link" ${rowLink(dv.id, c)}><a class="toner-name row-main" href="${checkPath(dv.id, c.key)}" data-go data-fk="r:${esc(c.key)}"><span class="toner-dot ${esc(tonerColor(c.name))}"></span>${esc(c.name.replace(/^Toner\s+/, ""))}</a>${levelBar(t, "", isQuiet(c) ? "" : c.state)}<span${isQuiet(c) && MUTED_TITLE[c.muted] ? ` class="ck-muted" title="${MUTED_TITLE[c.muted]}"` : ""}>${ckPill(c, false)}</span><span>${modeBtn(c)}</span></div>`; }).join("")}</div>`,
+  toner: (list, dv) => `<div class="toner-list">${[...list].sort(stateFirst).map((c) => { const t = mval(c, "printer.toner"); return `<div class="toner row-link" ${rowLink(dv.id, c)}><a class="toner-name row-main" href="${checkPath(ckDev(dv.id, c), c.key)}" data-go data-fk="r:${esc(ckUid(c))}"><span class="toner-dot ${esc(tonerColor(c.name))}"></span>${esc(c.name.replace(/^Toner\s+/, ""))}</a>${levelBar(t, "", isQuiet(c) ? "" : c.state)}<span${isQuiet(c) && MUTED_TITLE[c.muted] ? ` class="ck-muted" title="${MUTED_TITLE[c.muted]}"` : ""}>${ckPill(c, false)}</span><span>${modeBtn(c)}</span></div>`; }).join("")}</div>`,
 };
 // nutStatusText turns NUT ups.status flags ("OL CHRG") into German words; unknown flags stay as they are.
 // Text that is already German (the server's test answer, e.g. "Netzbetrieb, Akku lädt") is returned unchanged.
@@ -4440,6 +4469,17 @@ function timeTicks(from, to, max) {
     while (d.getTime() / 1000 <= to && out.length < 40) { out.push(d.getTime() / 1000); d = new Date(d.getFullYear(), d.getMonth() + months, 1); }
     return { ticks: out, st };
   }
+  if (st > 3600) {
+    // by the local clock and calendar: a day has 23 or 25 hours when the clock changes
+    const d0 = new Date(from * 1000), y = d0.getFullYear(), m = d0.getMonth(), d = d0.getDate();
+    const days = Math.max(1, st / 86400), perDay = Math.max(1, 86400 / st), off = (Date.UTC(y, m, d) / 86400000) % days;
+    for (let k = 0; out.length < 60; k++) {
+      const t = new Date(y, m, d - off + Math.floor(k / perDay) * days, 0, 0, (k % perDay) * st).getTime() / 1000;
+      if (t > to) break;
+      if (t >= from) out.push(t);
+    }
+    return { ticks: out, st };
+  }
   const tz = new Date(from * 1000).getTimezoneOffset() * 60; // local = utc - tz
   for (let t = Math.ceil((from - tz) / st) * st + tz; t <= to && out.length < 60; t += st) out.push(t);
   return { ticks: out, st };
@@ -5274,10 +5314,11 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     if (!/^ev:/.test(key) || !c) { box.innerHTML = ""; return; }
     const evs = (c.events || []).map((e) => ({ ...e, device_id: id }));
     const dv = data.device;
-    box.innerHTML = `<section class="panel flush" aria-label="Ereignisse"><div class="panel-head" style="padding:16px 16px 0"><div class="panel-title">Letzte Ereignisse</div>
+    const html = `<section class="panel flush" aria-label="Ereignisse"><div class="panel-head" style="padding:16px 16px 0"><div class="panel-title">Letzte Ereignisse</div>
         <div class="actions"><a class="btn gray sm" href="/eventlog" data-go>${icon("eventlog")} Regeln und Ausnahmen</a></div></div>
       ${evs.length ? eventTable(evs, { device: false, rule: false, ignore: true }) : `<p class="muted small" style="margin:0 16px 16px">Keine Ereignisse im Zeitraum der Regel${(dv.agent || {}).event_ignore && dv.agent.event_ignore.length ? " (ohne die ignorierten)" : ""}.</p>`}
       ${evs.length ? `<p class="muted small" style="margin:8px 16px 16px">Die letzten ${evs.length} passenden Ereignisse (höchstens 10). Ignorierte Meldungen fallen mit der nächsten Meldung des Agents heraus.</p>` : ""}</section>`;
+    keepView(box, () => { box.innerHTML = html; });
     qsa("[data-ev-ign]", box).forEach((b) => b.onclick = () => {
       const e = evs[+b.dataset.evIgn];
       eventIgnoreDialog(e, { deviceId: id, devices: [{ id, name: dv.name }], events: evs, done: reload });
@@ -5550,7 +5591,7 @@ PAGES["/reports"] = async (el, token) => {
       </div>
       ${devs.length ? `<div class="panel flush"><div class="table-wrap"><table class="resp resp-grid rp-table"><thead><tr><th>Gerät</th><th>Verfügbarkeit</th><th class="num">Ausfälle</th><th class="num">Ausfallzeit</th><th class="num">Längster Ausfall</th><th class="num">Beeinträchtigt</th><th class="num">Hinweise</th><th><span class="sr-only">Details</span></th></tr></thead><tbody>${rows}</tbody></table></div></div>`
         : empty("Keine Geräte im Zeitraum", "Geräte erscheinen ab dem Tag, an dem sie angelegt wurden.", "", "chart")}
-      <p class="rp-note muted small">Verfügbarkeit: Anteil der Zeit, in der das Gerät erreichbar war und kein betriebskritischer Check durch einen Fehler kritisch war (Beeinträchtigung). VMs, Container und UniFi-Geräte stehen in eigenen Zeilen: Ist eine betriebskritische VM gestoppt oder ein Access Point getrennt, ist das ihr Ausfall – nicht der des Hosts. Betriebskritisch sind von sich aus Erreichbarkeit, Dienste, Datenbankserver, VMs, Container, Verbindungen, Internet und VPN; Testsysteme und Unwichtiges stellt man auf der Seite des Checks auf „Nicht betriebskritisch“. Warnungen (z. B. Speicher fast voll), Werte über einem Schwellwert (CPU, Arbeitsspeicher, Platte) und Checks, die nicht betriebskritisch sind, stehen als Hinweise im Bericht, senken die Verfügbarkeit aber nicht. Wartungszeiten zählen als verfügbar. Alarme werden 400 Tage aufbewahrt.</p>`;
+      <p class="rp-note muted small">Verfügbarkeit: Anteil der Zeit, in der das Gerät erreichbar war und kein betriebskritischer Check durch einen Fehler kritisch war (Beeinträchtigung). VMs, Container und UniFi-Geräte stehen in eigenen Zeilen: Ist eine betriebskritische VM gestoppt oder ein Access Point getrennt, ist das ihr Ausfall – nicht der des Hosts. Betriebskritisch sind von sich aus Erreichbarkeit, Dienste, Datenbankserver, VMs, Container, Verbindungen, Internet und VPN; Testsysteme und Unwichtiges stellt man auf der Seite des Checks auf „Nicht betriebskritisch“. Warnungen (z. B. Speicher fast voll), Werte über einem Schwellwert (CPU, Arbeitsspeicher, Platte) und Checks, die nicht betriebskritisch sind, stehen als Hinweise im Bericht, senken die Verfügbarkeit aber nicht. Was erst während einer Wartung ausfällt, zählt als verfügbar; ein Ausfall von davor zählt weiter. Nicht enthalten sind deaktivierte Geräte und solche mit „Keine Alarme“${r.left_out ? ` (zurzeit ${plural(r.left_out, "Gerät", "Geräte")})` : ""}. Alarme werden 400 Tage aufbewahrt.</p>`;
     qsa("[data-rp-test]", box).forEach((b) => b.onclick = () => run(b, async () => {
       const d = devs[+b.dataset.rpTest], cur = (await GET(`/api/devices/${enc(d.id)}`)).device;
       if (d.guest) {
@@ -5837,7 +5878,7 @@ PAGES["/backups"] = async (el, token) => {
     const failed = rows.filter((r) => r.state === "crit" && live(r)).length, warned = rows.filter((r) => r.state === "warn" && live(r)).length;
     const noJob = rows.filter((r) => /^In keinem Sicherungsjob/.test(r.message || "")).length, okN = rows.filter((r) => r.state === "ok").length;
     const todo = (r) => r.state !== "ok";
-    const list = filter === "todo" ? rows.filter(todo) : rows;
+    const list = filter === "todo" ? backups.filter(todo) : backups;
     const age = (r) => {
       if (r.age == null) return '<span class="muted">—</span>';
       const h = r.age, txt = h < 1 ? `vor ${Math.max(1, Math.round(h * 60))} Min.` : h < 48 ? `vor ${Math.round(h)} Std.` : `vor ${Math.round(h / 24)} Tagen`;
@@ -5869,13 +5910,13 @@ PAGES["/backups"] = async (el, token) => {
         <td data-l="Ziel" class="small">${esc(j.target || "—")}</td>
         <td data-l="Nächster Lauf" class="small nowrap">${esc(j.next_ts ? fmtTime(j.next_ts, true) : j.next || "—")}</td></tr>`;
     }).join("");
-    el.innerHTML = pageHead("Sicherungen", "Sicherungsjobs mit ihren letzten Läufen, die letzte Sicherung jedes Proxmox-Gasts und der Backup-Server und die Sicherungsziele – was fehlschlägt oder zu alt ist, steht oben.",
+    const html = pageHead("Sicherungen", "Sicherungsjobs mit ihren letzten Läufen, die letzte Sicherung jedes Proxmox-Gasts und der Backup-Server und die Sicherungsziele – was fehlschlägt oder zu alt ist, steht oben.",
       `<button class="btn gray" type="button" data-bs-add="pbs">${icon("plus")} Proxmox Backup Server</button><button class="btn" type="button" data-bs-add="veeam">${icon("plus")} Veeam-Server</button>`) +
       `<div class="rp-stats">
         ${stat("Fehlgeschlagen", failed, "kritisch", failed ? "rp-bad" : "rp-ok")}
         ${stat("Warnungen", warned, "zu alt, mit Warnung, Lauf ausgefallen", warned ? "rp-warn" : "rp-ok")}
         ${stat("Ohne Sicherungsjob", noJob, "Proxmox-Gäste", noJob ? "rp-warn" : "rp-ok")}
-        ${stat("In Ordnung", okN, `von ${rows.length} Sicherungen`, "")}
+        ${stat("In Ordnung", okN, `von ${rows.length} Sicherungen${rows.length > backups.length ? " und Jobs" : ""}`, "")}
       </div>` +
       (jobs.length ? `<div class="panel flush bak-jobs-panel"><div class="panel-head" style="padding:16px 16px 0"><div class="panel-title">Jobs</div>
           <div class="job-legend muted small"><span><i class="jr ok"></i>erfolgreich</span><span><i class="jr warn"></i>mit Warnungen</span><span><i class="jr crit"></i>fehlgeschlagen</span></div></div>
@@ -5898,6 +5939,7 @@ PAGES["/backups"] = async (el, token) => {
             <td data-l="Letzte Abfrage" class="small nowrap">${v.last_poll ? esc(fmtAgo(v.last_poll)) : "—"}</td>
             <td class="actions-cell"><div class="flex nowrap"><button class="ib" type="button" data-vbr-poll="${esc(v.id)}" title="Jetzt abfragen" aria-label="${esc(v.name)} jetzt abfragen">${icon("refresh")}</button><button class="ib" type="button" data-vbr-edit="${esc(v.id)}" title="Bearbeiten" aria-label="${esc(v.name)} bearbeiten">${icon("pencil")}</button><button class="ib" type="button" data-vbr-del="${esc(v.id)}" title="Löschen" aria-label="${esc(v.name)} löschen">${icon("trash")}</button></div></td></tr>`).join("")}
           </tbody></table></div>` : `<div style="padding:0 16px 16px">${empty("Kein Backup-Server", "Proxmox Backup Server über einen API-Token (Port 8007) – Datastores, Sicherungsgruppen, Verifizierung und Jobs. Veeam Backup & Replication ab Version 12 über die REST-API (Port 9419) – Jobs und Repositories.", "", "archive")}</div>`}</div>`;
+    keepView(el, () => { el.innerHTML = html; });
     bindRowLinks(el);
     qsa("[data-run]", el).forEach((b) => b.onclick = () => {
       const [ji, ri] = b.dataset.run.split(":").map(Number), j = jobs[ji], r = j && (j.runs || []).slice(-JOB_RUNS)[ri];
@@ -6002,14 +6044,15 @@ function eventTable(events, { device = true, rule = true, ignore = false } = {})
     ${events.map((e, i) => {
       const first = evFirstLine(e.msg), more = String(e.msg || "").trim() !== first, lx = evLinux(e);
       const sub = lx ? [e.log === "kernel" ? "Kernel" : "", e.unit || ""].filter(Boolean).join(" · ") || "Journal" : `ID ${int(e.id)} · ${e.log}`;
+      const fk = esc([e.device_id, e.check_key, e.t, e.id, first].join("|")); // the event, however the list moves
       return `<tr>
       <td data-l="Zeit" class="nowrap">${esc(fmtTime(e.t))}<div class="t-sub">${esc(fmtAgo(e.t))}</div></td>
       ${device ? `<td data-l="Gerät"><a href="/devices/${enc(e.device_id)}" data-go>${esc(e.device)}</a></td>` : ""}
       ${rule ? `<td data-l="Regel"><a href="${checkPath(e.device_id, e.check_key)}" data-go>${esc(e.rule)}</a></td>` : ""}
       <td data-l="Quelle"><span class="ev-src">${esc(e.src)}</span><div class="t-sub">${esc(sub)}</div></td>
       <td data-l="Stufe">${evLevelPill(e.lvl, lx)}</td>
-      <td data-l="Meldung" class="ev-msg">${!e.msg ? '<span class="muted">—</span>' : more ? `<details><summary>${esc(first)}</summary><div class="ev-full">${esc(e.msg)}</div></details>` : esc(first)}</td>
-      ${ignore ? `<td class="actions-cell"><button class="btn gray sm nowrap" type="button" data-ev-ign="${i}" title="Diese und gleichartige Meldungen künftig nicht mehr zählen">${icon("eye-off")} Ignorieren</button></td>` : ""}
+      <td data-l="Meldung" class="ev-msg">${!e.msg ? '<span class="muted">—</span>' : more ? `<details data-keep="${fk}"><summary data-fk="msg:${fk}">${esc(first)}</summary><div class="ev-full">${esc(e.msg)}</div></details>` : esc(first)}</td>
+      ${ignore ? `<td class="actions-cell"><button class="btn gray sm nowrap" type="button" data-ev-ign="${i}" data-fk="ign:${fk}" title="Diese und gleichartige Meldungen künftig nicht mehr zählen">${icon("eye-off")} Ignorieren</button></td>` : ""}
     </tr>`;
     }).join("")}</tbody></table></div>`;
 }
@@ -6116,17 +6159,18 @@ PAGES["/eventlog"] = async (el, token) => {
   let osf = ["windows", "linux"].includes(lsGet(OSF_KEY)) ? lsGet(OSF_KEY) : "all";
   const reload = async () => { data = await GET("/api/eventlog"); if (token === pageToken) draw(); };
   // refresh while shown (an exception counts with the agents' next report), not while typing
-  every(30000, token, () => (document.activeElement && el.contains(document.activeElement) && document.activeElement.matches("input, textarea") ? null : reload()));
+  every(30000, token, () => (document.activeElement && document.activeElement.matches("[data-ev-find]") ? null : reload()));
   const stat = (label, v, sub, cls) => `<div class="panel rp-stat ${cls}"><div class="rp-stat-l">${esc(label)}</div><div class="rp-stat-v">${v}</div><div class="t-sub">${sub}</div></div>`;
   const draw = () => {
     const rows = data.rows || [], rules = data.rules || [], ign = data.ignore || [], events = data.events || [];
     const bad = rows.filter((r) => (r.state === "warn" || r.state === "crit") && !r.mode);
     const open = bad.filter((r) => !r.acked).length;
     const devices = [...new Map(rows.map((r) => [r.device_id, { id: r.device_id, name: r.device }])).values()].sort(byName);
-    const shown = find ? events.filter((e) => [e.device, e.rule, e.src, String(e.id), e.msg].join(" ").toLowerCase().includes(find)) : events;
+    const words = find.trim().toLowerCase();
+    const shown = words ? events.filter((e) => [e.device, e.rule, e.src, String(e.id), e.msg].join(" ").toLowerCase().includes(words)) : events;
     const ruleTag = (r) => r.builtin ? (r.changed ? pill("Standard, geändert", "blue") : pill("Standard")) : pill("Eigene", "green");
     const listed = osf === "all" ? rules : rules.filter((r) => ruleOS(r) === osf);
-    el.innerHTML = pageHead("Systemprotokolle", "Der Agent liest alle 5 Minuten die Ereignisanzeige (Windows) bzw. das systemd-Journal (Linux) und meldet nur, was eine Regel trifft. Harmlose Meldungen blendest du mit „Ignorieren“ aus. Die Seite aktualisiert sich alle 30 Sekunden.") +
+    const html = pageHead("Systemprotokolle", "Der Agent liest alle 5 Minuten die Ereignisanzeige (Windows) bzw. das systemd-Journal (Linux) und meldet nur, was eine Regel trifft. Harmlose Meldungen blendest du mit „Ignorieren“ aus. Die Seite aktualisiert sich alle 30 Sekunden.") +
       `<div class="rp-stats">
         ${stat("Auffällig", open, `${bad.length - open ? `${bad.length - open} quittiert · ` : ""}Regeln mit Alarm`, open ? "rp-warn" : "rp-ok")}
         ${stat("Gemeldete Ereignisse", events.length, "in den Zeiträumen der Regeln", "")}
@@ -6162,12 +6206,13 @@ PAGES["/eventlog"] = async (el, token) => {
             <td data-l="Ignoriert" class="small">${esc(evIgnoreText(g))}</td>
             <td data-l="Notiz" class="small">${esc(g.note || "—")}</td>
             <td data-l="Angelegt" class="nowrap small">${g.created ? esc(fmtTime(g.created, true)) : "—"}</td>
-            <td class="actions-cell"><button class="ib" type="button" data-ign-del="${i}" title="Löschen" aria-label="Ausnahme löschen">${icon("trash")}</button></td></tr>`).join("")}
+            <td class="actions-cell"><button class="ib" type="button" data-ign-del="${i}" data-fk="ign-del:${esc(g.id)}" title="Löschen" aria-label="Ausnahme löschen">${icon("trash")}</button></td></tr>`).join("")}
           </tbody></table></div>` : `<div style="padding:0 16px 16px">${empty("Keine Ausnahmen", "Mit „Ignorieren“ an einem Ereignis blendest du harmlose Meldungen aus – z. B. die DCOM-Meldung 10016, die fast jeder Server schreibt.", "", "eye-off")}</div>`}</div>`;
+    keepView(el, () => { el.innerHTML = html; });
     bindRowLinks(el);
     qsa("[data-osf]", el).forEach((b) => b.onclick = () => { osf = b.dataset.osf; lsSet(OSF_KEY, osf); draw(); });
     const fi = qs("[data-ev-find]", el);
-    fi.oninput = () => { find = fi.value.trim().toLowerCase(); const pos = fi.selectionStart; draw(); const n = qs("[data-ev-find]", el); n.focus(); n.setSelectionRange(pos, pos); };
+    fi.oninput = () => { find = fi.value; const pos = fi.selectionStart; draw(); const n = qs("[data-ev-find]", el); n.focus(); n.setSelectionRange(pos, pos); };
     qsa("[data-ev-ign]", el).forEach((b) => b.onclick = () => {
       const e = shown[+b.dataset.evIgn];
       eventIgnoreDialog(e, { deviceId: e.device_id, devices, events, done: reload });
@@ -6182,8 +6227,12 @@ PAGES["/eventlog"] = async (el, token) => {
     qs("[data-rule-new]", el).onclick = () => eventRuleDialog(null, saveRule);
     qsa("[data-rule-edit]", el).forEach((b) => b.onclick = () => eventRuleDialog(rules.find((r) => r.id === b.dataset.ruleEdit), saveRule));
     qsa("[data-rule-on]", el).forEach((cb) => cb.onchange = () => {
-      const r = rules.find((x) => x.id === cb.dataset.ruleOn);
-      run(null, async () => { await PUT(`/api/eventlog/rules/${enc(r.id)}`, { ...r, enabled: cb.checked }); await reload(); }, cb.checked ? `„${r.name}“ eingeschaltet.` : `„${r.name}“ ausgeschaltet.`);
+      const r = rules.find((x) => x.id === cb.dataset.ruleOn), on = cb.checked;
+      run(null, async () => {
+        try { await PUT(`/api/eventlog/rules/${enc(r.id)}`, { ...r, enabled: on }); }
+        catch (e) { cb.checked = !on; throw e; }
+        await reload();
+      }, on ? `„${r.name}“ eingeschaltet.` : `„${r.name}“ ausgeschaltet.`);
     });
     qsa("[data-rule-del]", el).forEach((b) => b.onclick = async () => {
       const r = rules.find((x) => x.id === b.dataset.ruleDel);
@@ -7347,11 +7396,11 @@ function windowDialog(w, devices, groups, done) {
   const targets = targetPicker(devices, groups, targetSet(w));
   const d = formDialog({
     title: w.id ? "Wartungsfenster bearbeiten" : "Neues Wartungsfenster", ic: "wrench", button: "Speichern",
-    text: "Während des Fensters gibt es für die Geräte keine Alarme und Benachrichtigungen, und die Zeit zählt im Bericht als verfügbar. Die Werte werden weiter aufgezeichnet.",
+    text: "Während des Fensters gibt es für die Geräte keine neuen Alarme und keine Benachrichtigungen; was erst dann ausfällt, zählt im Bericht als verfügbar. Schon offene Alarme laufen weiter. Die Werte werden weiter aufgezeichnet.",
     fields: [
       { name: "name", label: "Name", value: w.name, required: true, placeholder: "z. B. Windows-Updates Server", wide: true },
       { name: "repeat", label: "Wiederholung", type: "select", value: w.repeat, options: [["once", "Einmalig"], ["daily", "Täglich"], ["weekly", "Wöchentlich"], ["monthly", "Monatlich"]] },
-      { name: "date", label: "Datum", type: "date", value: w.date || new Date().toISOString().slice(0, 10) },
+      { name: "date", label: "Datum", type: "date", value: w.date || isoDay(new Date()) },
       { name: "mmode", label: "Monatlich am", type: "select", value: mmode, options: [["week", "Wochentag (z. B. 2. Dienstag)"], ["day", "Tag des Monats"]] },
       { name: "day", label: "Tag", type: "number", min: 1, max: 31, value: w.day || 1, hint: "Bei kürzeren Monaten der letzte Tag." },
       { name: "week", label: "Woche", type: "select", value: w.week || 2, options: [[1, "1."], [2, "2."], [3, "3."], [4, "4."], [5, "letzter"]] },
@@ -7467,14 +7516,50 @@ PAGES["/discover"] = async (el, token) => {
     clearTimeout(timer);
     timer = setTimeout(async () => {
       if (token !== pageToken) return;
+      if (refreshPaused()) return poll();
       try { st = await GET("/api/scan"); } catch (e) { /* keep the last state */ }
       if (token === pageToken) draw();
     }, 1500);
   };
+  // The form is drawn once: a running scan and the filters below redraw only what depends on them,
+  // so what is typed stays.
+  const defaults = () => st.defaults || [];
+  el.innerHTML = pageHead("Netzwerk-Scan", "Sucht in den Netzen des Kunden nach Geräten, die noch nicht überwacht werden, und schlägt vor, wie sie überwacht werden können.") +
+    `<div class="grid set-grid"><div class="panel"><div class="panel-head"><div class="panel-title">Netze durchsuchen</div></div>
+        <form class="form" data-scan novalidate><div class="form-error" hidden></div><div class="form-grid">
+          ${field({ name: "ranges", label: "Netze", type: "textarea", rows: 4, value: (st.ranges && st.ranges.length ? st.ranges : defaults()).join("\n"), mono: true, wide: true, placeholder: "192.168.1.0/24",
+            hint: "Je Zeile ein Netz (192.168.1.0/24), ein Bereich (192.168.1.10-192.168.1.50) oder eine Adresse. Höchstens /22 je Netz, 4096 Adressen insgesamt." })}
+          ${field({ name: "community", label: "SNMP-Community", value: st.community || "public", mono: true, hint: "Zum Erkennen von Druckern, Switches, USVs und NAS. Leer = ohne SNMP." })}
+        </div>
+        ${defaults().length ? `<p class="muted small">Netze der überwachten Geräte: ${defaults().map((d) => `<code>${esc(d)}</code>`).join(", ")} <button class="btn-link" type="button" data-defaults>übernehmen</button></p>` : `<p class="muted small">Noch keine Geräte mit Adresse – Netz von Hand eintragen.</p>`}
+        <div data-progress></div>
+        <div class="flex"><button class="btn" type="submit"></button></div></form></div>
+        <div class="panel"><div class="panel-head"><div class="panel-title">So wird gesucht</div></div>
+          <ul class="hint scan-how"><li>Ping an jede Adresse, dazu bekannte Ports: ${Object.entries(PORT_NAMES).map(([, n]) => esc(n)).join(", ")}.</li>
+            <li>SNMP v2c mit der Community oben (Beschreibung und Hersteller).</li>
+            <li>Titel und Zertifikat von Weboberflächen, Redfish bei Management-Controllern.</li>
+            <li>Es wird nichts verändert und nirgends angemeldet. Ein /24-Netz dauert etwa eine Minute.</li>
+            <li>Läuft dieser Server im Docker-Container, sieht er das Kundennetz nur, wenn er es auch für die Überwachung erreicht.</li></ul></div></div>
+      <div data-result></div>`;
+  const form = qs("[data-scan]", el), ranges = qs('[name="ranges"]', form), db = qs("[data-defaults]", form);
+  const syncDefaults = () => { if (db) db.hidden = ranges.value.trim() === defaults().join("\n"); };
+  ranges.oninput = syncDefaults;
+  if (db) db.onclick = () => { ranges.value = defaults().join("\n"); syncDefaults(); ranges.focus(); };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = qs('button[type="submit"]', form), v = formValues(form);
+    btn.disabled = true;
+    try {
+      showErrors(form, null);
+      st = await POST("/api/scan", { ranges: String(v.ranges || "").split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean), community: v.community.trim() });
+      toast("Scan gestartet.");
+    } catch (err) { showErrors(form, err); }
+    if (token === pageToken) draw();
+  };
+  const result = qs("[data-result]", el);
   const draw = () => {
     const hosts = st.hosts || [];
     const groups = { new: hosts.filter((h) => !h.device_id && !h.ignored && h.suggest), known: hosts.filter((h) => h.device_id), ignored: hosts.filter((h) => !h.device_id && (h.ignored || !h.suggest)) };
-    const ranges = (st.ranges && st.ranges.length ? st.ranges : st.defaults || []).join("\n");
     const pct = st.total ? Math.round((st.done / st.total) * 100) : 0;
     const list = groups[filter];
     const portChips = (h) => (h.ports || []).map((p) => `<span class="mchip">${esc(PORT_NAMES[p] || p)}</span>`).join(" ") + (h.snmp ? ` <span class="mchip">SNMP</span>` : "") + (h.ping && !(h.ports || []).length ? ` <span class="mchip">Ping</span>` : "");
@@ -7482,26 +7567,17 @@ PAGES["/discover"] = async (el, token) => {
       if (h.device_id) return `Überwacht als <a href="/devices/${enc(h.device_id)}" data-go>${esc(h.device_name)}</a>`;
       let btn = "";
       if (h.suggest === "agent") btn = `<a class="btn sm" href="/agents" data-go>${icon("download")} Agent installieren</a>`;
-      else if (h.suggest) btn = `<button class="btn sm" type="button" data-add="${i}">${icon("plus")} Als ${esc(SCAN_TYPES[h.suggest] || h.suggest)}</button>`;
+      else if (h.suggest) btn = `<button class="btn sm" type="button" data-add="${i}" data-fk="add:${esc(h.ip)}">${icon("plus")} Als ${esc(SCAN_TYPES[h.suggest] || h.suggest)}</button>`;
       return `<div class="small">${esc(h.suggest_text)}</div>${btn ? `<div class="mt-xs">${btn}</div>` : ""}`;
     };
-    el.innerHTML = pageHead("Netzwerk-Scan", "Sucht in den Netzen des Kunden nach Geräten, die noch nicht überwacht werden, und schlägt vor, wie sie überwacht werden können.") +
-      `<div class="grid set-grid"><div class="panel"><div class="panel-head"><div class="panel-title">Netze durchsuchen</div></div>
-        <form class="form" data-scan novalidate><div class="form-error" hidden></div><div class="form-grid">
-          ${field({ name: "ranges", label: "Netze", type: "textarea", rows: 4, value: ranges, mono: true, wide: true, placeholder: "192.168.1.0/24",
-            hint: "Je Zeile ein Netz (192.168.1.0/24), ein Bereich (192.168.1.10-192.168.1.50) oder eine Adresse. Höchstens /22 je Netz, 4096 Adressen insgesamt." })}
-          ${field({ name: "community", label: "SNMP-Community", value: st.community || "public", mono: true, hint: "Zum Erkennen von Druckern, Switches, USVs und NAS. Leer = ohne SNMP." })}
-        </div>
-        ${(st.defaults || []).length ? `<p class="muted small">Netze der überwachten Geräte: ${st.defaults.map((d) => `<code>${esc(d)}</code>`).join(", ")} ${ranges !== st.defaults.join("\n") ? `<button class="btn-link" type="button" data-defaults>übernehmen</button>` : ""}</p>` : `<p class="muted small">Noch keine Geräte mit Adresse – Netz von Hand eintragen.</p>`}
-        ${st.running ? `<div class="scan-run"><div class="pbar"><span style="width:${pct}%"></span></div><span class="small">${int(st.done)} von ${int(st.total)} Adressen geprüft …</span></div>` : ""}
-        <div class="flex"><button class="btn" type="submit" ${st.running ? "disabled" : ""}>${icon("search")} ${st.running ? "Scan läuft …" : "Scan starten"}</button></div></form></div>
-        <div class="panel"><div class="panel-head"><div class="panel-title">So wird gesucht</div></div>
-          <ul class="hint scan-how"><li>Ping an jede Adresse, dazu bekannte Ports: ${Object.entries(PORT_NAMES).map(([, n]) => esc(n)).join(", ")}.</li>
-            <li>SNMP v2c mit der Community oben (Beschreibung und Hersteller).</li>
-            <li>Titel und Zertifikat von Weboberflächen, Redfish bei Management-Controllern.</li>
-            <li>Es wird nichts verändert und nirgends angemeldet. Ein /24-Netz dauert etwa eine Minute.</li>
-            <li>Läuft dieser Server im Docker-Container, sieht er das Kundennetz nur, wenn er es auch für die Überwachung erreicht.</li></ul></div></div>
-      ${st.finished || hosts.length ? `<div class="panel flush"><div class="panel-head" style="padding:16px 16px 0"><div class="panel-title">Ergebnis</div>
+    const btn = qs('button[type="submit"]', form);
+    btn.disabled = !!st.running;
+    btn.innerHTML = `${icon("search")} ${st.running ? "Scan läuft …" : "Scan starten"}`;
+    syncDefaults();
+    const prog = qs("[data-progress]", form);
+    prog.hidden = !st.running;
+    prog.innerHTML = st.running ? `<div class="scan-run"><div class="pbar"><span style="width:${pct}%"></span></div><span class="small">${int(st.done)} von ${int(st.total)} Adressen geprüft …</span></div>` : "";
+    const html = st.finished || hosts.length ? `<div class="panel flush"><div class="panel-head" style="padding:16px 16px 0"><div class="panel-title">Ergebnis</div>
           <div class="actions"><span class="muted small">${st.finished ? `${esc(fmtTime(st.finished, true))} · ${esc((st.ranges || []).join(", "))}` : ""}</span></div></div>
         <div class="rp-bar" style="padding:0 16px"><div class="seg" role="group" aria-label="Filter">
           <button type="button" data-f="new" aria-pressed="${filter === "new"}">Vorschläge (${groups.new.length})</button>
@@ -7513,24 +7589,17 @@ PAGES["/discover"] = async (el, token) => {
             <td data-l="Erkannt als"><b>${esc(h.label)}</b>${h.detail && h.detail !== h.label ? `<div class="t-sub">${esc(h.detail)}</div>` : ""}${h.cert ? `<div class="t-sub">${icon("lock", "ic-inline")}${esc(h.cert)}</div>` : ""}</td>
             <td data-l="Dienste" class="scan-ports">${portChips(h)}</td>
             <td data-l="Vorschlag">${action(h, i)}</td>
-            <td class="actions-cell">${h.device_id ? "" : `<button class="ib" type="button" data-ign="${i}" title="${h.ignored ? "Wieder vorschlagen" : "Ignorieren"}" aria-label="${esc(h.ip)} ${h.ignored ? "wieder vorschlagen" : "ignorieren"}">${icon(h.ignored ? "restore" : "eye-off")}</button>`}</td></tr>`; }).join("")}
+            <td class="actions-cell">${h.device_id ? "" : `<button class="ib" type="button" data-ign="${i}" data-fk="ign:${esc(h.ip)}" title="${h.ignored ? "Wieder vorschlagen" : "Ignorieren"}" aria-label="${esc(h.ip)} ${h.ignored ? "wieder vorschlagen" : "ignorieren"}">${icon(h.ignored ? "restore" : "eye-off")}</button>`}</td></tr>`; }).join("")}
           </tbody></table></div>`
           : `<div style="padding:0 16px 16px">${empty(filter === "new" ? "Keine neuen Vorschläge" : filter === "known" ? "Nichts davon überwacht" : "Nichts ignoriert", filter === "new" ? "Alles, was der Scan gefunden hat, wird schon überwacht oder ist ignoriert." : "", "", "search")}</div>`}
-      </div>` : ""}`;
-    bindRowLinks(el);
-    formSubmit(qs("[data-scan]", el), async (v) => {
-      st = await POST("/api/scan", { ranges: String(v.ranges || "").split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean), community: v.community.trim() });
-      toast("Scan gestartet.");
-      draw();
-    });
-    const db = qs("[data-defaults]", el);
-    if (db) db.onclick = () => { qs('[name="ranges"]', el).value = st.defaults.join("\n"); };
-    qsa("[data-f]", el).forEach((b) => b.onclick = () => { filter = b.dataset.f; draw(); });
-    qsa("[data-add]", el).forEach((b) => b.onclick = () => {
+      </div>` : "";
+    keepView(result, () => { result.innerHTML = html; });
+    qsa("[data-f]", result).forEach((b) => b.onclick = () => { filter = b.dataset.f; draw(); });
+    qsa("[data-add]", result).forEach((b) => b.onclick = () => {
       const h = hosts[+b.dataset.add];
       deviceForm(null, h.suggest, async () => { st = await GET("/api/scan"); if (token === pageToken) draw(); }, scanPrefill(h));
     });
-    qsa("[data-ign]", el).forEach((b) => b.onclick = () => {
+    qsa("[data-ign]", result).forEach((b) => b.onclick = () => {
       const h = hosts[+b.dataset.ign];
       run(b, async () => { st = await POST("/api/scan/ignore", { ip: h.ip, ignored: !h.ignored }); draw(); }, h.ignored ? "Wird wieder vorgeschlagen." : "Ignoriert.");
     });
@@ -7601,7 +7670,14 @@ function statusComponentDialog(cp, devices, groups, save) {
         const t = pickedTargets(dl);
         if (!t.devices.length && !t.folders.length) { box.innerHTML = `<span class="muted small">Erst oben Geräte oder Ordner wählen.</span>`; return; }
         box.innerHTML = `<span class="spinner"></span>`;
-        const r = await GET(`/api/statuspages/checks?devices=${enc(t.devices.join(","))}&folders=${enc(t.folders.join(","))}`);
+        let r;
+        try { r = await GET(`/api/statuspages/checks?devices=${enc(t.devices.join(","))}&folders=${enc(t.folders.join(","))}`); }
+        catch (e) {
+          if (my !== seq) return;
+          box.innerHTML = callout("red", "Die Checks konnten nicht geladen werden", `${esc(e.message)}<br>Die bisherige Auswahl bleibt erhalten.`, `<button class="btn gray sm" type="button" data-sc-retry>${icon("refresh")} Erneut versuchen</button>`);
+          qs("[data-sc-retry]", box).onclick = load;
+          return;
+        }
         if (my !== seq) return;
         // Selections from templates (a group on every device, a pattern like net:*) become ticks
         // on the devices listed; only what matches nothing stays a chip.
@@ -8033,7 +8109,13 @@ async function updatePanel(box, alive) {
         draw();
       },
     });
-    qs('[name="auto_check"]', box).onchange = (e) => run(null, async () => { info = await PUT("/api/update", { auto_check: e.target.checked }); }, "Gespeichert.");
+    qs('[name="auto_check"]', box).onchange = (e) => {
+      const cb = e.target, on = cb.checked;
+      run(null, async () => {
+        try { info = await PUT("/api/update", { auto_check: on }); }
+        catch (err) { cb.checked = !on; throw err; }
+      }, "Gespeichert.");
+    };
   };
   // poll follows a running update through the restart into the new version.
   const poll = () => {

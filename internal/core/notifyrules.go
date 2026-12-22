@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -84,13 +85,6 @@ type NotifyRuleView struct {
 	QuietNow bool   `json:"quiet_now"` // the quiet time is running
 }
 
-// ruleState is the progress of one rule for one open alert.
-type ruleState struct {
-	sent      bool  // the alert was notified (or summarised) to the rule's channels
-	escalated bool  // the escalation went out
-	last      int64 // last notification or reminder
-}
-
 // target is where a notification goes.
 type target struct {
 	mail           []string
@@ -139,10 +133,10 @@ func (r NotifyRule) quietOn(t time.Time) (time.Time, time.Time, bool) {
 	y, mo, d := t.Date()
 	from := time.Date(y, mo, d, sh, sm, 0, 0, t.Location())
 	to := time.Date(y, mo, d, eh, em, 0, 0, t.Location())
-	if !to.After(from) {
-		to = to.AddDate(0, 0, 1) // over midnight
+	if eh*60+em <= sh*60+sm {
+		to = time.Date(y, mo, d+1, eh, em, 0, 0, t.Location()) // over midnight
 	}
-	return from, to, true
+	return from, to, to.After(from) // false: the whole quiet time falls into the hour skipped in spring
 }
 
 // quietSpan returns the quiet time that contains t, if any.
@@ -236,48 +230,110 @@ func (c *Core) enabledRules() []NotifyRule {
 }
 
 // state returns the progress of a rule for the alert; fresh = it was just created.
-func (oa *openAlert) state(rule string) (*ruleState, bool) {
+func (oa *openAlert) state(rule string) (*model.RuleProgress, bool) {
 	if oa.rules == nil {
-		oa.rules = map[string]*ruleState{}
+		oa.rules = map[string]*model.RuleProgress{}
 	}
 	st, ok := oa.rules[rule]
 	if !ok {
-		st = &ruleState{}
+		st = &model.RuleProgress{}
 		oa.rules[rule] = st
 	}
 	return st, !ok
+}
+
+// told records that the channels of a rule got a notification at now.
+func told(st *model.RuleProgress, now int64) {
+	st.Sent, st.Held, st.Last = true, false, now
+	if st.First == 0 {
+		st.First = now
+	}
+}
+
+// saveProgress stores what was notified about an alert, so that a restart (automatic updates
+// run at night) neither forgets what a quiet time holds nor repeats messages. Caller holds c.mu.
+func (c *Core) saveProgress(oa *openAlert) {
+	p := model.AlertProgress{Known: true, Notified: oa.notified, Peak: oa.peak}
+	if len(oa.rules) > 0 {
+		p.Rules = make(map[string]model.RuleProgress, len(oa.rules))
+		for id, st := range oa.rules {
+			p.Rules[id] = *st
+		}
+	}
+	old := oa.a.Progress
+	if oa.a.ID == 0 || old.Known && old.Notified == p.Notified && old.Peak == p.Peak && maps.Equal(old.Rules, p.Rules) {
+		return
+	}
+	if err := c.St.SetAlertProgress(oa.a.ID, p); err != nil {
+		c.noteStore(err)
+		log.Printf("alert progress: %v", err)
+		return
+	}
+	oa.a.Progress = p
 }
 
 // notifyAlert sends the notification of an alert that opened or got worse (ok = false) or
 // ended (ok = true) to the matching rules, or – without rules – to all channels when gate
 // passes the severity filter. Caller holds c.mu.
 func (c *Core) notifyAlert(oa *openAlert, d model.Device, m notify.Message, gate string, ok bool) {
+	defer c.saveProgress(oa)
 	m.Pictures = c.alertPictures(oa.a)
+	ref := alertRef{Alert: oa.a.ID, End: ok}
 	if len(c.nrules) == 0 {
-		c.send(m, gate)
+		c.send(m, gate, ref)
 		return
 	}
 	now := c.Now()
 	var t target
+	later := map[int64]*target{} // end of a quiet time → who gets the "Wieder OK" then
 	for _, r := range c.enabledRules() {
 		if !c.ruleMatches(r, d, oa.a.CheckKey) {
 			continue
 		}
 		st, _ := oa.state(r.ID)
 		if ok {
-			// "Wieder OK" to who got the alert, unless the quiet time holds it (summary)
-			if st.sent && !r.holds(now, model.Worst(oa.peak, oa.a.Severity)) {
-				t.add(c.ruleTarget(r, false))
+			// "Wieder OK" to who got the alert (and its escalation)
+			if !st.Sent {
+				continue
 			}
+			to := c.ruleTarget(r, false)
+			if st.Escalated {
+				to.add(c.ruleTarget(r, true))
+			}
+			if !r.holds(now, model.Worst(oa.peak, oa.a.Severity)) {
+				t.add(to)
+				continue
+			}
+			st.HeldOK = true
+			if r.Digest {
+				if st.Escalated { // the summary does not go to them
+					t.add(c.ruleTarget(r, true))
+				}
+				continue
+			}
+			_, end, _ := r.quietSpan(now)
+			if later[end.Unix()] == nil {
+				later[end.Unix()] = &target{}
+			}
+			later[end.Unix()].add(to)
 			continue
 		}
-		if !atLeast(oa.a.Severity, r.MinSeverity) || r.holds(now, oa.a.Severity) {
+		if !atLeast(oa.a.Severity, r.MinSeverity) {
 			continue
 		}
-		st.sent, st.last = true, now.Unix()
+		if r.holds(now, oa.a.Severity) {
+			st.Held = true // notifyTick or the summary catches up when the quiet time is over
+			continue
+		}
+		told(st, now.Unix())
 		t.add(c.ruleTarget(r, false))
 	}
-	c.sendTarget(m, t)
+	for end, to := range later {
+		if ns, any := c.targetSettings(*to); any {
+			c.enqueue(ns, delayed(m, "Behoben um "+c.fmtTime(now.Unix())+" während der Ruhezeit."), ref, end)
+		}
+	}
+	c.sendTarget(m, t, ref)
 }
 
 // notifyOverflow sends one summary for the notifications of a device that syncAlerts left
@@ -294,7 +350,7 @@ func (c *Core) notifyOverflow(d model.Device, name string, o alertOverflow) {
 	c.Event("warning", name, title, body, nil, false)
 	m := c.message(sevName(worst), name, title, body, &notify.Details{Link: "/alerts"})
 	if len(c.nrules) == 0 {
-		c.send(m, sevName(worst))
+		c.send(m, sevName(worst), alertRef{})
 		return
 	}
 	var t target
@@ -306,11 +362,40 @@ func (c *Core) notifyOverflow(d model.Device, name string, o alertOverflow) {
 			}
 		}
 	}
-	c.sendTarget(m, t)
+	c.sendTarget(m, t, alertRef{})
 }
 
-// notifyTick sends reminders and escalations of the open alerts and the summaries of quiet
-// times that just ended. Called every 30 s.
+// quietDigest is the summary of a quiet time that is due.
+type quietDigest struct {
+	r        NotifyRule
+	from, to time.Time
+}
+
+// dueDigests lists the summaries of quiet times that ended and marks them as sent. Caller holds
+// c.mu.
+func (c *Core) dueDigests(rules []NotifyRule, now time.Time) []quietDigest {
+	var out []quietDigest
+	for _, r := range rules {
+		if !r.Digest {
+			continue
+		}
+		from, to, ok := r.lastQuiet(now)
+		if !ok || to.Unix() <= c.digests[r.ID] || to.Unix() <= r.Created || now.Sub(to) > digestMaxAge {
+			continue
+		}
+		c.digests[r.ID] = to.Unix()
+		out = append(out, quietDigest{r, from, to})
+	}
+	if len(out) > 0 {
+		if err := c.St.SetSetting(keyDigests, c.digests); err != nil {
+			log.Printf("save digests: %v", err)
+		}
+	}
+	return out
+}
+
+// notifyTick sends reminders and escalations of the open alerts, what a quiet time held back and
+// the summaries of quiet times that just ended. Called every 30 s.
 func (c *Core) notifyTick() {
 	c.mu.Lock()
 	if len(c.nrules) == 0 {
@@ -319,6 +404,11 @@ func (c *Core) notifyTick() {
 	}
 	now := c.Now()
 	rules := c.enabledRules()
+	digests := c.dueDigests(rules, now)
+	summed := map[string]bool{} // rules whose summary tells what was held
+	for _, x := range digests {
+		summed[x.r.ID] = true
+	}
 	for _, oa := range c.open {
 		d, ok := c.devices[oa.a.DeviceID]
 		if !ok || oa.a.Held || muteReason(d, now.Unix()) != "" {
@@ -331,30 +421,31 @@ func (c *Core) notifyTick() {
 			}
 			st, fresh := oa.state(r.ID)
 			if fresh {
-				// the alert is older than the rule (or this server's start): counts as notified
-				st.sent, st.last = true, now.Unix()
-				st.escalated = r.EscalateMinutes > 0 && now.Unix()-oa.a.Started >= int64(r.EscalateMinutes)*60
+				// the alert is older than the rule: counts as notified
+				told(st, now.Unix())
+				st.First = oa.a.Started
+				st.Escalated = r.EscalateMinutes > 0 && now.Unix()-oa.a.Started >= int64(r.EscalateMinutes)*60
 				continue
 			}
-			if oa.a.AckedBy != "" || r.holds(now, oa.a.Severity) {
+			if oa.a.AckedBy != "" || summed[r.ID] || r.holds(now, oa.a.Severity) {
 				continue
 			}
-			if !st.sent { // held during the quiet time
-				st.sent, st.last = true, now.Unix()
-				if !r.Digest {
-					remind.add(c.ruleTarget(r, false))
-				}
+			if st.Held || !st.Sent { // held during the quiet time
+				told(st, now.Unix())
+				remind.add(c.ruleTarget(r, false))
 				continue
 			}
-			if r.EscalateMinutes > 0 && !st.escalated && now.Unix()-oa.a.Started >= int64(r.EscalateMinutes)*60 {
-				st.escalated = true
+			// from the first notification: before it nobody could acknowledge
+			if r.EscalateMinutes > 0 && !st.Escalated && now.Unix()-st.First >= int64(r.EscalateMinutes)*60 {
+				st.Escalated = true
 				esc.add(c.ruleTarget(r, true))
 			}
-			if r.RepeatMinutes > 0 && now.Unix()-st.last >= int64(r.RepeatMinutes)*60 {
-				st.last = now.Unix()
+			if r.RepeatMinutes > 0 && now.Unix()-st.Last >= int64(r.RepeatMinutes)*60 {
+				st.Last = now.Unix()
 				remind.add(c.ruleTarget(r, false))
 			}
 		}
+		c.saveProgress(oa)
 		if remind.empty() && esc.empty() {
 			continue
 		}
@@ -375,7 +466,7 @@ func (c *Core) notifyTick() {
 			title := fmt.Sprintf("Weiterhin %s: %s – %s", stateWord(oa.a.Severity), name, oa.a.CheckName)
 			m := c.message(sev, name, title, oa.a.Message, c.alertDetails(d, rt, cs, "", oa.a.Started))
 			m.Pictures = c.alertPictures(oa.a)
-			c.sendTarget(m, remind)
+			c.sendTarget(m, remind, alertRef{Alert: oa.a.ID})
 		}
 		if !esc.empty() {
 			title := fmt.Sprintf("Eskalation: %s – %s seit %s nicht quittiert", name, oa.a.CheckName, durText(now.Unix()-oa.a.Started))
@@ -383,28 +474,7 @@ func (c *Core) notifyTick() {
 			det.Note = "Diese Meldung geht an die Eskalation, weil der Alarm nicht rechtzeitig quittiert wurde."
 			m := c.message(sev, name, title, oa.a.Message, det)
 			m.Pictures = c.alertPictures(oa.a)
-			c.sendTarget(m, esc)
-		}
-	}
-	type due struct {
-		r        NotifyRule
-		from, to time.Time
-	}
-	var digests []due
-	for _, r := range rules {
-		if !r.Digest {
-			continue
-		}
-		from, to, ok := r.lastQuiet(now)
-		if !ok || to.Unix() <= c.digests[r.ID] || to.Unix() <= r.Created || now.Sub(to) > digestMaxAge {
-			continue
-		}
-		c.digests[r.ID] = to.Unix()
-		digests = append(digests, due{r, from, to})
-	}
-	if len(digests) > 0 {
-		if err := c.St.SetSetting(keyDigests, c.digests); err != nil {
-			log.Printf("save digests: %v", err)
+			c.sendTarget(m, esc, alertRef{Alert: oa.a.ID})
 		}
 	}
 	c.mu.Unlock()
@@ -413,19 +483,24 @@ func (c *Core) notifyTick() {
 	}
 }
 
-// sendDigest summarises the alerts of a rule that started in the quiet time [from, to): what
-// happened and whether it is fixed. Nothing is sent when there were none. Alerts that are
-// still held by the notification delay are left out.
+// sendDigest summarises the quiet time [from, to) of a rule: the alerts that started in it and
+// older ones of which it held something back (they got worse, their notification delay ended or
+// they were fixed), what happened and whether it is fixed. Nothing is sent when there were none.
+// Alerts that are still held by the notification delay are left out.
 func (c *Core) sendDigest(r NotifyRule, from, to time.Time) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	alerts, err := c.St.AlertsBetween(ctx, from.Unix(), to.Unix())
+	byID := map[int64]*openAlert{}
 	if err != nil {
 		log.Printf("digest %s: %v", r.Name, err)
 		return
 	}
 	now := c.Now().Unix()
 	c.mu.Lock()
+	for _, oa := range c.open {
+		byID[oa.a.ID] = oa
+	}
 	var rows []notify.Row
 	var shown []model.Alert
 	open := 0
@@ -433,8 +508,14 @@ func (c *Core) sendDigest(r NotifyRule, from, to time.Time) {
 		d, ok := c.devices[a.DeviceID]
 		// a held alert ended within the notification delay (or is still within it and is
 		// notified on its own when the delay is over): it is not summarised either
-		if !ok || a.Held || a.Started < from.Unix() || !atLeast(a.Worst(), r.MinSeverity) || !c.ruleMatches(r, d, a.CheckKey) {
+		p := a.Progress.Rules[r.ID]
+		if !ok || a.Held || a.Started < from.Unix() && !p.Held && !p.HeldOK || !atLeast(a.Worst(), r.MinSeverity) || !c.ruleMatches(r, d, a.CheckKey) {
 			continue
+		}
+		if oa := byID[a.ID]; oa != nil {
+			st, _ := oa.state(r.ID)
+			told(st, now)
+			c.saveProgress(oa)
 		}
 		row := notify.Row{Kind: stateWord(a.Severity), ID: a.DeviceName, Name: a.CheckName, Reason: a.Message, Time: a.Started}
 		if a.Ended > 0 {
@@ -486,23 +567,24 @@ func (c *Core) sendDigest(r NotifyRule, from, to time.Time) {
 	c.Event("info", "Benachrichtigung", "Zusammenfassung der Ruhezeit gesendet", r.Name+": "+title+".", nil, false)
 	m := c.message(sev, "Benachrichtigung", title, body, det)
 	m.Pictures = c.digestPictures(shown, from.Unix(), to.Unix())
-	c.sendTarget(m, t)
+	c.sendTarget(m, t, alertRef{})
 }
 
 // sendTarget delivers m to the channels of t that are switched on in the notify settings.
-func (c *Core) sendTarget(m notify.Message, t target) {
-	if t.empty() {
-		return
+func (c *Core) sendTarget(m notify.Message, t target, ref alertRef) {
+	if ns, any := c.targetSettings(t); any {
+		c.deliver(ns, m, ref)
 	}
+}
+
+// targetSettings are the channel settings that reach t; false when none of its channels is on.
+func (c *Core) targetSettings(t target) (notify.Settings, bool) {
 	ns := c.Settings().Notify
 	ns.MailEnabled = ns.MailEnabled && len(t.mail) > 0
 	ns.MailTo = strings.Join(t.mail, ", ")
 	ns.TelegramEnabled = ns.TelegramEnabled && t.telegram
 	ns.HookEnabled = ns.HookEnabled && t.hook
-	if !channelsOn(ns) {
-		return
-	}
-	c.deliver(ns, m)
+	return ns, channelsOn(ns)
 }
 
 // ---- rules: list, save, delete ----

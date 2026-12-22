@@ -33,6 +33,8 @@ the overview for them. Shared types: `internal/model/model.go` (read it first �
 | `internal/collect/opnsense` | OPNsense REST API client (basic auth with key/secret, GET only) + collector: system, firmware, gateways, IPsec, WireGuard, CARP, services |
 | `internal/collect/unifi` | UniFi OS console client (local user, cookie session) + collector for UniFi Network and Protect |
 | `internal/collect/m365` | Microsoft Graph client (client credentials) + collector for a Microsoft 365 / Entra ID tenant |
+| `internal/collect/httpx` | shared by the collectors: `SameOrigin`, `Clip` (device texts in errors: one line, 300 characters), `Finite`, `Names` (unique check keys), `CloneChecks` (cached checks), `Recover` (goroutines) |
+| `internal/collect/partialtest` | test helper: the areas a collector reports as unread |
 | `internal/collect/netcheck` | ping, HTTP, TLS, TCP, DNS |
 | `internal/agent` | agent runtime (collect, push, buffer, self-update, service) |
 | `internal/eventrules` | System log rules (Windows event log, Linux journal): built-in rules, merge, validation, XPath and journalctl queries, evaluation (pure Go; used by agent, core and demo) |
@@ -49,6 +51,7 @@ the overview for them. Shared types: `internal/model/model.go` (read it first �
 | `internal/app` | wiring, TLS (self-signed or cert.pem/key.pem), setup code |
 | `internal/netguard` | the one way the server opens connections; locked in the public demo (only loopback and the simulators' routes) |
 | `internal/fake` | demo modes (`PK95MON_DEMO=1`, `PK95_DEMO=1`): wires simulated PVE/SNMP/agents into core |
+| `internal/fake/fakehook` | embedded in the HTTP fakes: lets tests fail, cut or replace single answers and counts requests |
 | `internal/fake/fakepve` | simulated Proxmox VE API (httptest TLS server) – used by tests and demo |
 | `internal/fake/fakesnmp` | simulated SNMP devices (implements the snmp package's session interface), incl. a UniFi USW-Pro-24-PoE |
 | `internal/fake/fakenut` | simulated NUT server (upsd on 127.0.0.1) – used by tests and demo |
@@ -65,7 +68,7 @@ the overview for them. Shared types: `internal/model/model.go` (read it first �
 | `Makefile` | `test`, `vet`, `fmt`, `check` (vet incl. the agent's per-OS files, gofmt, `node --check`), `build`, `agents` (→ `dist/agents/`), `demo`, `docker` |
 | `.github/workflows/release.yml` | CI on push/PR (check, test, agent cross-build, image build); tag `v*`: push image to ghcr.io, GitHub release with agent binaries + `SHA256SUMS` |
 
-`internal/fake/fakepve`, `fakesnmp` and `fakenut` must NOT import `internal/core` (the collectors' tests import them).
+`internal/fake/fakepve`, `fakesnmp`, `fakenut` and `fakehook` must NOT import `internal/core` (the collectors' tests import them).
 
 ## Environment (server)
 
@@ -97,7 +100,9 @@ from a loopback/private peer (`api.fromProxy`): without TLS the rate limits take
 the last `X-Forwarded-For` entry, and the session cookie is `Secure` when
 `X-Forwarded-Proto: https`. With `PK95_TRUSTED_PROXIES` (`internal/api/proxies.go`) only those peers
 count, on both listeners, and the client is the first entry from the right that is no trusted proxy;
-without such an entry (or with an invalid one on the way) it is the peer.
+without such an entry (or with an invalid one on the way) it is the peer. Without the variable every private peer may
+name its client, so failed logins also count for the connection itself (`peer:`) – that only slows logins down, it may be
+the proxy everybody comes through – and the server logs once that the variable should be set.
 
 ## Accounts and roles
 
@@ -202,24 +207,24 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
 | agent | `disk:<mount>` | Festplatte <mount> (`C:` on Windows) | Festplatten; `removable` and fact Wechseldatenträger ("USB" / "ja") for a removable medium: Linux – the sysfs path of the block device (`/sys/class/block/<dev>`) runs through a USB bus, or the disk's `removable` flag is 1; Windows – drive letters only, `IOCTL_STORAGE_QUERY_PROPERTY` bus type USB or `GetDriveType` removable (see "Removable media") |
 | agent | `if:<name>` | Netzwerk <name> | Netzwerk |
 | agent | `svc:<name>` | Dienst <display name> | Dienste |
-| agent | `services` | Dienste | Dienste (Windows: service list could not be read, unknown) |
+| agent | `services` | Dienste | Dienste (service list could not be read before any result, unknown; later the last known `svc:` checks turn unknown). A unit `systemctl is-active` printed no state for (timeout, no connection to systemd) is unknown, not "nicht gefunden" |
 | agent | `systemd` | Systemd-Units | Dienste (Linux: failed units) |
-| agent | `updates` | Updates | Updates (Linux apt or dnf / Windows Update; reboot required = warn). Windows also reads the update history (at most 300 entries, definition updates – category `e0789628-…` or title KB2267602 / Security Intelligence – left out): metrics `updates.age` (days since the last successful installation) and `updates.failed` (updates whose latest attempt in the past 30 days failed), facts "Letzte Installation", "Fehlgeschlagen (30 Tage)", "Ausstehend" (first 5 titles) |
+| agent | `updates` | Updates | Updates (Linux `apt-get -s --with-new-pkgs upgrade` – packages with an installed version only, new ones they pull in do not count – or dnf / Windows Update; reboot required = warn). Windows also reads the update history (at most 300 entries, definition updates – category `e0789628-…` or title KB2267602 / Security Intelligence – left out): metrics `updates.age` (days since the last successful installation) and `updates.failed` (updates whose latest attempt in the past 30 days failed), facts "Letzte Installation", "Fehlgeschlagen (30 Tage)", "Ausstehend" (first 5 titles) |
 | agent | `ev:<rule>` | EventRule.Name | Ereignisse (Windows and Linux): one check per effective event rule (see "System logs"); metric `events.count`, facts Filter, Alarm, Was tun; `events` holds the latest ≤ 10 matching events. Not part of the inventory (never "new" or "vanished"). Agents before 0.16 reported `eventlog` (count of all errors) instead |
 | agent | `ad:dc` | Domänencontroller | Active Directory (Windows DCs only, Win32_ComputerSystem.DomainRole ≥ 4; `addc.Script` every 5 min, other servers asked again after 6 h; first result waited for): domain, forest, site, GC, RODC, functional levels, FSMO roles of this DC; AD module not readable = unknown with the error |
-| agent | `ad:repl:<partner>` | Replikation von <DC> | Active Directory: inbound replication from one partner over all partitions (`Get-ADReplicationPartnerMetadata -Partition *`); failures = warn with the Win32 error explained, 8614 (tombstone) = crit, never succeeded = warn; `ad.repl_age` (h since the oldest last success, instance partner; threshold 12/24). No partner: `ad:repl:-` ok "einziger Domänencontroller". Deleted partners marked "(gelöscht)" |
+| agent | `ad:repl:<partner>` | Replikation von <DC> | Active Directory: inbound replication from one partner over all partitions (`Get-ADReplicationPartnerMetadata -Partition *`); failures = warn with the Win32 error explained, 8614 (tombstone) = crit, never succeeded = warn; `ad.repl_age` (h since the oldest last success, instance partner; threshold 12/24). No partner: `ad:repl:-` ok "einziger Domänencontroller"; replication query failed: `ad:dc` and the known partners unknown. Deleted partners marked "(gelöscht)" |
 | agent | `ad:sysvol` | SYSVOL | Active Directory: DFSR replicated folder "SYSVOL Share" state (4 normal ok, 5 error crit, else warn), FRS still running = warn, share SYSVOL or NETLOGON missing = crit |
 | agent | `ad:services` | AD-Dienste | Active Directory: NTDS, Netlogon, Kdc, DNS (if installed), DFSR (unless FRS), W32Time not running = crit, ADWS = warn |
 | agent | `mssql:<instance lower>` | SQL Server [<instance>] | SQL Server: version (product year from ProductVersion), edition, CU; service stopped with start type automatic = crit, manual/disabled = ok; connection error = warn (login denied: facts with the T-SQL of `mssql.Grant`); support end passed = warn; SQL Server Agent stopped although automatic = warn. Script failure: one check `mssql` unknown |
 | agent | `mssql:db:<instance lower>/<database>` | <database> [(<instance>)] | SQL-Datenbanken: state (OFFLINE/RESTORING/RECOVERING warn, others crit), `mssql.data_size`, `mssql.log_size` (B), `mssql.log_usage` (%), `backup.age` (h, newest full or differential from msdb; user database never backed up = warn; `model` skipped), `mssql.log_backup_age` (FULL/BULK_LOGGED user databases; none = warn), `mssql.express_usage` (Express, data MB / 10240) |
 | agent | `mssql:job:<instance lower>/<job>` | <job> [(<instance>)] | SQL-Agent-Aufträge: enabled jobs, last outcome (failed crit, retry/canceled warn); jobs not readable: one check `mssql:job:<instance>` warn |
 | agent | `ad:time` | Zeit | Active Directory: offset to the PDC emulator (`w32tm /stripchart`, `ad.time_offset` absolute seconds, threshold 60/240); on the PDC emulator: time source "Local CMOS Clock"/"Free-running System Clock" = warn; no answer = unknown |
-| agent | `hv:host` | Hyper-V | Hyper-V (Windows hosts with the Hyper-V module only; `hyperv.Script` every 2 min, hosts without the module asked again after 6 h): "n von m VMs laufen"; query failed before any result = unknown, later errors keep the last result |
-| agent | `hv:vm:<VMId>` | VM <name> | Hyper-V: Running = ok (warn on heartbeat LostCommunication) with `guest.cpu` (%), `guest.mem` (demand / assigned %), `guest.mem_used` (assigned B), instance VM name; Off/Saved = crit when AutomaticStartAction is Start/StartIfRunning and it is no Replica copy, else ok; Paused/PausedCritical = crit; transitional states ok; `checkpoint.age` (d, oldest non-replica checkpoint, threshold 7/30); facts vCPUs, RAM, Generation, Konfigurationsversion, Autostart, Cluster, Replikat, Prüfpunkte, Ältester Prüfpunkt, Status. Not part of the inventory (VMs move between cluster nodes and Replica servers) |
+| agent | `hv:host` | Hyper-V | Hyper-V (Windows hosts with the Hyper-V module only; `hyperv.Script` every 2 min, hosts without the module asked again after 6 h): "n von m VMs laufen"; query failed = unknown (see "Failed probes") |
+| agent | `hv:vm:<VMId>` | VM <name> | Hyper-V: Running = ok (warn on heartbeat LostCommunication) with `guest.cpu` (%), `guest.mem` (demand / assigned %), `guest.mem_used` (assigned B), instance VM name; Off/Saved = crit when AutomaticStartAction is Start/StartIfRunning and it is no Replica copy, else ok; Paused and every state ending in `Critical` (files of the VM not reachable) = crit; transitional states ok; `checkpoint.age` (d, oldest non-replica checkpoint, threshold 7/30); facts vCPUs, RAM, Generation, Konfigurationsversion, Autostart, Cluster, Replikat, Prüfpunkte, Ältester Prüfpunkt, Status. Not part of the inventory (VMs move between cluster nodes and Replica servers) |
 | agent | `hv:repl:<VMId>` | Replikation <name> | Hyper-V Replikation (only replicated VMs): health Critical / state Error, UpdateError = crit; Suspended, health Warning, resynchronizing or waiting for it, initial replication not started, failover and unexpected states = warn; initial replication running ok; "Replicating" of a running primary VM without a replication for 4 intervals (at least 1 h) = warn, 24 h = crit, on the Replica server 24 h = warn; `repl.age` (min since LastReplicationTime); facts Status, Integrität, Modus, Primärserver, Replikatserver, Intervall, Letzte Replikation. Not part of the inventory |
-| agent | `docker` | Docker / Podman | Docker (Linux agent, only with a socket: `DOCKER_HOST=unix://…`, `/var/run/docker.sock`, `/run/podman/podman.sock`; queried every minute in the background, the first result is waited for): "Docker 27.3.1 · n von m Containern laufen", facts Version, API, Speichertreiber, Datenverzeichnis, Images. Socket refuses (`docker.ErrDown`) = crit, other errors = unknown; on errors the containers of the last good report are listed unknown |
+| agent | `docker` | Docker / Podman | Docker (Linux agent, only with a socket: `DOCKER_HOST=unix://…`, `/var/run/docker.sock`, `/run/podman/podman.sock`; queried every minute in the background, the first result is waited for): "Docker 27.3.1 · n von m Containern laufen", facts Version, API, Speichertreiber, Datenverzeichnis, Images. Socket refuses (`docker.ErrDown`) = crit, other errors = unknown; the first error counts and lists the containers of the last good report unknown. The details of all containers are read before the stats; out of time (45 s) during the details = error, during the stats = no stats |
 | agent | `smart:<serial>` | Platte <model> (<serial>) | Platten: SMART values read with `smartctl --json --nocheck=standby` (devices of `smartctl --scan`) every 30 min and when a disk of `/sys/block` appears or goes (Linux); not on Proxmox VE nodes (read over the API) and not for disks without SMART (virtual, USB sticks). A sleeping disk keeps its last values, one that cannot be read any more is `unreadable`. `removable` for USB disks; fact Gerät. Windows (`smart.WindowsScript`, every 30 min, PowerShell): `Get-PhysicalDisk` (HealthStatus 0 OK, 1 WARNUNG = warn, 2 FAILED = crit; bus and media type) and `Get-StorageReliabilityCounter` (temp, wear = used %, power-on hours, read+write errors uncorrected = `disk.uncorrectable` when there are no ATA attributes); for ATA disks root/wmi `MSStorageDriver_FailurePredictData`/`…Thresholds` (raw attribute table, base64; low 4 bytes of the raw value, the low byte for 194/190; value ≤ threshold = FAILING_NOW; 233/231/202/177 normalized = remaining life of an SSD) and `…FailurePredictStatus` (PredictFailure = FAILED), matched over `Win32_DiskDrive.PNPDeviceID` (= instance name without `_0`). Left out: virtual disks (bus 14–16, model "virtual"), no serial number, and disks with nothing but the health (logical drives of a RAID controller). Fact Gerät = "Datenträger <n>" |
-| agent | `docker:ct:<name>` | Container <name> | Docker: running = ok (health unhealthy = crit with the last failing healthcheck output) with `guest.cpu` (% of the host's CPUs, or of `NanoCpus`), `guest.mem_used` (usage − inactive_file), `guest.mem` (% of the limit, the host's RAM without one), `guest.netin`/`guest.netout` (B/s from two readings), `docker.restarts` (automatic restarts within the last hour, from `RestartCount` deltas of the same container ID; threshold 1/5); restarting = crit; paused = warn; exited/dead = crit when the restart policy is always/unless-stopped, or the exit code ≠ 0 with on-failure or in a Compose project (not one-off), or OOM-killed with a restart policy; else ok ("beendet mit Code n vor …"); created = ok. Keyed by name (Compose re-creates containers with new IDs); part of the inventory |
+| agent | `docker:ct:<name>` | Container <name> | Docker: running = ok (health unhealthy = crit with the last failing healthcheck output) with `guest.cpu` (% of the host's CPUs, or of `NanoCpus`), `guest.mem_used` (usage − inactive_file), `guest.mem` (% of the limit, the host's RAM without one), `guest.netin`/`guest.netout` (B/s from two readings), `docker.restarts` (automatic restarts within the last hour, from `RestartCount` deltas of the same container ID; threshold 1/5); restarting = crit; paused = warn; exited/dead = crit when the restart policy is always/unless-stopped, or the exit code ≠ 0 with on-failure or in a Compose project (not one-off), or OOM-killed with a restart policy; else ok ("beendet mit Code n vor …"); created = ok, or crit when the engine could not start it (`State.Error` or an exit code) and it has a restart policy or belongs to a Compose project; details not readable (inspect ≠ 200) = unknown, the restart and network counters go on from the last real reading; 404 = removed, left out. Keyed by name (Compose re-creates containers with new IDs); part of the inventory |
 | proxmox | `pve:cluster` | Cluster | Cluster (quorum, nodes online) |
 | proxmox | `pve:node:<node>` | Knoten <node> | Knoten |
 | proxmox | `pve:vm:<vmid>` / `pve:ct:<vmid>` | VM <vmid> <name> / CT … | VMs / Container (snapshots: `GET /nodes/<n>/<qemu\|lxc>/<vmid>/snapshot` of guests on online nodes, without "current"; read every 30 min, at most 25 lists per poll; `snapshot.age` of the oldest, facts Snapshots, Ältester Snapshot ("<name> vom <date>"), message "· 2 Snapshots, ältester 12 Tage alt"; demo: VM 102 has one 12 days old, VM 105 one from yesterday) |
@@ -232,13 +237,13 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
 | proxmox | `pve:cert:<node>` | Zertifikat <node> | Zertifikate (`/certificates/info`, cached 6 h: pveproxy-ssl.pem, else pve-ssl.pem) |
 | proxmox | `pve:updates:<node>` | Updates <node> | Updates |
 | proxmox | `pve:backup` | Sicherungen | Sicherungen (failed vzdump tasks last 24 h = crit until a later run backed the guest up); carries `jobs` – the backup jobs of `/cluster/backup` (Sys.Audit on /; type vzdump; read every 10 min with the vzdump tasks of the last 35 days of every online node) with id, name (comment, else the selection), schedule, storage, selection ("Alle [außer …]", "Pool x", guests), enabled, next-run and the newest 10 runs. A task belongs to a job by `--job-id` in its log (PVE 8.2+), else by the same storage and selection in the logged vzdump command line (`--all` + `--exclude`, `--pool`, or VMIDs that are all in the job; `--remove 0` = "Backup now", no job); task logs are read newest first, 20 per poll, cached per UPID. Tasks of a job starting within 30 min of a run's first task are one run (one per node); a run is ok, warn (`WARNINGS`) or crit with the failed guests or the task status; `items` lists the guests of its tasks' logs in order (`RunItem`: name, node, state, msg, secs; at most `model.MaxRunItems` = 100): "Finished Backup of VM n (hh:mm:ss)" = ok with the duration, "ERROR: Backup of VM n failed - <msg>" = crit with the error, started without a result = crit "Kein Ergebnis im Protokoll: <task status>" (ok when the task is OK) |
-| proxmox | `pve:bak:<vmid>` | "Sicherung VM 100 dc01" | Sicherungen: newest backup of the guest on any storage with content `backup` (shared ones once; `GET /nodes/{node}/storage/{storage}/content?content=backup`, cached 15 min); metrics `backup.age` (h), `backup.size` (B), instance `vm/<id>` or `ct/<id>`; facts Letzte Sicherung, Ziel, Größe, Verifiziert, Knoten; warn: verification failed, or in no backup job (`/cluster/backup-info/not-backed-up`); no backup: warn "Keine Sicherung gefunden"; storages not readable: unknown. Templates and IgnoreGuests left out; not part of the inventory |
+| proxmox | `pve:bak:<vmid>` | "Sicherung VM 100 dc01" | Sicherungen: newest backup of the guest on any storage with content `backup` (shared ones once; `GET /nodes/{node}/storage/{storage}/content?content=backup`, cached 15 min); metrics `backup.age` (h), `backup.size` (B), instance `vm/<id>` or `ct/<id>`; facts Letzte Sicherung, Ziel, Größe, Verifiziert, Knoten; warn: verification failed, or in no backup job (`/cluster/backup-info/not-backed-up`); no backup: warn "Keine Sicherung gefunden"; storages without permission: unknown, and see "Proxmox VE: what cannot be read". Templates and IgnoreGuests left out; not part of the inventory |
 | veeam | `veeam:server` | Veeam-Server | Server (version, name, database) |
 | agent | `av:defender` | Microsoft Defender | Virenschutz (Windows with the WinDefend service and the Defender module; `antivirus.DefenderScript` every 15 min, servers without Defender asked again after 6 h; first result waited for): antivirus or service off = crit, real-time protection off = crit, passive or EDR block mode (another virus scanner in charge) = ok "Passiver Modus", switched off while Securepoint Antivirus runs = ok "Nicht aktiv – zuständig ist …", no signatures = warn; `av.signature_age` (d, threshold 3/7); facts: versions, signatures, last quick and full scan, tamper protection, behavior monitoring, mode. Not readable = unknown |
 | agent | `av:defender:threats` | Bedrohungen | Virenschutz: detections of the past 30 days (Get-MpThreatDetection with Get-MpThreat). Still there (active, ThreatStatusID 1/102/103/105/107) = crit; removed or quarantined within 24 h = warn; allowed by an administrator (5) = ok; facts "Fund 1…5" (threat, file, status, severity, age) |
 | agent | `av:securepoint` | Securepoint Antivirus | Virenschutz (Windows with the service GuardX; `antivirus.SecurepointScript` every 15 min, servers without it asked again after 6 h): GuardX not running = crit, `livescanstatus no` in conf\guardx.conf = crit; `av.signature_age` (d since the newer of the last update run, application log event 257, and the change of ikarust3\t3sigs.vdb; threshold 3/7), none = warn; facts: version, virus database and engine (event 261), last update, infection list (event 272). Detections are not read yet |
 | veeam | `veeam:job:<id>` | job name | Jobs: last result (Failed crit, Warning warn, Success/None ok), facts Typ, Ziel, Objekte, Letzter/Nächster Lauf, Ergebnis; a scheduled run more than 2 h overdue (not running) = warn "Geplanter Lauf … nicht gestartet"; disabled = ok without metrics; metric `job.age` (h, instance job name, no threshold); `runs`: the newest 10 finished sessions of the job of the last 35 days (`GET /api/v1/sessions`, read every 10 min, child sessions left out; Success ok, Warning warn, Failed crit, None unknown; with the result message) |
-| veeam | `veeam:repo:<id>` | "Repository <name>" | Repositories: `storage.usage/used/total` (instance name); capacity 0 (object storage) = ok without metrics |
+| veeam | `veeam:repo:<id>` | "Repository <name>" | Repositories: `storage.usage/used/total` (instance name), used = capacity − free (`usedSpaceGB` counts only the backups: fact "Belegt durch Sicherungen"); capacity 0 (object storage) or no free space given = ok without metrics |
 | pbs | `pbs:server` | Backup-Server | version (`GET /version`) |
 | pbs | `pbs:ds:<store>` | "Datastore <store>" | `storage.usage/used/total` (instance store; forecast by the core like every storage, PBS's own `estimated-full-date` is not used – it lies in the past when the usage is flat or shrinking); facts Sicherungsgruppen, Sicherungen; `error` or total 0 = unknown. A removable datastore (PBS 3.3+, `mount-status` mounted / notmounted) is `removable` with fact Wechseldatenträger; notmounted = `absent`, message "Nicht angesteckt – Wechsel-Datastore nicht eingehängt", no metrics, its snapshots are not listed (see "Removable media") |
 | pbs | `pbs:verify:<store>` | "Verifizierung <store>" | newest snapshot of a group with verification `failed` = crit (lists the groups); facts Gruppen, Nicht verifiziert, Fehlgeschlagen |
@@ -258,15 +263,15 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
 | unifi | `unifi:disk:<n>` | Festplatte <n> | UniFi Protect: systemInfo.storage.devices[].healthy false = crit |
 | unifi | `unifi:cam:<id>` | camera name | Kameras: adopted cameras; DISCONNECTED crit, connected without recording although mode ≠ never = warn |
 | unifi | `unifi:protect` | UniFi Protect | only on errors: no rights = warn, other errors unknown |
-| opnsense | `opn:system` | System | `system_information` versions (Version, Kernel, OpenSSL), `system_time` uptime text → `uptime` (s), loadavg → `cpu.load1` |
+| opnsense | `opn:system` | System | `system_information` versions (Version, Kernel, OpenSSL), `system_time` uptime text → `uptime` (s), loadavg → `cpu.load1`; unknown while `system_time` fails |
 | opnsense | `opn:mem`, `opn:disk`, `opn:temp` | Arbeitsspeicher, Datenträger /, Temperatur | `system_resources` memory total/used → `mem.usage`; `system_disk` devices[mountpoint "/"].used_pct → `disk.usage`; highest `system_temperature` → `temp` |
 | opnsense | `updates` | Firmware-Updates | `core/firmware/status` (cached result, never triggers a check): status update = warn with `updates.pending` (all_packages), upgrade = ok "Neue Hauptversion", error = warn, none with "check for update" in status_msg = unknown (never checked); shown on the updates page |
 | opnsense | `opn:gw:<name>` | Gateway <name> | Gateways: status none = ok "Online", force_down = ok, down = crit, loss/delay = warn; `gw.latency` (ms), `gw.loss` (%) parsed from "9.8 ms" / "0.0 %" |
-| opnsense | `opn:ipsec:<phase1desc>` | IPsec <name> | VPN: `ipsec/sessions/search_phase1` connected false = crit; install-time, bytes in/out as facts |
-| opnsense | `opn:wg:<instance>/<peer>` | WireGuard <peer> | VPN: `wireguard/service/show` type peer; peer-status online = ok, stale = warn, offline (never) = ok |
+| opnsense | `opn:ipsec:<phase1desc>` | IPsec <name> | VPN: `ipsec/sessions/search_phase1` connected false = crit; of several with one name the lowest ikeid keeps the key, the others get " (<ikeid>)"; install-time, bytes in/out as facts |
+| opnsense | `opn:wg:<instance>/<peer>` | WireGuard <peer> | VPN: `wireguard/service/show` type peer; peer-status online = ok, stale = warn, offline (never) = ok; same name again: " (<first 8 characters of the public key>)" |
 | opnsense | `opn:carp` | Hochverfügbarkeit (CARP) | `get_vip_status` rows mode carp: all MASTER / all BACKUP = ok, mixed or INIT = crit, DISABLED = warn |
 | opnsense | `opn:svc:<id>` | Dienst <description> | Dienste: `core/service/search` running 0 = crit |
-| opnsense | `opn:perm` | API-Abfrage | 403 on a part = warn listing the parts (privileges to grant), other errors = unknown, else ok |
+| opnsense | `opn:perm` | API-Abfrage | 403 on a part = warn listing the parts (privileges to grant), other errors = unknown, else ok; fact "Hinweis" when a list was cut |
 | snmp (sophos) | `snmp:ha` | Hochverfügbarkeit | SFOS `sfosHAStatus` enabled only: this or peer HaState faulty, standalone or no peer = crit, ready = warn |
 | snmp (sophos) | `snmp:lic:<module>` | Lizenz <module> | Lizenzen: subscriptions with status trial/subscribed/expired/deactivated (none and notsubscribed skipped); expiry DisplayString parsed in several layouts, "Perpetual" = unbefristet; `license.days` (threshold below 30/7); expired = crit, deactivated = warn; facts Status, Produkt, Läuft ab (expiry page kind license) |
 | snmp (sophos) | `snmp:vpn:<name>` | VPN <name> | VPN: `sfosIPSecVpnTunnelTable` – not activated = ok, active = ok, partially-active = warn, inactive = crit for site-to-site / tunnel interface, ok for host-to-host |
@@ -279,10 +284,10 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
 | m365 | `m365:tenant` | Mandant | Microsoft 365: name, default domain, verified domains; an unverified domain = warn |
 | m365 | `m365:sync` | Entra Connect Sync | Microsoft 365 (only with `onPremisesSyncEnabled`): `m365.sync_age`; never synced = warn |
 | m365 | `m365:health` | Microsoft-Dienststatus | Microsoft 365: services in serviceInterruption = crit, serviceDegradation/investigating/restoring/verifying/extendedRecovery = warn, with the oldest open incident; advisories counted |
-| m365 | `m365:perm` | Berechtigungen | Microsoft 365: areas answered with 403 = warn naming the permission |
+| m365 | `m365:perm` | Berechtigungen | Microsoft 365: areas answered with 403 = warn naming the permission, other errors = unknown "Derzeit nicht lesbar: …" |
 | m365 | `m365:sku:<part number lower>` | product name | Lizenzen: consumed/enabled+warning, `m365.lic_free`; capabilityStatus Warning = warn, Suspended/LockedOut = crit, over-assigned = warn; `m365.sub_days` for trials and ending subscriptions. Skipped: Deleted, appliesTo ≠ User, ≥ 10000 units (free SKUs), no units |
 | m365 | `m365:app:<appId lower>` | app name | App-Registrierungen: `m365.cred_days` of the credential valid longest; apps without credentials or all expired > 30 days left out |
-| pbs | `pbs:task:<worker_type>:<worker_id>` | "<Typ> <worker_id>" | newest finished task of the last 7 days per job for verificationjob, verify, syncjob, prunejob, prune, garbage_collection: `OK` ok, `WARNINGS…` warn, else crit (status in the message); "Läuft gerade" prefix while one runs; `job.age` (h); facts Typ, Letzter Lauf, Ergebnis; `runs`: the newest 10 finished tasks of the job in the 7 days. Task list not readable: `pbs:tasks` unknown |
+| pbs | `pbs:task:<worker_type>:<worker_id>` | "<Typ> <worker_id>" | newest finished task of the last 7 days per job for verificationjob, verify, syncjob, prunejob, prune, garbage_collection: `OK` ok, `WARNINGS…` warn, else crit (status in the message); "Läuft gerade" prefix while one runs; `job.age` (h); facts Typ, Letzter Lauf, Ergebnis; `runs`: the newest 10 finished tasks of the job in the 7 days. No task list readable: `pbs:tasks` unknown |
 | snmp | `snmp:system` | System | System (facts: Name, Beschreibung, Standort, Kontakt, Profil, Laufzeit, plus Modell, Seriennummer (printer, UPS, NAS, UniFi), Firmware (UniFi), DSM-Version (Synology) from the profile; metric `uptime`) |
 | snmp | `snmp:cpu`, `snmp:mem` | CPU / Arbeitsspeicher | System |
 | snmp | `snmp:storage:<descr>` | Speicher <descr> | Speicher |
@@ -405,6 +410,14 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
    Values that stop arriving (`Check.unreadable`, `core/losses.go`): for 2 h the check keeps the last metrics it
    lacks, then it warns ("Werte seit … nicht mehr lesbar", `CheckStatus.lost_since`) until they are back. A check
    that never had them stays as the collector reports it.
+   Partial polls (`model.Partial`): a collector that reached the device but could not read some areas returns the
+   checks it has together with a `*model.Partial` naming the key prefixes of the failed areas (`Add(err, prefix…)`,
+   nil-safe `Err()`; prefix `""` = everything missing). The device counts as reachable; previous checks under these
+   prefixes stay as unknown with the reason, keep their alerts and are neither vanished nor dropped from the
+   inventory. The check `partial` ("Abfrage", group Status) shows it and warns from the 3rd incomplete poll in a row –
+   not for areas added with `AddKnown`, whose cause has a check of its own (Proxmox node offline).
+   A collection that ran into the deadline of the poll is never taken as complete (`expired` in `core/scheduler.go`).
+   A polled device without a poll for max(10×interval, 15 min) becomes critical (`checkUnpolled`: no free poll slot).
 3. Threshold state needs `Count` consecutive bad values (`CheckStatus.Pending`), going back to ok
    is immediate. Native states (service stopped …) are immediate.
 4. Effective check state = worst(native, thresholds). `CheckStatus.Reason` e.g.
@@ -430,6 +443,10 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
    (store events table) are written for every alert open/close and for system things. With
    notification rules (see "Notification rules") the rules decide who gets alert notifications;
    system messages always go to all enabled channels.
+   When the database cannot be written, alerts live in memory (ID 0), notify all the same and are stored as soon as it
+   works again; after 60 s "Datenbank nicht beschreibbar" is sent (`core/storehealth.go`). `checkSilence` notices a
+   clock that was set back and forgets the times that now lie in the future. At most 30 notifications per device in
+   10 minutes, critical ones counted separately.
 6. Samples are written to the store for every metric at report/poll time.
 7. Check rules (`Device.Rules`, `model.CheckRule{match, mode}`, see `model.Device.CheckMode`): `match` is a
    check key or a pattern where `*` matches any text (`snmp:if:*`, `pve:vm:*`, `disk:/boot*`); an exact rule
@@ -496,7 +513,8 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
    - SNMP walks stop after 50 000 PDUs or 16 MiB (`snmp.ErrWalkTooLarge`).
    - Collectors with credentials follow redirects only to the same scheme, host and port (`httpx.SameOrigin`); the
      network scan only on the scanned host. A panic in a collector or network check fails that poll
-     (`recoverPoll`, logged with the stack) instead of ending the server.
+     (`recoverPoll`, logged with the stack) instead of ending the server; goroutines a collector or the network scan
+     starts use `httpx.Recover` and lose only their part.
    - The SQLite file (and its `-wal`/`-shm`) is created or tightened to 0600.
 
 ## Attached agents and devices (one device, several sources)
@@ -556,6 +574,21 @@ rules; quiet times and escalation of the rules count from then on, escalation af
 acknowledged meanwhile is released without a notification, during a maintenance it waits. `renotify` and
 `notifyTick` skip held alerts. The flag survives a restart (store).
 
+## Delivery (`internal/notify`)
+
+`Send` serves the enabled channels in parallel, each with its own time limit (mail 3 min, webhook 20 s, Telegram 2 min;
+the context of the caller also ends them) and joins their errors as `ChannelError` in the order mail, webhook, Telegram.
+An error means "not delivered", except `*Rejected{To, Err}`: the mail went out, but the server refused these recipients
+(all refused = a plain error). What goes wrong after the server took the mail (QUIT) is no error, a Telegram picture that
+fails after the text arrived is only logged. `Message-ID` is a hash of the message and its recipients: the same message sent
+again keeps it. Subjects are RFC 2047 encoded words of at most 75 characters. `ValidAddress` checks a plain address.
+
+Outbox (`core/outbox.go`, store kind `outbox`): every message is stored before the first attempt and removed when all
+its channels delivered it. Channels that failed are tried again after 1, 5, 15 and then every 60 minutes, for 24 h
+("Benachrichtigung aufgegeben"), also after a restart, with a note that the message is late; at most 500 wait. Messages
+about the same alert go out one after another; one that waits is dropped when the alert ended or a newer message about it
+goes to the same channels and recipients. A `*Rejected` mail is not repeated. No channel secrets are stored.
+
 ## Notification rules
 
 Store kind `notifyrule` (`core/notifyrules.go`). Without any rule every alert notification goes to all enabled
@@ -570,19 +603,20 @@ rule exists, only the enabled rules decide (alerts no rule matches are not sent;
   quiet_critical, digest, created, updated}`. Channels are only used when switched on in the notify settings
   (SMTP, Telegram chat, webhook stay global).
 - Each alert notification (open, worse, "Wieder OK") goes once to the union of the matching rules' targets
-  (`target` dedups mail addresses). "Wieder OK" only to rules that sent the alert. Per alert and rule the
-  progress (`ruleState`: sent, escalated, last) is kept in memory; alerts open at startup or older than a rule
-  count as notified (and as escalated when already overdue) – nothing is resent after a restart.
+  (`target` dedups mail addresses). "Wieder OK" only to rules that sent the alert, also to its escalation targets. Per
+  alert and rule the progress (`model.RuleProgress`: sent, held, held_ok, escalated, first, last) is stored with the
+  alert (`alerts.progress`), so a restart neither repeats messages nor forgets what a quiet time holds; alerts older
+  than a rule count as notified (and as escalated when already overdue).
 - `notifyTick` (every 30 s): reminders ("Weiterhin …", every repeat_minutes, while not acknowledged) and
-  escalation ("Eskalation: <Gerät> – <Check> seit … nicht quittiert", once, escalate_minutes after the start,
-  to the escalation targets) – not while the device is muted.
+  escalation ("Eskalation: <Gerät> – <Check> seit … nicht quittiert", once, escalate_minutes after the rule's first
+  notification, to the escalation targets) – not while the device is muted.
 - Quiet time: notifications of the rule are held (critical ones too unless quiet_critical); reminders and
   escalations wait. With `digest` the end of each quiet time sends one summary to the rule's targets (settings key
   `notify_digests` remembers the last one; caught up for 6 h after a server restart): every alert of the rule
-  that started in the quiet time with its reason (the alert message) and its state – "Behoben um 01:00 Uhr" (duration) or "Noch offen" (quittiert
+  that started in the quiet time, got worse in it or ended in it after it had been notified, with its reason (the alert message) and its state – "Behoben um 01:00 Uhr" (duration) or "Noch offen" (quittiert
   von …) – as `notify.Details.Rows`; title "Ruhezeit 22:00–07:00 Uhr: 3 Alarme, 1 noch offen". No alerts = no
   message. Alerts still `held` by the notification delay (ended within it, or within it at the end) are left out.
-  Alerts held without digest are sent as "Weiterhin …" when the quiet time ends.
+  Without digest, held alerts are sent as "Weiterhin …" and held "Wieder OK" as such when the quiet time ends.
 - Charts (`internal/core/charts.go`, drawn as PNG by `internal/chart`): mails and Telegram (`telegram_files`) show
   the course of the metrics that broke their threshold – alert, reminder, escalation and "Wieder OK" (at most 3), the
   summary one per metric over the quiet time (at most 8, open and critical first) – with the limits and the alert
@@ -617,7 +651,10 @@ identifier or systemd unit, the unit also without `.service`; levels = syslog pr
 messages are picked by text since their priority is unreliable). `SYSLOG_IDENTIFIER` and `UNIT` are chosen by the
 sender, so `parseJournal` believes them only from the kernel and root (`_UID` 0); another process keeps its
 identifier only when it names the process itself (`_COMM`, also as the last part of `postfix/smtpd`), else its
-source is `_COMM` – a local user cannot raise SMART, crash or SSH alerts with `logger -t`. journalctl prints only the
+source is `_COMM`. The command name can be chosen too (a renamed binary), so the sources of the built-in rules
+(`eventrules.RootSource`: smartd, systemd, sshd, sshd-session – all run as root) count only from root: the query adds
+`_UID=0`, and another user's process gets the source "smartd (UID 1000)". A local user cannot raise SMART, crash or
+SSH alerts; crashes of `systemd --user` units do not count either. journalctl prints only the
 read fields (`--output-fields`), its output is capped at 32 MiB (other commands at 16 MiB):
 
 | ID | Name | Filter | Alarm |
@@ -652,6 +689,38 @@ read fields (`--output-fields`), its output is capped at 32 MiB (other commands 
   gerade gelesen" (unknown) until the first query of an agent finished – a missing check would end its open alert,
   which would open (and notify) again with the next result. Events log
   "Ereignisregel gespeichert/gelöscht/zurückgesetzt", "Ausnahme angelegt".
+
+## Collectors: what cannot be read
+
+What a partial poll means for the checks: see "Evaluation (core)". The collectors follow these rules:
+
+- A failure is a timeout, a broken connection, 5xx, 429 or an answer without the expected data. Lasting states are none:
+  403 (the user lacks a right: hint, fact or `…:perm` check), 404/501 (feature or version does not have it; Redfish also
+  405; Proxmox VE also 500 "not installed/initialized"). Reported as failures they would warn for ever.
+- Every failed area is named with the key prefixes of its checks, also those only missing as a consequence. A check
+  summing up several sources (`pve:backup`, `rf:power`, `rf:fans`, `rf:temps`, `unifi:console`, `m365:health`) keeps a problem
+  found in the readable ones, else it is unknown: "all fine" would end an alert.
+- A failed read is never cached: the last good data stays, the next poll tries once more. SMART (5 min, may wake disks) is
+  the exception.
+- Two objects with one name get different keys, the first keeps the plain one. Numbers must be finite.
+
+Prefixes: proxmox `pve:cluster`, `pve:ha`, `pve:ceph`, `pve:zfs:<node>:`, `pve:disk:<node>:`, `pve:repl:`, `pve:cert:<node>`,
+`pve:updates:<node>`, `pve:backup`, `pve:bak:<vmid>`; pbs `pbs:verify:<store>`, `pbs:group:<store>:`, `pbs:task:<type>:`; veeam
+`veeam:repo:`; m365 `m365:sku:`, `m365:app:`; redfish `rf:power`, `rf:fans`, `rf:temps`, `rf:ctrl:`, `rf:vol:`, `rf:drive:`
+(the latter two per storage when only its members fail); unifi `unifi:wan:`, `unifi:dev:`, `unifi:nvr`, `unifi:disk:`, `unifi:cam:`;
+opnsense every part (`opn:mem`, `opn:disk`, `opn:temp`, `updates`, `opn:gw:`, `opn:ipsec:`, `opn:wg:`, `opn:carp`, `opn:svc:`);
+snmp per table or group (`p.partial`, `p.optional`). NUT asks one server for everything: it fails as a whole.
+
+**Proxmox VE: what cannot be read.** An offline node: its ZFS, disk, certificate, update and replication checks are unread
+(it is not known that they are gone), `pve:backup` is unknown unless a readable node has a failure. Node status or snapshot
+list failed: `unreadable`, so load, swap, IO delay and `snapshot.age` keep their last values. `pve:bak:<vmid>` is unknown when a
+storage that cannot be read held the newest backup or was never read (one that is not shared only counts for the guests of
+its node) – an older backup elsewhere would raise a false alarm – and until the list of guests without a job was read once.
+
+**SNMP.** `partial`: a request of the standard MIBs of the profile failed. `optional`: a vendor MIB – only no answer (timeout,
+refused) or a table that is too large counts, other errors mean that the MIB is missing. An empty vendor MIB counts when the
+device answered it before (the agent restarts). A profile guessed after a failed request and without an earlier reliable one makes
+the first two polls partial (prefix `snmp:`), then the guess counts: some devices never answer for a missing MIB.
 
 ## SNMP profiles
 
@@ -700,8 +769,8 @@ username, password, fingerprint}`; the password is never sent to
 the UI, `has_password`). REST API of version 12+: `POST /api/oauth2/token` (password grant, form) with header
 `x-api-version: 1.1-rev0`, the bearer token is kept per device and renewed when expired or rejected once; then
 `GET /api/v1/serverInfo`, `/api/v1/jobs/states?limit=1000` and
-`/api/v1/backupInfrastructure/repositories/states?limit=1000` (a failing repository list only leaves the
-repositories out). TLS: pinned SHA-256 fingerprint of the leaf certificate, else system CAs. Login or connection
+`/api/v1/backupInfrastructure/repositories/states?limit=1000` (failing: the repositories are unread; 403/404: fact
+"Hinweis" of `veeam:server`, also when a list was cut). TLS: pinned SHA-256 fingerprint of the leaf certificate, else system CAs. Login or connection
 errors make reach crit with a German message (wrong password, missing role "Restore Operator", certificate, port
 9419 blocked). Changing or deleting the device drops the cached client.
 
@@ -712,8 +781,9 @@ Device type `pbs` – like Veeam a backup server (`model.BackupServer`): managed
 (`PBSConfig {port (8007), token_id, secret, fingerprint}`; the secret is never sent to the UI, `has_secret`).
 Header `Authorization: PBSAPIToken=<token_id>:<secret>`, base `https://host:port/api2/json`, answers `{"data": …}`.
 Calls: `GET /version`, `/status/datastore-usage`, per datastore `/admin/datastore/{store}/namespace` (≤ 20) and
-`/admin/datastore/{store}/snapshots?ns=` (cached 30 min per device; a datastore whose snapshots cannot be read only
-loses its verify and group checks), `/nodes/localhost/tasks?since=<7 days>&limit=2000`. The token needs the role
+`/admin/datastore/{store}/snapshots?ns=` (cached 30 min per datastore; one whose snapshots cannot be read only
+loses its verify and group checks), `/nodes/localhost/tasks?since=<7 days>&typefilter=<type>&limit=1000` per task type (backups
+and restores would crowd the jobs out of one common list). Cut lists: fact "Hinweis" of `pbs:ds:<store>` / `pbs:server`. The token needs the role
 Audit on `/` (user and token, privilege separation). TLS: pinned SHA-256 fingerprint (colons allowed), else system
 CAs. Version or datastore list failing = reach crit with a German message (401 token rejected, 403 role missing,
 certificate, port 8007). Changing or deleting the device drops the cached client and snapshots.
@@ -727,7 +797,8 @@ percentage points (consecutive ones are one cleanup): none – the last 14 days;
 the points after it within the 14 days; at least 24 points spanning 2 days, least squares slope with every day
 weighted alike (removable datastores report some days hourly, some once). Two or more (regular cleanups: garbage
 collection, prune, rotation – a sawtooth whose rising edges are no growth) – the slope of the line through the
-levels just before each cleanup. In points per day; below 0.05 = no forecast. The rates are kept in `Core.growth` (memory only, guarded by `mu`). `evaluate` calls `withForecast`
+levels just before each cleanup, from three cleanups over seven days on (`forecastPeaks`, `forecastPeakSpan`; before
+that no forecast: two temporary files within hours look like steep growth). In points per day; below 0.05 = no forecast. The rates are kept in `Core.growth` (memory only, guarded by `mu`). `evaluate` calls `withForecast`
 first: for every fill level metric with a rate, `forecast.days` = (100 − current value) / rate (≤ 365, rounded to
 0.1, same instance, unit d) is added to the check status (not stored as samples) with the facts "Voll voraussichtlich"
 (date) and "Zuwachs" ("1,2 % pro Tag"; prefixed with the instance when a check has several fill levels). PBS
@@ -758,9 +829,10 @@ Current state per service (members in maintenance or without status are left out
 "Teilweise gestört", all down = crit "Störung". `all`: device state crit = "Störung", warn = "Eingeschränkt".
 Otherwise "Wartungsarbeiten" (any member in maintenance, with `until`), "Betriebsbereit" or "Keine aktuellen
 Daten". `since` = earliest start of the problem. History from the alerts in the bars of the page's range (`statusRanges`): 1h = 30 × 2 min, 24h = 48 × 30 min, 30d = 30 local days; the last bar is the running one. A unit fails during `reach` alerts of its
-member and crit alerts of its check (whole devices: crit alerts with `all` or without a reach check; separate checks
-left out); warn alerts are limitations with `all`. Of an alert only its critical time counts as critical, the rest as a warning (`alertSpans`). `outage`: all units failing at once (`intersectAll`) is a
-disruption, the rest of their failures a limitation; `all`: any failing unit is a disruption. Bars before the oldest
+member and crit alerts of its check (whole devices: crit alerts with `all` or without a reach check; checks
+that are not the device's own, `model.OwnCheck`, left out: the jobs of a backup server count); warn alerts are limitations with `all`. Of an alert only its critical time counts as critical, the rest as a warning (`alertSpans`). `outage`: all units failing at once (`intersectAll`) is a
+disruption, the rest of their failures a limitation – for this a unit also counts as failing before its device was created, so a
+device added later does not soften earlier outages; `all`: any failing unit is a disruption. Bars before the oldest
 member's creation are `none`. Availability = covered time without disruption. Public
 maintenance: enabled windows with `public: true` that run or start within 14 days, with the services they affect.
 Overall: crit (all services crit = "Größere Störung") > warn > maint > ok; unknown only when nothing else is known.
@@ -805,7 +877,9 @@ the UI (`has_password`). Login `POST /api/auth/login {username, password}` sets 
 per device and logged in again once on a 401 (login errors: 401/403/400 rejected, MFA in the body, 404 = no UniFi OS,
 429 = locked). Reads `GET /proxy/network/api/self/sites`, per site `s/{site}/stat/device`, `stat/health`,
 `stat/sysinfo`, and `GET /proxy/protect/api/bootstrap` (404/502/503 = no Protect; 401/403 = check `unifi:protect`).
-Sites 404/502/503 = a console without Network. TLS: pinned SHA-256 fingerprint, else system CAs. Network scan: HTTPS
+Sites 404/502/503 = a console without Network. 502/503 of an application that answered before (or of Network with a
+configured site) is a failure, the application restarts; this is forgotten when the server restarts. The connection test logs out
+again (`POST /api/auth/logout` with X-CSRF-Token), so do deleting and changing a device. TLS: pinned SHA-256 fingerprint, else system CAs. Network scan: HTTPS
 with a UniFi title = suggestion `unifi`. Status page template `video`: devices with `unifi:cam:*` checks, groups
 "Kameras" and "UniFi Protect", mode outage.
 
@@ -814,7 +888,7 @@ with a UniFi title = suggestion `unifi`. Status page template `video`: devices w
 Device type `opnsense` – `OPNsenseConfig {port (443), key, secret, fingerprint}`; the secret is never sent to the UI
 (`has_secret`). HTTP basic auth (key as user, secret as password), GET only (POST on firmware/status would run a
 probe). `system_information` must answer (401 = key rejected, 403 = error naming the privilege); every other part is
-optional: 404 = not installed/older version (skipped), 403 = listed in `opn:perm`. TLS: pinned SHA-256 fingerprint,
+optional: 404 = not installed/older version (skipped), 403 = listed in `opn:perm`, anything else = unread. TLS: pinned SHA-256 fingerprint,
 else system CAs. Network scan: HTTPS title or sysDescr "OPNsense" = suggestion `opnsense` (kind `firewall`; Sophos
 and Securepoint are suggested as SNMP devices).
 
@@ -827,7 +901,8 @@ it); AADSTS codes become German messages (90002 tenant, 700016 app, 7000215 inva
 Reads Graph v1.0 every poll: `/organization`, `/admin/serviceAnnouncement/healthOverviews` and
 `issues?$filter=isResolved eq false`; every 30 minutes: `/domains`, `/subscribedSkus`, `/directory/subscriptions`,
 `/applications?$select=appId,displayName,passwordCredentials,keyCredentials` (all pages via `@odata.nextLink`, only
-on the Graph host). `/organization` failing = reach crit (403: "Organization.Read.All" missing); other areas with 403
+on the Graph host; of more than 300 apps those expiring first are kept). Redirects only to the same origin: the token
+request carries the client secret. `/organization` failing = reach crit (403: "Organization.Read.All" missing); other areas with 403
 are listed in `m365:perm`. `Collector.LoginURL`/`GraphURL` default to the global cloud; the demo points them at
 `fakegraph`.
 
@@ -836,7 +911,7 @@ are listed in `m365:perm`. `Collector.LoginURL`/`GraphURL` default to the global
 Device type `redfish` – an ordinary device (device list, state, inventory). `RedfishConfig {port (443), username,
 password, fingerprint}`; the password is never sent to the UI (`has_password`). HTTP Basic auth on every request
 (no session), `Accept: application/json`, `OData-Version: 4.0`; links are followed by `@odata.id`, collections
-capped at 64 members. Reads `/redfish/v1/` → first member of Systems, every Chassis with Thermal/Power (merged),
+capped at 64 members (pages via `Members@odata.nextLink`, a cut one shows a fact "Hinweis"). Reads `/redfish/v1/` → first member of Systems, every Chassis with Thermal/Power (merged),
 first Manager (Model + FirmwareVersion), and `Systems/{id}/Storage` → storages → Volumes and Drives (cached 5 min per
 device). Status mapping: State Absent = left out; Health OK/Warning/Critical = ok/warn/crit; no health with State
 Enabled = ok, other states unknown. TLS: pinned SHA-256 fingerprint, else system CAs. Root or system not readable =
@@ -845,7 +920,8 @@ reach crit with a German message (401 login rejected, 403 role, certificate, tim
 ## NUT (Network UPS Tools)
 
 Device type `nut` (`model.NUTConfig{port, ups, username, password}`; port default 3493): `internal/collect/nut`
-connects to upsd at `Device.Host`, optionally logs in (USERNAME/PASSWORD), runs `LIST UPS` and `LIST VAR <ups>`
+connects to upsd at `Device.Host`, optionally logs in (USERNAME/PASSWORD, in plain text: no STARTTLS, `NUTConfig` has no
+fingerprint to check the self-signed certificate of upsd against), runs `LIST UPS` and `LIST VAR <ups>`
 (one connection per poll, deadline = poll timeout, max 10 s). Empty `ups` = every UPS the server lists; when
 several UPS are polled by one device every UPS metric gets instance `<ups>` (temp `<ups>/USV`, `<ups>/Batterie`).
 Errors (unreachable, refused, timeout, login or listing refused, no UPS on the server) make the poll fail
@@ -881,6 +957,7 @@ run automatically on start), plus:
   metrics name broken thresholds –, set by `Alert.NoteCritCause`; older alerts from their stored metrics).
   `severity`/`message` are the current state, of an ended alert the last one; `crit_*` keep from when to when and with
   which message it was critical (`Alert.SetState`, `Worst`, `CritSpan`), because a critical alert often ends as a warning
+  `progress` (migration 14): JSON of `model.AlertProgress`, what was notified about the alert to whom
 - `statuses(device_id PK, data TEXT)` – persisted DeviceStatus JSON
 - `api_tokens(id PK, name, token_hash UNIQUE, prefix, created, last_used)`
 - `agent_tokens(device_id PK, token_hash UNIQUE, created)`
@@ -895,6 +972,10 @@ run automatically on start), plus:
   0 = never), at the latest after 400 days (`expires_at`, like the cookie). `store.SessionLimits.valid` is the one
   condition for checking, renewing and pruning, so a session that has ended is never renewed; saving other limits
   first removes what has ended under the old ones.
+
+Before a migration the store writes a copy of the database to `pk95monitoring.db.bak` (`VACUUM INTO`, mode 0600, the last
+one is replaced): an older version does not know the new schema. A database of a newer version only logs a warning,
+refusing it would break the way back of the update helper.
 
 Query picks the source by range: ≤ 48 h raw, ≤ 35 d 5-min rollups, else hourly, and buckets
 into the requested step (avg/min/max per bucket).
@@ -969,12 +1050,16 @@ Authenticated:
   green "Quittiert" pill, what it was (Offline/Kritisch/Warnung) and who acknowledged.
 - `DeviceRow` = `{id, name, type, host, group, enabled, no_alerts, maintenance_until, state, message, since, last_poll, os, platform, agent_version, checks:{ok,warn,crit,unknown}, cpu, mem, disk, parent_id?, parent_name?, attached, attached_types?}` (cpu/mem/disk: latest % or null; disk = max disk.usage; a parent without own values shows the highest of its agents; `attached` = number of attached agents, `attached_types` their device types)
 - `GET /api/devices` → `{devices:[DeviceRow], groups:[string]}` (overview and list: top-level devices only, see "Attached agents")
+- `POST /api/folders/rename {from, to}` → `{devices, rules, windows, pages, boards}` (numbers of what changed) renames a
+  folder with its subfolders in devices, notification rules, maintenance windows, status pages and dashboards (onto an
+  existing one: both become one); 422 on `group`, 404 for an unknown folder
+- `Device.rev` counts the changes: `PUT` with another `rev` than the stored one → 409; 0 or missing = no check
 - `POST /api/devices` (Device) → Device; `PUT /api/devices/{id}` → Device; `DELETE /api/devices/{id}` → `{ok}`
   (`rules: [{match, mode}]` round-trips, never `null`)
 - `POST /api/devices/group {ids:[id], group}` → `{changed}` moves devices into a folder (`""` = no folder) without
   a poll (422 on `group` when too long; unknown ids are skipped; event "Ordner geändert"). Folders are the device `group`:
   `/` separates levels ("Server/Standort Nord"), `core.NormalizeGroup` trims the parts and drops empty ones, at
-  most 60 characters. Renaming a folder in the UI moves every device of it and its subfolders.
+  most 60 characters. Renaming a folder in the UI uses `POST /api/folders/rename`.
 - `GET /api/devices/{id}` → `{device: Device (redacted), status: DeviceStatus, alerts:[every open Alert + the last 20, newest first; with the attached devices' alerts]}` plus, for a
   non-agent device, `attached: [{device, status}]` (sorted by node, name; `[]` when none); for an attached agent
   `parent: {id, name, type}`; for an unattached agent `suggest: [{id, name, type, node}]`
@@ -1187,7 +1272,7 @@ External API (`Authorization: Bearer <api token>`, read-only):
 Rate limit 60 requests per minute and client (429 with `Retry-After: 60`); 401 with `WWW-Authenticate: Bearer` without or with a wrong token. Tokens start with `pk95_`.
 
 Central push (settings.central): every `interval` minutes `POST <url>` with Summary JSON and
-`Authorization: Bearer <token>`; failures become a warning event (once, not every time).
+`Authorization: Bearer <token>`; failures become a warning event (once, not every time; without the URL, whose query may hold a secret).
 
 ## Agent
 
@@ -1208,7 +1293,8 @@ Central push (settings.central): every `interval` minutes `POST <url>` with Summ
 - System logs (`internal/eventrules`, `agent/eventlog_windows.go`, `agent/eventlog_linux.go`): every reply carries
   the effective `event_rules` (of the agent's OS) and the `event_ignore` exceptions (Windows and Linux agents;
   empty lists otherwise). Linux (systemd hosts only): one `journalctl -o json --no-pager -r -n <max>
-  --since=@<unix> …` per rule – `-k` for kernel rules, `-p 0..<lowest wanted>`, and without patterns the sources as
+  --since=@<unix> …` per rule – `_TRANSPORT=kernel` for kernel rules (not `-k`: it implies the current boot and hides
+  the errors before a crash), `-p 0..<lowest wanted>`, and without patterns the sources as
   `SYSLOG_IDENTIFIER=` / `_SYSTEMD_UNIT=` matches joined by `+`; text filters add `--grep=<alternatives>
   --case-sensitive=false` (journalctl without pattern support is asked again without it; exit 1 without output =
   no entries). `agent.parseJournal` reads the JSON lines (`_TRANSPORT=kernel` → log kernel; source =
@@ -1235,16 +1321,31 @@ Central push (settings.central): every `interval` minutes `POST <url>` with Summ
   (root/Administrator) registers (with `--device`: attached to that device, see "Attached agents"), writes the config, copies itself to `/usr/local/bin/pk95agent` or
   `C:\Program Files\PK95Agent\pk95agent.exe`, installs and starts the service (systemd / Windows
   SCM via kardianos/service; re-install replaces an existing service). `uninstall` removes service,
-  config and buffer (Linux also the binary). `run` = service mode (also usable in the foreground).
+  config and buffer (Linux also the binary). When an installation fails after the old service was stopped, that
+  service is set up again and started (`replaceService`; `install.ps1` also puts the old exe back). `run` = service mode (also usable in the foreground).
   `once` prints one report as JSON (debug, works without registration). `version`.
 - TLS: pin the server certificate by SHA-256 fingerprint of the leaf (hex, colons optional) when
   given; otherwise system CAs (or `--insecure`). `http://` servers are accepted with a warning.
 - Every interval collect `[]model.Check` (see check keys), POST report. On failure keep reports in
-  a ring buffer (max 1440, `buffer.jsonl` next to the config) and send them oldest first later with
-  `buffered: true`.
+  a ring buffer (max 1440 reports and 32 MiB, oldest dropped first, `buffer.jsonl` next to the config) and send them
+  oldest first later with `buffered: true`. Only a refusal of the content drops a report: 413, or 400/422 with the
+  server's `{"error"}` body. Everything else (404 of a proxy without its backend, 403, 5xx …) keeps it; 401 slows
+  the agent down to 10 minutes.
+- Failed probes (`agent/cache.go`, `agent/lastchecks.go`): slow probes run in the background; after an error the last
+  good result counts for 3 refresh periods (Docker: not at all), then the error. A missing check would close its
+  alert, so the last known checks are then reported unknown without values, SMART disks `unreadable`. The same for the
+  parts a working probe could not read (databases and jobs of a SQL Server instance without login, replication
+  partners). An agent restarted during the failure does not know them and reports only the error.
+- Windows: the probes for Hyper-V, AD, SQL Server, antivirus and disks start together, at most 3 PowerShells at a
+  time (all probes share the slots; the timeout starts with the slot). `powershell.exe` and `w32tm.exe` are called by
+  their full path in the system directory.
+- `disk:<mount>`: read-only mounts are left out, except those seen writable before or writable in `/etc/fstab`: they
+  are reported with "Schreibgeschützt eingehängt" (warn) – the kernel remounts a file system this way after an error.
+- Files are written to a temp file, synced and renamed (config, buffer, binary). Commands the agent runs may keep
+  their output open for at most 5 s after they ended (`runCapped`).
 - Self-update when `AgentReply.Update` is set (setting `agent.auto_update`, default on): download,
   verify SHA-256, replace binary, restart. Only over authenticated HTTPS (`Client.Authenticated`: CA or
-  fingerprint, not `http://` or `--insecure`), only from the server's own origin (absolute URLs elsewhere refused,
+  fingerprint, not `http://` or `--insecure`), never to an older version (a development build has no order), only from the server's own origin (absolute URLs elsewhere refused,
   redirects only same-origin, at most 5).
 - One-liners (`agentdist.Commands`, shown on the Agents page; a missing binary = empty command):
   - Linux: `{ printf "PK95_KEY='%s'\n" '<key>'; curl -fsSL [-k --pinnedpubkey 'sha256//<SPKI>'] '<url>/agent/install.sh'; } | $(command -v sudo) bash -s -- [--fingerprint <hex>] --sha256-amd64 <hex> --sha256-arm64 <hex>`
@@ -1409,7 +1510,9 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   `pve:vm:`, `pve:ct:`, `hv:vm:`, `docker:ct:`, `unifi:dev:`) are rows of their own (`guest` = check key, `host` = device name,
   `id` = device; those the device has now and those with alerts): the critical time of a business-critical guest
   by itself is its outage, the host row leaves guests out. Rows least available first, totals weighted by covered
-  time. Maintenance raises no alerts and counts as available. Business-critical
+  time. A problem that begins during a maintenance raises no alert and counts as available; an alert open when it starts keeps
+  counting. Devices that are disabled now or have `no_alerts` are left out with their guests, for the whole period
+  (nothing says whether they were available); `left_out` counts them. Business-critical
   (`model.Device.Critical`): nothing of a test system (`Device.Test`, "Testsystem" in the device form and in the
   report details, which also toggle a guest's `Impact`), else `Device.Impact` (`[{match, impact}]`, match like a check rule, impact `high` or `low`;
   validation `impact.N.match` / `impact.N.impact`, ≤ 200), else by kind (`DefaultCritical`): reach, interfaces,
@@ -1419,13 +1522,14 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   adds `critical_default` (check key → bool) for the setting on the check page. Periods: 7 days, 30 days, this month, last month, custom days (`?p=…&from=&to=`).
   "Drucken / PDF" prints a clean report (print CSS: no navigation, details of every device with problems).
 - Monthly report (`core/report_mail.go`, settings `report: {enabled, mail_to}`): from the 1st of a month at 06:00
-  local time (checked hourly) the report of the previous month is mailed once (setting `report.last` = "YYYY-MM")
+  local time (checked hourly) the report of the previous month is mailed once (setting `report.last` = "YYYY-MM"; in the background, never two at a time)
   with the SMTP settings of the notifications – also when mail notifications are off – to `report.mail_to` (empty
   = `notify.mail_to`): facts (period, availability, devices, outages, impairments, notes), the devices with outages,
   impairments or notes,
   a CSV of all devices (semicolons, decimal commas, BOM). `GET /api/report/mail?month=YYYY-MM` shows the mail as a
-  page (default last month), `POST /api/report/send {month?}` sends it now (502 with the SMTP error). Events
-  "Monatsbericht verschickt" / "Monatsbericht nicht verschickt". Saving `enabled` needs SMTP host, sender and a
+  page (default last month), `POST /api/report/send {month?}` sends it now (502 with the SMTP error; only
+  the previous month sets `report.last`). Recipients the server refuses do not stop the mail (`notify.Rejected`, counts as
+  sent). Events "Monatsbericht verschickt" / "Monatsbericht nicht verschickt" / "Monatsbericht nicht an alle verschickt". Saving `enabled` needs SMTP host, sender and a
   recipient.
 - Page `/screen` (`screenPage`): no menu, no session. Lays the dashboard out in its usual size on a page as wide as the shape
   of the screen asks for (at least 960 px) and scales it to fit; one that would need more than 2200 px is laid out on
@@ -1486,7 +1590,8 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   devices, "Ohne Ordner" last (only when folders exist); a folder row shows its device count and the crit/warn
   and unknown counts of everything below, toggles open/closed (closed folders in `pk95mon-folders-closed`; a search or a
   state/type filter opens all, the filtered folder and its parents stay open), selects all its devices and has a
-  rename button. "Liste" is the flat list with the folder under the name. Checkboxes feed the sticky bar
+  rename button (dialog: `/` moves it, an existing folder is merged, the toast names the rules, maintenance windows,
+  status pages and dashboards changed along). "Liste" is the flat list with the folder under the name. Checkboxes feed the sticky bar
   "In Ordner verschieben …" (suggests existing folders). The folder filter matches a folder and its subfolders.
 - Page `/thresholds` "Schwellwerte" (nav "Einrichtung", after Netzwerk-Scan): panel "Benachrichtigung"
   (`general.notify_delay_min`, `general.renotify_hours`), "Alle Geräte" (the global thresholds editor and the

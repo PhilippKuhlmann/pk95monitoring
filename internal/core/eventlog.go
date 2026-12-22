@@ -309,6 +309,7 @@ func (c *Core) AddEventIgnore(deviceID string, ig model.EventIgnore) (EventIgnor
 	}
 	d = d.Clone()
 	d.Agent.EventIgnore = append(d.Agent.EventIgnore, ig)
+	d.Rev++
 	if err := c.St.Put(KindDevice, d.ID, d); err != nil {
 		c.mu.Unlock()
 		return EventIgnoreView{}, nil, err
@@ -342,6 +343,7 @@ func (c *Core) DeleteEventIgnore(deviceID, id string) error {
 	}
 	d = d.Clone()
 	d.Agent.EventIgnore = drop(d.Agent.EventIgnore)
+	d.Rev++
 	if err := c.St.Put(KindDevice, d.ID, d); err != nil {
 		return err
 	}

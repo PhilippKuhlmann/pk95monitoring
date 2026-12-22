@@ -13,7 +13,7 @@ import (
 
 // ---- alerts ----
 
-const alertCols = "id, device_id, device_name, check_key, check_name, severity, message, started, ended, acked_by, acked_at, ack_until, ack_note, held, crit_from, crit_to, crit_message, metrics, counters, crit_threshold"
+const alertCols = "id, device_id, device_name, check_key, check_name, severity, message, started, ended, acked_by, acked_at, ack_until, ack_note, held, crit_from, crit_to, crit_message, metrics, counters, crit_threshold, progress"
 
 // OpenAlert stores a new active alert (Started 0 = now) and returns its id.
 func (s *Store) OpenAlert(a model.Alert) (int64, error) {
@@ -69,6 +69,15 @@ func (s *Store) SetAlertCounters(id int64, counters map[string]float64) error {
 	return affected(s.db.Exec("UPDATE alerts SET counters = ? WHERE id = ?", string(b), id))
 }
 
+// SetAlertProgress stores what was notified about an alert.
+func (s *Store) SetAlertProgress(id int64, p model.AlertProgress) error {
+	b, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	return affected(s.db.Exec("UPDATE alerts SET progress = ? WHERE id = ?", string(b), id))
+}
+
 // ReleaseAlert marks the notification of a held alert as due (sent or no longer needed).
 func (s *Store) ReleaseAlert(id int64) error {
 	return affected(s.db.Exec("UPDATE alerts SET held = 0 WHERE id = ?", id))
@@ -106,9 +115,9 @@ func (s *Store) queryAlerts(ctx context.Context, q string, args ...any) ([]model
 	out := []model.Alert{}
 	for rows.Next() {
 		var a model.Alert
-		var metrics, counters string
+		var metrics, counters, progress string
 		if err := rows.Scan(&a.ID, &a.DeviceID, &a.DeviceName, &a.CheckKey, &a.CheckName, &a.Severity, &a.Message,
-			&a.Started, &a.Ended, &a.AckedBy, &a.AckedAt, &a.AckUntil, &a.AckNote, &a.Held, &a.CritFrom, &a.CritTo, &a.CritMessage, &metrics, &counters, &a.CritThreshold); err != nil {
+			&a.Started, &a.Ended, &a.AckedBy, &a.AckedAt, &a.AckUntil, &a.AckNote, &a.Held, &a.CritFrom, &a.CritTo, &a.CritMessage, &metrics, &counters, &a.CritThreshold, &progress); err != nil {
 			return nil, err
 		}
 		if metrics != "" {
@@ -118,6 +127,11 @@ func (s *Store) queryAlerts(ctx context.Context, q string, args ...any) ([]model
 		}
 		if counters != "" {
 			if err := json.Unmarshal([]byte(counters), &a.Counters); err != nil {
+				return nil, fmt.Errorf("alert %d: %w", a.ID, err)
+			}
+		}
+		if progress != "" {
+			if err := json.Unmarshal([]byte(progress), &a.Progress); err != nil {
 				return nil, fmt.Errorf("alert %d: %w", a.ID, err)
 			}
 		}

@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/smart"
@@ -13,12 +12,12 @@ import (
 // Windows every 30 minutes (smart.WindowsScript; no smartmontools needed). Virtual machines
 // and logical drives of a RAID controller report nothing.
 func (c *Collector) smartChecks(ctx context.Context) []model.Check {
-	if c.plat.smart == nil {
-		c.plat.smart = newPeriodic(30*time.Minute, 5*time.Minute, 5*time.Minute, c.plat.querySMART)
-	}
 	wctx, cancel := context.WithTimeout(ctx, smartWait)
 	defer cancel()
-	known, _, _ := firstResult(wctx, c.plat.smart)
+	known, err, _ := firstResult(wctx, c.plat.smart)
+	if err != nil {
+		known = unreadDisks(known)
+	}
 	return diskHealthChecks(known)
 }
 

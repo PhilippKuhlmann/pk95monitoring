@@ -2,6 +2,7 @@ package proxmox
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"slices"
 	"strconv"
@@ -44,29 +45,36 @@ func (c *client) snapshots(ctx context.Context, node, kind, vmid string) ([]snap
 }
 
 // guestSnapshots returns the snapshots of a guest, read every snapTTL and at most
-// maxSnapReads lists per poll (reads counts them). ok is false while the list is unknown
-// (not read yet, no permission VM.Audit).
-func (c *Collector) guestSnapshots(ctx context.Context, cl *client, devID string, g resource, now time.Time, reads *int) ([]snapshotInfo, bool) {
+// maxSnapReads lists per poll (reads counts them). The error tells why the list is unknown.
+func (c *Collector) guestSnapshots(ctx context.Context, cl *client, devID string, g resource, now time.Time, reads *int) ([]snapshotInfo, error) {
 	key := g.Type + "/" + g.vmid()
 	c.mu.Lock()
 	e, ok := c.dev(devID).snaps[key]
 	c.mu.Unlock()
 	if ok && now.Sub(e.at) < snapTTL {
-		return e.list, true
+		return e.list, nil
 	}
 	if *reads >= maxSnapReads {
-		return e.list, ok // keep the older list until it is read again
+		if ok {
+			return e.list, nil // keep the older list until it is read again
+		}
+		return nil, errNotRead
 	}
 	*reads++
 	list, err := cl.snapshots(ctx, g.Node, g.Type, g.vmid())
 	if err != nil {
-		return e.list, ok
+		if ok {
+			return e.list, nil
+		}
+		return nil, err
 	}
 	c.mu.Lock()
 	c.dev(devID).snaps[key] = snapEntry{list: list, at: now}
 	c.mu.Unlock()
-	return list, true
+	return list, nil
 }
+
+var errNotRead = errors.New("noch nicht gelesen")
 
 // addSnapshots adds the age of the oldest snapshot (snapshot.age, days) and the facts
 // "Snapshots" and "Ältester Snapshot" to a guest check. Snapshots are no backup: while one

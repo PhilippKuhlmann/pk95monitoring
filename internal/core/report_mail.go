@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ import (
 const (
 	keyReportLast = "report.last" // month of the last report sent ("2026-10")
 	reportHour    = 6             // local hour from which the report of the 1st goes out
+	reportTimeout = 5 * time.Minute
 )
 
 // ReportSettings configure the monthly report.
@@ -66,7 +68,7 @@ func validateReport(s *Settings, errs map[string]string) {
 	r := &s.Report
 	r.MailTo = strings.TrimSpace(r.MailTo)
 	for _, a := range notify.Recipients(r.MailTo) {
-		if !strings.Contains(a, "@") || strings.ContainsAny(a, " <>\r\n") {
+		if !notify.ValidAddress(a) {
 			errs["report.mail_to"] = "Ungültige Adresse: " + a
 			break
 		}
@@ -119,6 +121,9 @@ func (c *Core) ReportMessage(ctx context.Context, month time.Time) (notify.Messa
 		{Label: "Beeinträchtigungen", Value: fmt.Sprintf("%d (zusammen %s)", rep.Impairments, durText(rep.Impaired))},
 		{Label: "Hinweise", Value: strconv.Itoa(rep.Notes) + " (Warnungen, nicht betriebskritische Checks – ohne Einfluss)"},
 	}
+	if rep.LeftOut > 0 {
+		d.Facts = append(d.Facts, notify.Fact{Label: "Nicht enthalten", Value: fmt.Sprintf("%d %s (deaktiviert oder „Keine Alarme“)", rep.LeftOut, plural1(rep.LeftOut, "Gerät", "Geräte"))})
+	}
 	quiet := 0
 	for _, dv := range devs {
 		if dv.Outages == 0 && dv.Alerts == 0 {
@@ -164,7 +169,7 @@ func (c *Core) ReportMessage(ctx context.Context, month time.Time) (notify.Messa
 	if quiet > 0 && len(d.Rows) > 0 {
 		body += fmt.Sprintf(" %d %s ohne Ausfall und ohne Alarm.", quiet, plural1(quiet, "weiteres Gerät lief", "weitere Geräte liefen"))
 	}
-	d.Note = "Verfügbarkeit: erreichbar und kein betriebskritischer Check kritisch. Warnungen und nicht betriebskritische Checks sind Hinweise ohne Einfluss. Die vollständige Liste aller Geräte hängt als CSV-Datei an."
+	d.Note = "Verfügbarkeit: erreichbar und kein betriebskritischer Check kritisch. Warnungen und nicht betriebskritische Checks sind Hinweise ohne Einfluss. Die vollständige Liste hängt als CSV-Datei an."
 	m := c.message("info", "Monatsbericht", "Verfügbarkeitsbericht "+MonthLabel(month), body, d)
 	m.Attachments = []notify.Attachment{{Name: "verfuegbarkeit-" + month.Format("2006-01") + ".csv", ContentType: "text/csv; charset=utf-8", Data: reportCSV(rep)}}
 	return m, nil
@@ -199,9 +204,20 @@ func reportCSV(rep Report) []byte {
 	return b.Bytes()
 }
 
-// SendReport mails the report of the month starting at month now (also the "Jetzt senden"
-// button) and remembers the month as sent.
+// SendReport mails the report of the month starting at month now ("Jetzt senden"). Only the
+// report of the previous month replaces the automatic one.
 func (c *Core) SendReport(ctx context.Context, month time.Time) error {
+	if !c.reportBusy.CompareAndSwap(false, true) {
+		return errors.New("Der Monatsbericht wird gerade verschickt.")
+	}
+	defer c.reportBusy.Store(false)
+	return c.sendReport(ctx, month)
+}
+
+// sendReport mails the report and remembers the month as sent. The caller holds c.reportBusy.
+func (c *Core) sendReport(ctx context.Context, month time.Time) error {
+	this, _ := monthBounds(c.Now().Local())
+	automatic := month.Format("2006-01") == this.AddDate(0, -1, 0).Format("2006-01")
 	s := c.Settings()
 	to := s.reportRecipients()
 	if s.Notify.SMTPHost == "" || s.Notify.MailFrom == "" || len(to) == 0 {
@@ -211,11 +227,18 @@ func (c *Core) SendReport(ctx context.Context, month time.Time) error {
 	if err != nil {
 		return err
 	}
-	if err := c.Mail(s.Notify, m, to); err != nil {
+	var rejected *notify.Rejected
+	if err := c.Mail(ctx, s.Notify, m, to); err != nil && !errors.As(err, &rejected) {
 		return err
 	}
-	if err := c.St.SetSetting(keyReportLast, month.Format("2006-01")); err != nil {
-		log.Printf("report: %v", err)
+	if automatic {
+		if err := c.St.SetSetting(keyReportLast, month.Format("2006-01")); err != nil {
+			log.Printf("report: %v", err)
+		}
+	}
+	if rejected != nil { // the others have it: sending it again would not help
+		to = slices.DeleteFunc(to, func(a string) bool { return slices.Contains(rejected.To, a) })
+		c.Event("warning", "Monatsbericht", "Monatsbericht nicht an alle verschickt", rejected.Error(), nil, false)
 	}
 	c.Event("info", "Monatsbericht", "Monatsbericht verschickt", fmt.Sprintf("Verfügbarkeitsbericht %s an %s.", MonthLabel(month), strings.Join(to, ", ")), nil, false)
 	return nil
@@ -235,11 +258,19 @@ func reportDue(now time.Time, last string) (time.Time, bool) {
 	return prev, true
 }
 
-// maybeMonthlyReport sends the report of the previous month once (called hourly).
+// maybeMonthlyReport sends the report of the previous month once (called hourly by the Run loop).
+// It is sent in the background, so a slow mail server does not hold up the monitoring; like a
+// notification it is tracked by c.notifyWG, on which a shutdown waits for a moment.
 func (c *Core) maybeMonthlyReport() {
-	if !c.Settings().Report.Enabled {
+	if !c.Settings().Report.Enabled || !c.reportBusy.CompareAndSwap(false, true) {
 		return
 	}
+	started := false
+	defer func() {
+		if !started {
+			c.reportBusy.Store(false)
+		}
+	}()
 	var last string
 	if err := c.St.GetSetting(keyReportLast, &last); err != nil {
 		log.Printf("report: %v", err)
@@ -249,12 +280,18 @@ func (c *Core) maybeMonthlyReport() {
 	if !due {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
-	defer cancel()
-	if err := c.SendReport(ctx, month); err != nil {
-		log.Printf("report: %v", err)
-		c.Event("warning", "Monatsbericht", "Monatsbericht nicht verschickt", err.Error(), nil, false)
-	}
+	started = true
+	c.notifyWG.Add(1)
+	go func() {
+		defer c.notifyWG.Done()
+		defer c.reportBusy.Store(false)
+		ctx, cancel := context.WithTimeout(context.Background(), reportTimeout)
+		defer cancel()
+		if err := c.sendReport(ctx, month); err != nil {
+			log.Printf("report: %v", err)
+			c.Event("warning", "Monatsbericht", "Monatsbericht nicht verschickt", err.Error(), nil, false)
+		}
+	}()
 }
 
 // pctText is "99,95 %" (never rounded up to 100 %).

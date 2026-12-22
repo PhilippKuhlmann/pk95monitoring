@@ -27,12 +27,19 @@ type updateCount struct {
 	Failed      int      `json:"failed"`
 }
 
-// parseAptUpgrade counts the "Inst " lines of "apt-get -s upgrade"; security updates come
-// from a "-security" suite (Debian) or a "Security" origin (Ubuntu, Debian-Security).
+// aptUpgradeArgs simulate an upgrade. With --with-new-pkgs (as "apt upgrade" does) updates that
+// need a new package count too: every kernel update is one.
+var aptUpgradeArgs = []string{"-s", "-o", "Debug::NoLocking=1", "--with-new-pkgs", "upgrade"}
+
+// parseAptUpgrade counts the "Inst name [old] (new origin [arch])" lines of "apt-get -s
+// upgrade". Lines without an old version are new packages an update pulls in: not updates
+// themselves. Security updates come from a "-security" suite (Debian) or a "Security" origin
+// (Ubuntu, Debian-Security).
 func parseAptUpgrade(out string) updateCount {
 	var c updateCount
 	for line := range strings.Lines(out) {
-		if !strings.HasPrefix(line, "Inst ") {
+		f := strings.Fields(line)
+		if len(f) < 3 || f[0] != "Inst" || !strings.HasPrefix(f[2], "[") {
 			continue
 		}
 		c.Pending++
@@ -103,7 +110,8 @@ func parseFailedUnits(out string) []string {
 }
 
 // parseIsActive maps the units passed to "systemctl is-active u1 u2 …" to the state printed
-// for each (one line per unit, in order). Missing lines become "unknown".
+// for each (one line per unit, in order). Units without a line are left out: systemctl did not
+// get that far (timeout, no connection to systemd), which says nothing about the unit.
 func parseIsActive(units []string, out string) map[string]string {
 	var states []string
 	for line := range strings.Lines(out) {
@@ -113,12 +121,37 @@ func parseIsActive(units []string, out string) map[string]string {
 	}
 	m := make(map[string]string, len(units))
 	for i, u := range units {
-		m[u] = "unknown"
 		if i < len(states) {
 			m[u] = states[i]
 		}
 	}
 	return m
+}
+
+// unitChecks builds the checks of the units passed to "systemctl is-active" from its output;
+// err is the error of the command (it also exits non-zero when a unit is not active).
+func unitChecks(units []string, out string, err error) []model.Check {
+	states := parseIsActive(units, out)
+	checks := make([]model.Check, 0, len(units))
+	for _, u := range units {
+		st, ok := states[u]
+		ch := model.Check{Key: "svc:" + u, Name: "Dienst " + u, Group: groupServices, Message: unitStateText(st)}
+		switch {
+		case !ok:
+			ch.State, ch.Message = model.StateUnknown, "Zustand nicht lesbar"
+			if err != nil {
+				ch.Message += " – systemctl: " + truncate(err.Error(), 200)
+			}
+		case st == "active":
+			ch.State = model.StateOK
+		case st == "activating" || st == "reloading":
+			ch.State = model.StateWarn
+		default:
+			ch.State = model.StateCrit
+		}
+		checks = append(checks, ch)
+	}
+	return checks
 }
 
 // unitInfo is a loaded service unit of "systemctl list-units".
@@ -258,6 +291,11 @@ func parseJournal(out string) []model.EventEntry {
 		}
 		if e.Source == "" {
 			e.Source = j.Comm
+		}
+		// The command name is the sender's choice too (a copied binary, prctl): the services
+		// the built-in rules listen to run as root, so nobody else can be them.
+		if !trusted && eventrules.RootSource(e.Source) {
+			e.Source += " (UID " + j.UID + ")"
 		}
 		if j.AboutUnit != "" && trusted {
 			e.Unit = j.AboutUnit

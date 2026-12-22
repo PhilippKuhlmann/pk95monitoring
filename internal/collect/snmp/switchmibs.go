@@ -169,7 +169,7 @@ func (p *poll) switchMIBs(ifs []iface, ifErr error) {
 	if ifErr == nil && !fresh(sc.lldpAt, p.now) {
 		base, nb, err := p.readLLDP(ifs)
 		switch {
-		case err != nil && isTimeout(err):
+		case unreachable(err):
 			p.partial("LLDP", err) // keep the old data, try again next poll
 		default:
 			sc.lldp, sc.basePort, sc.lldpAt = nb, base, p.now
@@ -249,7 +249,7 @@ func (ix ifIndexer) byName(s string, alias bool) string {
 func (p *poll) readLLDP(ifs []iface) (base map[string]string, nb map[string]neighbor, err error) {
 	base = map[string]string{}
 	bt, err := walkTable(p.s, oidDot1dBasePort, dot1dBasePortIfIndex)
-	if err != nil && isTimeout(err) {
+	if unreachable(err) {
 		return nil, nil, err
 	}
 	for _, r := range bt.rows {
@@ -267,7 +267,7 @@ func (p *poll) readLLDP(ifs []iface) (base map[string]string, nb map[string]neig
 		return base, nb, nil
 	}
 	loc, err := walkTable(p.s, oidLldpLocPortEntry, lldpLocPortID, lldpLocPortDesc)
-	if err != nil && isTimeout(err) {
+	if unreachable(err) {
 		return nil, nil, err
 	}
 	ix := newIfIndexer(ifs)
@@ -383,12 +383,12 @@ func isMACText(s string) bool {
 func (p *poll) readPoE(ifs []iface, base map[string]string, fpBase string) {
 	main, err := walkTable(p.s, oidPethMainPseEntry, pethMainPower, pethMainOper, pethMainConsumption)
 	if err != nil {
-		p.optional("PoE", err)
+		p.optional("PoE", err, "snmp:poe")
 		return
 	}
 	ports, err := walkTable(p.s, oidPethPsePortEntry, pethPortDetection, pethPortAdmin, pethPortClass)
 	if err != nil {
-		p.optional("PoE", err)
+		p.optional("PoE", err, "snmp:poe")
 		return
 	}
 	if len(main.rows) == 0 && len(ports.rows) == 0 {
@@ -400,7 +400,9 @@ func (p *poll) readPoE(ifs []iface, base map[string]string, fpBase string) {
 			fpBase = fpBase4413
 		}
 		vendor, err = walkTable(p.s, fpBase+fpPethPortEntry, fpPethOutputPower, fpPethFault)
-		p.optional("PoE", err)
+		if p.optional("PoE", err, "snmp:poe") {
+			return // without the faults of the ports it would look healthy
+		}
 	}
 
 	ix := newIfIndexer(ifs)

@@ -132,3 +132,10 @@ func TestVariants(t *testing.T) {
 		t.Errorf("error %+v", cs)
 	}
 }
+
+// TestScriptUsesFullPath: the script runs as LocalSystem and must not take w32tm from PATH.
+func TestScriptUsesFullPath(t *testing.T) {
+	if strings.Contains(Script, "& w32tm") || strings.Count(Script, "& $w32tm ") != 2 || !strings.Contains(Script, `$w32tm = "$env:SystemRoot\System32\w32tm.exe"`) {
+		t.Error("w32tm is not called by its full path")
+	}
+}

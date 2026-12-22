@@ -256,7 +256,7 @@ type Core struct {
 	// Notify delivers a notification (default notify.Send); tests replace it.
 	Notify func(ctx context.Context, s notify.Settings, m notify.Message) error
 	// Mail sends a mail to the given addresses (default notify.SendMail, the monthly report); tests replace it.
-	Mail func(s notify.Settings, m notify.Message, to []string) error
+	Mail func(ctx context.Context, s notify.Settings, m notify.Message, to []string) error
 	// Now is the clock (default time.Now); tests replace it before use.
 	Now func() time.Time
 	// Scanner runs a network scan (default netscan.Scan); the demo and tests replace it.
@@ -302,6 +302,11 @@ type Core struct {
 	nmu          sync.Mutex
 	notifyFail   map[string]NotifyFailure // by channel: the last message failed (guarded by nmu)
 	notifyWG     sync.WaitGroup
+	omu          sync.Mutex          // guards outbox; may be taken while holding mu
+	outbox       map[string]*outItem // messages not delivered yet (outbox.go)
+	dbFail       storeHealth         // whether the database can be written (storehealth.go)
+	unclosed     map[int64]int64     // ended alerts the database does not know as ended: ID → time (guarded by mu)
+	reportBusy   atomic.Bool         // the monthly report is being sent
 	centralFail  atomic.Bool
 	centralNext  time.Time   // next central push (Run goroutine only)
 	centralReset atomic.Bool // central settings changed: push at the next tick

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"pk95monitoring/internal/fake/fakehook"
 	"pk95monitoring/internal/model"
 )
 
@@ -21,11 +22,12 @@ import (
 const (
 	User     = "monitoring"
 	Password = "nur-anzeigen"
-	token    = "fake-unifi-token"
 )
 
 // Server is the fake console.
 type Server struct {
+	fakehook.Hook // tests break single requests with it
+
 	mu          sync.Mutex
 	srv         *httptest.Server
 	apOffline   bool // "AP Lager" lost its connection three hours ago
@@ -33,12 +35,13 @@ type Server struct {
 	diskHealthy bool
 	noProtect   bool
 	logins      int
+	sessions    map[string]bool // open sessions by token
 }
 
 // New starts the console: one access point and one camera are offline, one camera does not
 // record although it should; the disk is fine.
 func New() *Server {
-	s := &Server{apOffline: true, camOffline: true, diskHealthy: true}
+	s := &Server{apOffline: true, camOffline: true, diskHealthy: true, sessions: map[string]bool{}}
 	s.srv = httptest.NewTLSServer(http.HandlerFunc(s.handle))
 	return s
 }
@@ -80,7 +83,10 @@ func (s *Server) SetProtect(on bool) { s.mu.Lock(); s.noProtect = !on; s.mu.Unlo
 func (s *Server) Logins() int { s.mu.Lock(); defer s.mu.Unlock(); return s.logins }
 
 // Expire drops the session, as a console does after a restart.
-func (s *Server) Expire() { s.mu.Lock(); s.logins = -s.logins - 1000; s.mu.Unlock() }
+func (s *Server) Expire() { s.mu.Lock(); clear(s.sessions); s.mu.Unlock() }
+
+// Sessions returns how many sessions are open (logged in, not logged out).
+func (s *Server) Sessions() int { s.mu.Lock(); defer s.mu.Unlock(); return len(s.sessions) }
 
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -92,8 +98,11 @@ func data(v ...any) map[string]any {
 }
 
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
+	if s.Intercept(w, r) {
+		return
+	}
 	s.mu.Lock()
-	apOffline, camOffline, diskHealthy, noProtect, expired := s.apOffline, s.camOffline, s.diskHealthy, s.noProtect, s.logins < 0
+	apOffline, camOffline, diskHealthy, noProtect := s.apOffline, s.camOffline, s.diskHealthy, s.noProtect
 	s.mu.Unlock()
 	if r.URL.Path == "/api/auth/login" {
 		var in struct{ Username, Password string }
@@ -103,18 +112,34 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.mu.Lock()
-		if s.logins < 0 {
-			s.logins = -s.logins - 1000
-		}
 		s.logins++
+		token := "tok-" + strconv.Itoa(s.logins)
+		s.sessions[token] = true
 		s.mu.Unlock()
 		http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: token, Path: "/", HttpOnly: true, Secure: true})
-		w.Header().Set("X-CSRF-Token", "fake-csrf")
+		w.Header().Set("X-CSRF-Token", "csrf-"+token)
 		writeJSON(w, map[string]any{"username": User, "isOwner": false})
 		return
 	}
-	if ck, err := r.Cookie("TOKEN"); err != nil || ck.Value != token || expired {
+	token := ""
+	if ck, err := r.Cookie("TOKEN"); err == nil {
+		token = ck.Value
+	}
+	s.mu.Lock()
+	open := s.sessions[token]
+	s.mu.Unlock()
+	if !open {
 		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	if r.URL.Path == "/api/auth/logout" {
+		if r.Method != http.MethodPost || r.Header.Get("X-CSRF-Token") != "csrf-"+token {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		s.mu.Lock()
+		delete(s.sessions, token)
+		s.mu.Unlock()
 		return
 	}
 	now := time.Now()

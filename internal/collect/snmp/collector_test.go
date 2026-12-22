@@ -10,6 +10,7 @@ import (
 
 	"github.com/gosnmp/gosnmp"
 
+	"pk95monitoring/internal/collect/partialtest"
 	"pk95monitoring/internal/collect/snmp"
 	"pk95monitoring/internal/fake/fakesnmp"
 	"pk95monitoring/internal/model"
@@ -35,10 +36,14 @@ func device(host string, cfg model.SNMPConfig) model.Device {
 
 func collect(t *testing.T, c *snmp.Collector, d model.Device) map[string]model.Check {
 	t.Helper()
+	return collectPartial(t, c, d)
+}
+
+// collectPartial polls a device of which exactly the given areas cannot be read.
+func collectPartial(t *testing.T, c *snmp.Collector, d model.Device, prefixes ...string) map[string]model.Check {
+	t.Helper()
 	checks, err := c.Collect(context.Background(), d)
-	if err != nil {
-		t.Fatalf("Collect: %v", err)
-	}
+	partialtest.Want(t, err, prefixes...)
 	m := map[string]model.Check{}
 	for _, ck := range checks {
 		if _, dup := m[ck.Key]; dup {
@@ -555,7 +560,7 @@ func TestPartialFailure(t *testing.T) {
 		}
 		return flaky{Session: s, fail: "1.3.6.1.2.1.2.2"}, nil
 	}
-	m := collect(t, c, device("sw", model.SNMPConfig{Profile: "switch", Interfaces: []string{"Gi1/0/1"}}))
+	m := collectPartial(t, c, device("sw", model.SNMPConfig{Profile: "switch", Interfaces: []string{"Gi1/0/1"}}), "snmp:if:")
 	if ck := mustCheck(t, m, "snmp:system"); ck.State != model.StateUnknown || !strings.Contains(ck.Message, "Schnittstellen") {
 		t.Errorf("system: %+v", ck)
 	}

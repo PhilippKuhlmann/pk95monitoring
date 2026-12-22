@@ -1716,7 +1716,7 @@ body[data-role="viewer"] :is(.need-op, [data-poll], [data-vbr-poll], [data-ack],
   [data-maint], [data-maint-end], .sv-sel, [data-b-new], [data-b-edit], [data-b-tile]),
 body:not([data-role="admin"]) :is(.need-admin, .dt-sel, [data-move], [data-frename], [data-attach], [data-detach], [data-mode-key],
   [data-mode-group], [data-ck-mode], [data-ck-removable], [data-ck-impact], .rp-detail-act, [data-removable], [data-unhide], [data-unhide-group], [data-accept-all],
-  [data-remove-all], [data-bulk], [data-ev-ign], [data-rule-new], [data-rule-edit], [data-rule-del], [data-ign-new], [data-ign-del],
+  [data-remove], [data-remove-all], [data-bulk], [data-ev-ign], [data-rule-new], [data-rule-edit], [data-rule-del], [data-ign-new], [data-ign-del],
   [data-upd-set], [data-bs-add], [data-vbr-edit], [data-vbr-del]),
 body:not([data-role="admin"]) #page a.btn:is([href^="/settings"], [href^="/agents"], [href^="/thresholds"], [href^="/discover"],
   [href^="/statuspage"], [href$="#settings"]) { display: none !important; }

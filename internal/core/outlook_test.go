@@ -82,7 +82,7 @@ func TestNotifyFailures(t *testing.T) {
 		return nil
 	}
 	deliver := func(ns notify.Settings) {
-		e.c.deliver(ns, notify.Message{})
+		e.c.deliver(ns, notify.Message{}, alertRef{})
 		e.wait()
 	}
 	ns := e.c.Settings().Notify

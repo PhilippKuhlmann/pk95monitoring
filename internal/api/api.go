@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -70,8 +71,10 @@ type Server struct {
 	// slowDown is the delay of a login while its account has many failures from all
 	// addresses together (a variable for tests).
 	slowDown time.Duration
-	swept    time.Time          // last sweep of fails (limMu)
-	hits     map[string]*window // external API requests per IP
+	// proxyHint logs once that PK95_TRUSTED_PROXIES is missing.
+	proxyHint sync.Once
+	swept     time.Time          // last sweep of fails (limMu)
+	hits      map[string]*window // external API requests per IP
 
 	ceremonies ceremonies // open passkey registrations and sign-ins
 	totp       totpWaits  // password sign-ins waiting for their code, open TOTP set-ups
@@ -145,6 +148,7 @@ func (s *Server) routes() {
 	a("GET /api/devices", s.listDevices)
 	a("POST /api/devices", s.saveDevice)
 	a("POST /api/devices/group", s.setGroup)
+	a("POST /api/folders/rename", s.renameFolder)
 	a("GET /api/devices/{id}", s.getDevice)
 	a("PUT /api/devices/{id}", s.saveDevice)
 	a("DELETE /api/devices/{id}", s.deleteDevice)
@@ -285,11 +289,20 @@ func (s *Server) routes() {
 
 // ---- helpers ----
 
+// writeJSON encodes v before anything is sent: a value JSON does not know (NaN from a device)
+// is an error of the server and must not arrive as an empty answer with status 200.
 func writeJSON(w http.ResponseWriter, status int, v any) {
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(v); err != nil {
+		log.Printf("answer: %v", err)
+		status = http.StatusInternalServerError
+		buf.Reset()
+		buf.WriteString(`{"error":"Interner Fehler. Details stehen im Protokoll des Servers."}` + "\n")
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	_, _ = w.Write(buf.Bytes())
 }
 
 func writeErr(w http.ResponseWriter, status int, msg string) {
@@ -308,6 +321,10 @@ func fieldErrs(w http.ResponseWriter, errs map[string]string) bool {
 func fail(w http.ResponseWriter, err error) {
 	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, http.StatusNotFound, "Nicht gefunden.")
+		return
+	}
+	if errors.Is(err, core.ErrDeviceChanged) {
+		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
 	writeErr(w, http.StatusBadGateway, err.Error())
@@ -389,6 +406,9 @@ func (s *Server) clientIP(r *http.Request) string {
 	if (s.Opt.Secure && r.TLS != nil) || xff == "" || !s.fromProxy(r) {
 		return ip
 	}
+	s.proxyHint.Do(func() {
+		log.Printf("X-Forwarded-For from %s accepted because the address is private; set PK95_TRUSTED_PROXIES to the address of your reverse proxy, so that nobody else in the network can name a client address of their choice", ip)
+	})
 	parts := strings.Split(xff, ",")
 	if last := strings.TrimSpace(parts[len(parts)-1]); net.ParseIP(last) != nil {
 		return last
@@ -632,13 +652,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	// The hard limit counts per address and per account and address: somebody else cannot
 	// lock the owner out of the account. Failures of an account from all addresses together
 	// (many or spoofed addresses) only slow further tries down.
-	ip, acct := s.limitKey(r), acctKey(req.Username)
+	ip, acct, peer := s.limitKey(r), acctKey(req.Username), "peer:"+ipKey(remoteIP(r))
 	done := s.attempt(ip, acct+"@"+ip)
 	if done == nil {
 		writeErr(w, http.StatusTooManyRequests, tooMany)
 		return
 	}
-	if !s.Opt.PublicDemo && s.limited(softKey(acct)) { // the demo's visitors share one account
+	// Without PK95_TRUSTED_PROXIES anybody in the network can name another address with every
+	// try: the connection itself counts, too. Only slower as well, it may be a proxy everybody uses.
+	if !s.Opt.PublicDemo && (s.limited(softKey(acct)) || s.limited(softKey(peer))) { // the demo's visitors share one account
 		time.Sleep(s.slowDown)
 	}
 	u, err := s.C.St.UserByName(strings.TrimSpace(req.Username))
@@ -648,6 +670,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if !checkPassword(hash, req.Password) || err != nil {
 		s.failed(softKey(acct))
+		s.failed(softKey(peer))
 		time.Sleep(400 * time.Millisecond)
 		writeErr(w, http.StatusUnauthorized, "Benutzername oder Passwort falsch.")
 		return

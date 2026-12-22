@@ -25,7 +25,7 @@ const DefaultTimeout = 10 * time.Second
 const (
 	maxLine  = 8192  // bytes per response line
 	maxLines = 10000 // lines per LIST answer
-	maxUPS   = 64    // UPS per server
+	maxUPS   = 64    // UPS read per poll
 )
 
 // respError is an "ERR <code>" answer of upsd (RFC 9271, section "Error responses").
@@ -323,7 +323,7 @@ func hasWords(w, prefix []string) bool {
 // upsEntry is one line of LIST UPS.
 type upsEntry struct{ name, desc string }
 
-// listUPS returns the UPS the server knows (at most maxUPS).
+// listUPS returns the UPS the server knows.
 func (c *client) listUPS() ([]upsEntry, error) {
 	lines, err := c.list("UPS")
 	if err != nil {
@@ -339,9 +339,6 @@ func (c *client) listUPS() ([]upsEntry, error) {
 			e.desc = strings.TrimSpace(l[1])
 		}
 		out = append(out, e)
-		if len(out) == maxUPS {
-			break
-		}
 	}
 	return out, nil
 }

@@ -2,6 +2,7 @@ package nut_test
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -214,6 +215,35 @@ func TestCollectMultipleUPS(t *testing.T) {
 	if len(checks) != 1 || checks[0].Key != "nut:nope" || checks[0].State != model.StateUnknown ||
 		!strings.Contains(checks[0].Message, "vorhanden: rack, tower") {
 		t.Errorf("checks = %+v", checks)
+	}
+}
+
+// More UPS than one poll reads: the first check says so, and one configured by name is
+// found wherever it stands in the list.
+func TestCutListIsShown(t *testing.T) {
+	upses := map[string]map[string]string{}
+	for i := range 70 {
+		upses[fmt.Sprintf("ups%02d", i)] = fakenut.UniFiUPS()
+	}
+	s := fakenut.New(upses)
+	defer s.Close()
+	checks, err := nut.New().Collect(context.Background(), device(s, model.NUTConfig{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(checks) != 64 || checks[0].Facts["Hinweis"] != "Nur 64 von 70 USV ausgewertet" || checks[1].Facts["Hinweis"] != "" {
+		t.Errorf("%d checks, first facts = %v", len(checks), checks[0].Facts)
+	}
+	checks, err = nut.New().Collect(context.Background(), device(s, model.NUTConfig{UPS: "ups69"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(checks) != 1 || checks[0].State != model.StateOK || checks[0].Facts["Hinweis"] != "" {
+		t.Errorf("ups69 = %+v", checks)
+	}
+	res, err := nut.Test(context.Background(), s.Host(), model.NUTConfig{Port: s.Port()})
+	if err != nil || len(res.UPS) != 64 {
+		t.Errorf("test: %d UPS, %v", len(res.UPS), err)
 	}
 }
 

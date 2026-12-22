@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -120,7 +122,7 @@ func TestBufferFlushStopsOnRetryableError(t *testing.T) {
 		calls++
 		switch r.Time {
 		case 2:
-			return &StatusError{Code: 400} // permanent: dropped
+			return &StatusError{Code: 400, Msg: "ungültig"} // permanent: dropped
 		case 3:
 			return errors.New("connection refused") // retry later
 		}
@@ -155,5 +157,105 @@ func TestBufferUnauthorizedIsRetryable(t *testing.T) {
 	_, err := b.Flush(0, func(model.AgentReport) error { return ErrUnauthorized })
 	if err == nil || b.Len() != 1 {
 		t.Fatalf("401 must keep the report: err=%v len=%d", err, b.Len())
+	}
+}
+
+// TestBufferByteLimit: large reports are limited by size too, in memory and in the file, and a
+// file written before the limit existed is cut when it is opened.
+func TestBufferByteLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "buffer.jsonl")
+	big := func(i int64) model.AgentReport {
+		r := rep(i)
+		r.Hostname = strings.Repeat("x", 1000)
+		return r
+	}
+	held := func(b *Buffer) (out []int64) { // times empties the buffer
+		for _, it := range b.items {
+			var r model.AgentReport
+			if err := json.Unmarshal(it, &r); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, r.Time)
+		}
+		return out
+	}
+	const limit = 10_000
+	b, err := openBuffer(path, 1000, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := func() int64 {
+		st, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Size()
+	}
+	for i := int64(1); i <= 50; i++ {
+		if err := b.Add(big(i)); err != nil {
+			t.Fatal(err)
+		}
+		if size() > limit+limit/10 || b.bytes > limit {
+			t.Fatalf("after %d: file %d, memory %d bytes", i, size(), b.bytes)
+		}
+	}
+	got := held(b)
+	if len(got) < 5 || got[len(got)-1] != 50 || got[0] != 51-int64(len(got)) {
+		t.Fatalf("kept %v, want the newest", got)
+	}
+	small, err := openBuffer(path, 1000, 3000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := held(small); len(got) != 2 || got[1] != 50 || size() > 3000 {
+		t.Errorf("reopened with a smaller limit: %v, file %d bytes", got, size())
+	}
+	if n, err := small.Flush(0, func(model.AgentReport) error { return nil }); n != 2 || err != nil || small.bytes != 0 {
+		t.Errorf("flush %d %v, %d bytes left", n, err, small.bytes)
+	}
+	// a single report beyond the limit is kept
+	tiny, _ := openBuffer(filepath.Join(t.TempDir(), "b"), 10, 100)
+	if _ = tiny.Add(big(1)); tiny.Len() != 1 {
+		t.Error("newest report dropped")
+	}
+}
+
+// TestFilesSyncedBeforeRename: config and buffer are on disk before they replace the old file.
+func TestFilesSyncedBeforeRename(t *testing.T) {
+	defer func(f func(*os.File) error) { syncFile = f }(syncFile)
+	dir := t.TempDir()
+	cfg, buf := filepath.Join(dir, "agent.json"), filepath.Join(dir, "buffer.jsonl")
+	fail := false
+	var synced []string
+	syncFile = func(f *os.File) error {
+		st, err := f.Stat()
+		if err != nil || st.Size() == 0 {
+			t.Errorf("%s synced before it was written (%v)", f.Name(), err)
+		}
+		synced = append(synced, filepath.Base(f.Name()))
+		if fail {
+			return errors.New("disk error")
+		}
+		return nil
+	}
+	if err := Save(cfg, Config{Server: "https://x", Token: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := OpenBuffer(buf, 1)
+	for i := int64(1); i <= 3; i++ {
+		_ = b.Add(rep(i))
+	}
+	if !slices.Contains(synced, "agent.json.tmp") || !slices.Contains(synced, "buffer.jsonl.tmp") {
+		t.Errorf("synced %v", synced)
+	}
+	fail = true
+	if err := Save(cfg, Config{Server: "https://x", Token: "new"}); err == nil {
+		t.Error("failed sync ignored")
+	}
+	if c, err := Load(cfg); err != nil || c.Token != "old" {
+		t.Errorf("old config lost: %+v %v", c, err)
+	}
+	if _, err := os.Stat(cfg + ".tmp"); err == nil {
+		t.Error("temp file left")
 	}
 }

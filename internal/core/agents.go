@@ -144,7 +144,7 @@ func (c *Core) RegisterAgent(ctx context.Context, req model.AgentRegister, remot
 	if !found {
 		d = model.Device{ID: newID(8), Name: req.Hostname, Type: model.TypeAgent, Enabled: true,
 			Host: firstIP(req.IPs, remoteIP), Checks: []model.NetCheck{}, Thresholds: []model.Threshold{},
-			Created: now, Agent: &model.AgentConfig{AgentID: req.AgentID, Services: []string{}, IgnoreServices: []string{},
+			Created: now, Rev: 1, Agent: &model.AgentConfig{AgentID: req.AgentID, Services: []string{}, IgnoreServices: []string{},
 				EventOff: []string{}, EventRules: []model.EventRule{}, EventIgnore: []model.EventIgnore{}}}
 	}
 	a := *d.Agent
@@ -295,7 +295,7 @@ func (c *Core) IngestReport(deviceID string, rep model.AgentReport) (model.Agent
 	for _, ch := range rep.Checks {
 		// Keys the server sets itself (reachability, network checks, the service inventory)
 		// cannot come from an agent.
-		if ch.Key == "" || ch.Key == reachKey || ch.Key == model.DiscoveryKey || strings.HasPrefix(ch.Key, "net:") || len(checks) >= 2000 {
+		if ch.Key == "" || ch.Key == reachKey || ch.Key == model.DiscoveryKey || ch.Key == partialKey || strings.HasPrefix(ch.Key, "net:") || len(checks) >= 2000 {
 			continue
 		}
 		checks = append(checks, ch)
@@ -315,6 +315,9 @@ func (c *Core) IngestReport(deviceID string, rep model.AgentReport) (model.Agent
 	osName, upd := cmp.Or(rep.OS, agentOS(d)), c.Settings().Updates
 	checks = slices.DeleteFunc(checks, func(ch model.Check) bool { return !upd.watches(d.Type, osName, ch.Key) })
 	// Reports faster than minEvalGap (server time) only add history.
+	if rt.lastEval > now || rt.evalAt > now { // the server's clock was set back
+		rt.lastEval, rt.evalAt = 0, 0
+	}
 	eval := !rep.Buffered && ts >= rt.lastEval && now-rt.evalAt >= minEvalGap
 	if eval {
 		// The agent version this server offered may report new or renamed checks: those are
@@ -325,7 +328,7 @@ func (c *Core) IngestReport(deviceID string, rep model.AgentReport) (model.Agent
 			rep.Version == ver && d.Agent.Version != ver && rt.acceptedFor != ver {
 			rt.acceptUnseen, rt.acceptMax, rt.acceptedFor = true, maxAcceptUnseen, ver
 		}
-		discover(d, rt, checks, now)
+		discover(d, rt, checks, nil, now)
 		checks = c.withAbsent(d, rt, checks)
 		if dc, ok := discoveryCheck(d, rt); ok {
 			checks = append(checks, dc)
@@ -429,6 +432,9 @@ func (c *Core) agentReply(d model.Device, rep model.AgentReport) model.AgentRepl
 	ver := c.Agents.Version()
 	if !c.Settings().Agent.AutoUpdate || ver == "" || rep.Version == "" || rep.Version == ver {
 		return r
+	}
+	if NewerVersion(rep.Version, ver) {
+		return r // after going back to an older server: agents refuse older versions
 	}
 	if bin, _, ok := c.Agents.Lookup(rep.OS, rep.Arch); ok {
 		r.Update = &model.AgentUpdate{Version: ver, URL: "/agent/download/" + rep.OS + "/" + rep.Arch, SHA256: bin.SHA256}

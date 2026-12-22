@@ -233,7 +233,7 @@ func TestCommandsSelfSigned(t *testing.T) {
 	}
 	wantWin := `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "` +
 		`[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; ` +
-		`[Net.ServicePointManager]::ServerCertificateValidationCallback={ ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash((Get-Variable args -ValueOnly)[1].GetRawCertData())) -replace '-') -eq '` + fp + `' }; ` +
+		pinPS() + `; [Net.ServicePointManager]::ServerCertificateValidationCallback=[PK95Pin]::For('` + strings.ToUpper(fp) + `'); ` +
 		`& ([scriptblock]::Create((New-Object Net.WebClient).DownloadString('https://mon.example:8443/agent/install.ps1'))) ` +
 		`-Key 'KEY-123_abc' -Fingerprint '` + fp + `' -Sha256 '` + strings.Repeat("c", 64) + `'"`
 	if windows != wantWin {
@@ -374,5 +374,68 @@ func TestShellScriptPassesDevice(t *testing.T) {
 	}
 	if got := strings.Fields(string(out)); strings.Join(got, " ") != "install --server http://127.0.0.1:1 --device demo-pve --node pve1 key=K" {
 		t.Errorf("args %q", got)
+	}
+}
+
+// TestWindowsScriptRestoresOldAgent runs the installation part of install.ps1 with stubbed
+// service commands: when it fails, the old program is back and the old service runs again.
+func TestWindowsScriptRestoresOldAgent(t *testing.T) {
+	pwsh, err := exec.LookPath("pwsh")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("pwsh not available")
+	}
+	ps, err := InstallScript("ps1", params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := strings.ReplaceAll(string(ps), "\r\n", "\n")
+	start := strings.Index(body, "$svc = Get-Service")
+	const write = "[IO.File]::WriteAllBytes($Exe, $bytes)\n"
+	if start < 0 || strings.Count(body[start:], write) != 1 {
+		t.Fatal("installation part not found")
+	}
+	part := strings.Replace(body[start:], write, write+"    chmod +x $Exe\n", 1)
+	for _, tc := range []struct {
+		name, agent, status string
+		stopFails           bool
+		fails               bool
+		content, calls      string
+	}{
+		{"registration fails", "exit 1", "Running", false, true, "old", "stop,start"},
+		{"stop fails", "exit 0", "Running", true, true, "old", "stop,start"},
+		{"success", "exit 0", "Running", false, false, "new", "stop"}, // "pk95agent install" starts it
+		{"was stopped before", "exit 1", "Stopped", false, true, "old", ""},
+	} {
+		dir := t.TempDir()
+		exe := filepath.Join(dir, "pk95agent.exe")
+		if err := os.WriteFile(exe, []byte("old"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		stop := "Add-Content '" + dir + "/calls' 'stop'"
+		if tc.stopFails {
+			stop += "; throw 'timeout'"
+		}
+		script := "$ErrorActionPreference = 'Stop'\n" +
+			"function Get-Service { $s = [pscustomobject]@{ Status = '" + tc.status + "' }; $s | Add-Member ScriptMethod WaitForStatus { }; $s }\n" +
+			"function Stop-Service { " + stop + " }\n" +
+			"function Start-Service { Add-Content '" + dir + "/calls' 'start' }\n" +
+			"$Dir = '" + dir + "'; $Exe = '" + exe + "'; $Server = 'https://x'; $Key = 'k'; $Fingerprint = ''; $Device = ''; $Node = ''\n" +
+			"$bytes = [Text.Encoding]::ASCII.GetBytes(\"#!/bin/sh`n# new`n" + tc.agent + "`n\")\n" + part
+		file := filepath.Join(dir, "part.ps1")
+		if err := os.WriteFile(file, []byte(script), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command(pwsh, "-NoProfile", "-NonInteractive", "-File", file).CombinedOutput()
+		if (err != nil) != tc.fails {
+			t.Errorf("%s: err=%v\n%s", tc.name, err, out)
+		}
+		content, _ := os.ReadFile(exe)
+		if got := map[bool]string{true: "old", false: "new"}[string(content) == "old"]; got != tc.content {
+			t.Errorf("%s: the %s program is installed\n%s", tc.name, got, out)
+		}
+		calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
+		if got := strings.Join(strings.Fields(string(calls)), ","); got != tc.calls {
+			t.Errorf("%s: calls %q, want %q\n%s", tc.name, got, tc.calls, out)
+		}
 	}
 }

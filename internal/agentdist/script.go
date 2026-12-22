@@ -18,6 +18,7 @@ var templateFS embed.FS
 var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"shq": shQuote,
 	"psq": psQuote,
+	"pin": pinPS,
 }).ParseFS(templateFS, "*.tmpl"))
 
 // Params fill the install scripts and one-liners.
@@ -118,6 +119,21 @@ func InstallScript(kind string, p Params) ([]byte, error) {
 	return out, nil
 }
 
+// pinSourceCS is the certificate check of Windows PowerShell: only the certificate with this
+// SHA-256 is accepted. It has to be compiled code: .NET calls the check on a thread without a
+// PowerShell runspace, where a script block fails ("Unerwarteter Fehler beim Senden"). C# 5 (the
+// compiler of Windows PowerShell 5.1), without quotes of any kind: it stands in a PowerShell string
+// inside -Command "…" (45 is the dash BitConverter puts between the bytes). Same as in PK95 Endpoint.
+const pinSourceCS = `public static class PK95Pin{static string p;public static System.Net.Security.RemoteCertificateValidationCallback For(string v){p=v;return Check;}` +
+	`public static bool Check(object s,System.Security.Cryptography.X509Certificates.X509Certificate c,System.Security.Cryptography.X509Certificates.X509Chain h,System.Net.Security.SslPolicyErrors e){` +
+	`if(c==null)return false;using(var a=System.Security.Cryptography.SHA256.Create()){return string.Concat(System.BitConverter.ToString(a.ComputeHash(c.GetRawCertData())).Split((char)45))==p;}}}`
+
+// pinPS is the PowerShell statement that defines PK95Pin once per session (the one-liner and
+// install.ps1 run in the same one).
+func pinPS() string {
+	return "if(-not('PK95Pin'-as[type])){Add-Type " + psQuote(pinSourceCS) + "}"
+}
+
 // Commands returns the one-liners for the web UI. An empty string means the binary for that
 // system is not available on the server.
 func Commands(p Params, key string, bins []Binary) (linux, windows string) {
@@ -168,11 +184,9 @@ func Commands(p Params, key string, bins []Binary) (linux, windows string) {
 		var ps strings.Builder
 		ps.WriteString("[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; ")
 		if p.Fingerprint != "" {
-			// Accept exactly the certificate with this SHA-256 fingerprint. "Get-Variable args"
-			// reads the callback arguments without a dollar sign (sender, certificate, …).
-			fmt.Fprintf(&ps, "[Net.ServicePointManager]::ServerCertificateValidationCallback={ "+
-				"([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash("+
-				"(Get-Variable args -ValueOnly)[1].GetRawCertData())) -replace '-') -eq %s }; ", psQuote(p.Fingerprint))
+			// Accept exactly the certificate with this SHA-256 fingerprint.
+			fmt.Fprintf(&ps, "%s; [Net.ServicePointManager]::ServerCertificateValidationCallback=[PK95Pin]::For(%s); ",
+				pinPS(), psQuote(strings.ToUpper(p.Fingerprint)))
 		}
 		fmt.Fprintf(&ps, "& ([scriptblock]::Create((New-Object Net.WebClient).DownloadString(%s))) -Key %s",
 			psQuote(p.ServerURL+"/agent/install.ps1"), psQuote(key))

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log"
 	"mime/multipart"
 	"net/http"
 	"regexp"
@@ -268,7 +269,9 @@ func sendTelegram(ctx context.Context, s Settings, m Message) error {
 		_, _ = fw.Write(a.Data)
 		_ = w.Close()
 		if err := tgDo(ctx, s.TelegramToken, method, &b, w.FormDataContentType(), nil); err != nil {
-			return fmt.Errorf("Anhang %s: %w", a.Name, err)
+			// The message has arrived: an error would mean it did not, and it would be sent again.
+			log.Printf("notify: Telegram attachment %s: %v", a.Name, err)
+			return nil
 		}
 	}
 	return nil

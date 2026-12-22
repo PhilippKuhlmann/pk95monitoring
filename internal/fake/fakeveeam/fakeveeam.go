@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"pk95monitoring/internal/fake/fakehook"
 	"pk95monitoring/internal/model"
 )
 
@@ -41,11 +42,13 @@ const sessionRuns = 12
 // Repo is a simulated repository.
 type Repo struct {
 	ID, Name, Type, Host, Path string
-	CapacityGB, FreeGB         float64
+	CapacityGB, FreeGB, UsedGB float64 // UsedGB 0: capacity minus free
 }
 
 // Server is the fake Veeam REST API.
 type Server struct {
+	fakehook.Hook // tests break single requests with it
+
 	mu    sync.Mutex
 	srv   *httptest.Server
 	jobs  []Job
@@ -116,6 +119,17 @@ func (s *Server) SetJobResult(name, result string) {
 	}
 }
 
+// SetRepo changes the sizes of a repository (by name) in GiB; used is what the backups take up.
+func (s *Server) SetRepo(name string, capacity, free, used float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.repos {
+		if s.repos[i].Name == name {
+			s.repos[i].CapacityGB, s.repos[i].FreeGB, s.repos[i].UsedGB = capacity, free, used
+		}
+	}
+}
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -123,6 +137,9 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
+	if s.Intercept(w, r) {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if r.Header.Get("x-api-version") == "" {
@@ -197,14 +214,14 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	case "/api/v1/backupInfrastructure/repositories/states":
 		out := []map[string]any{}
 		for _, rp := range s.repos {
-			used := rp.CapacityGB - rp.FreeGB
-			if rp.CapacityGB <= 0 {
-				used = 0
+			used := rp.UsedGB
+			if used == 0 && rp.CapacityGB > 0 {
+				used = rp.CapacityGB - rp.FreeGB
 			}
 			out = append(out, map[string]any{"id": rp.ID, "name": rp.Name, "type": rp.Type, "hostName": rp.Host, "path": rp.Path,
 				"capacityGB": rp.CapacityGB, "freeGB": rp.FreeGB, "usedSpaceGB": used})
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"data": out})
+		writeJSON(w, http.StatusOK, map[string]any{"data": out, "pagination": map[string]int{"total": len(out), "count": len(out), "skip": 0, "limit": 1000}})
 	default:
 		writeJSON(w, http.StatusNotFound, map[string]string{"errorCode": "NotFound", "message": "Not found"})
 	}

@@ -329,6 +329,23 @@ func Checks(r Report, err error, now time.Time) []model.Check {
 	return out
 }
 
+// Unread returns the key prefixes of the checks that are missing because they could not be
+// read: no connection to an instance, its service down, or no rights to list the jobs. A
+// disabled service is switched off on purpose.
+func (r Report) Unread() []string {
+	var out []string
+	for _, in := range r.Instances {
+		k := instanceKey(in.Name) + "/"
+		switch {
+		case in.Service == nil || in.Service.Status != "Running" && in.Service.Start != "Disabled" || in.Service.Status == "Running" && in.Error != "":
+			out = append(out, KeyDB+k, KeyJob+k)
+		case in.Service.Status == "Running" && in.JobsError != "":
+			out = append(out, KeyJob+k)
+		}
+	}
+	return out
+}
+
 var serviceStatus = map[string]string{"Running": "läuft", "Stopped": "beendet", "StartPending": "startet", "StopPending": "wird beendet", "Paused": "angehalten"}
 var startType = map[string]string{"Automatic": "automatisch", "Manual": "manuell", "Disabled": "deaktiviert"}
 

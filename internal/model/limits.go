@@ -1,5 +1,10 @@
 package model
 
+import (
+	"fmt"
+	"math"
+)
+
 // Limits of the checks one collection (agent report or poll of a device) may deliver. A real
 // agent or device stays far below; a broken or hostile one must not create unbounded series
 // or store megabytes of text per check. Excess entries are dropped, not rejected: an agent
@@ -61,15 +66,33 @@ func limitRuns(runs []JobRun) []JobRun {
 	return runs
 }
 
-// LimitChecks applies the limits in place and returns the (possibly shortened) list.
+// uniqueKey returns key, or with a number behind it when it is in used already, and marks it as
+// used. Two checks with one key would open and close the same alert with every evaluation.
+func uniqueKey(key string, used map[string]bool) string {
+	k := key
+	for n := 2; k != "" && used[k]; n++ {
+		suffix := fmt.Sprintf(" (%d)", n)
+		k = ClipText(key, MaxCheckKeyLen-len(suffix)) + suffix
+	}
+	used[k] = true
+	return k
+}
+
+// finite reports whether v is a number: "Inf" and "NaN" cannot be stored as JSON.
+func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+
+// LimitChecks applies the limits, drops values that are no numbers and makes the keys unique.
+// It changes the entries of checks in place, but not the metrics behind them: collectors may
+// return cached ones. It returns the (possibly shortened) list.
 func LimitChecks(checks []Check) []Check {
+	used := make(map[string]bool, len(checks))
 	if len(checks) > MaxReportChecks {
 		checks = checks[:MaxReportChecks]
 	}
 	metrics := 0
 	for i := range checks {
 		ch := &checks[i]
-		ch.Key = ClipText(ch.Key, MaxCheckKeyLen)
+		ch.Key = uniqueKey(ClipText(ch.Key, MaxCheckKeyLen), used)
 		ch.Name = ClipText(ch.Name, MaxCheckNameLen)
 		ch.Group = ClipText(ch.Group, MaxCheckGroupLen)
 		ch.Message = ClipText(ch.Message, MaxCheckMessageLen)
@@ -79,13 +102,20 @@ func LimitChecks(checks []Check) []Check {
 		if left := MaxReportMetrics - metrics; len(ch.Metrics) > left {
 			ch.Metrics = ch.Metrics[:max(left, 0)]
 		}
-		metrics += len(ch.Metrics)
-		for j := range ch.Metrics {
-			m := &ch.Metrics[j]
-			m.Name = ClipText(m.Name, MaxMetricNameLen)
-			m.Instance = ClipText(m.Instance, MaxMetricInstLen)
-			m.Unit = ClipText(m.Unit, MaxMetricUnitLen)
+		if len(ch.Metrics) > 0 {
+			list := make([]Metric, 0, len(ch.Metrics))
+			for _, m := range ch.Metrics {
+				if !finite(m.Value) {
+					continue
+				}
+				m.Name = ClipText(m.Name, MaxMetricNameLen)
+				m.Instance = ClipText(m.Instance, MaxMetricInstLen)
+				m.Unit = ClipText(m.Unit, MaxMetricUnitLen)
+				list = append(list, m)
+			}
+			ch.Metrics = list
 		}
+		metrics += len(ch.Metrics)
 		if len(ch.Facts) > 0 {
 			facts := make(map[string]string, min(len(ch.Facts), MaxCheckFacts))
 			for k, v := range ch.Facts {

@@ -236,7 +236,7 @@ func spFirmware(pdus []gosnmp.SnmpPDU) string {
 func (p *poll) securepointLicense() {
 	lic, err := subtree(p.s, spLicense)
 	if err != nil {
-		p.optional("Lizenz", err)
+		p.optional("Lizenz", err, "snmp:lic:UTM")
 		return
 	}
 	// in OID order: comLicLicensee, comLicEmail, comLicType, comLicUsersMax, comLicDaysLeft, comLicSerial, …
@@ -278,7 +278,7 @@ func (p *poll) securepointLicense() {
 func (p *poll) ucdResources() {
 	v, err := get(p.s, ucdCPUIdle, ucdLoad1, ucdMemTotal, ucdMemAvail, ucdMemBuffer, ucdMemCached)
 	if err != nil {
-		p.optional("CPU/RAM", err)
+		p.optional("CPU/RAM", err, "snmp:cpu", "snmp:mem")
 		return
 	}
 	if l, ok := parseNum(v.str(ucdLoad1)); ok {
@@ -305,7 +305,7 @@ func (p *poll) ucdResources() {
 func (p *poll) securepointCluster() {
 	pdus, err := subtree(p.s, spCluster)
 	if err != nil {
-		p.optional("Cluster", err)
+		p.optional("Cluster", err, "snmp:cluster")
 		return
 	}
 	enabled := -1
@@ -376,14 +376,16 @@ func firstOr(s, def string) string {
 func (p *poll) securepointIPsec() {
 	t, err := walkRows(p.s, spIPsec)
 	if err != nil {
-		p.optional("IPsec", err)
+		p.optional("IPsec", err, "snmp:vpn:", "snmp:ipsec-subnets")
 		return
 	}
+	names := map[string]bool{}
 	for _, r := range t.rows {
 		name := t.str(spIPsecName, r)
 		if name == "" {
 			continue
 		}
+		name = uniqueName(names, name, r)
 		ck := model.Check{Key: "snmp:vpn:" + name, Name: "VPN " + name, Group: "VPN", State: model.StateOK}
 		switch st, _ := t.int(spIPsecStatus, r); st {
 		case 1:
@@ -397,7 +399,11 @@ func (p *poll) securepointIPsec() {
 	}
 	// subnet pairs of the connections (ipsecSubnetStatus "up"/"down", since 12.6.2)
 	ct, err := walkRows(p.s, spIPsecConn)
-	if err != nil || len(ct.rows) == 0 {
+	if err != nil {
+		p.optional("IPsec-Subnetze", err, "snmp:ipsec-subnets")
+		return
+	}
+	if len(ct.rows) == 0 {
 		return
 	}
 	var down []string
@@ -439,10 +445,11 @@ var wgKeyRe = regexp.MustCompile(`^[A-Za-z0-9+/]{42,43}=$`)
 func (p *poll) securepointWireGuard() {
 	t, err := walkRows(p.s, spWGPeer)
 	if err != nil {
-		p.optional("WireGuard", err)
+		p.optional("WireGuard", err, "snmp:wg:")
 		return
 	}
 	cols := t.sortedCols()
+	names := map[string]bool{}
 	for _, r := range t.rows {
 		var name, endpoint string
 		var hs float64
@@ -474,6 +481,7 @@ func (p *poll) securepointWireGuard() {
 		if name == "" {
 			name = "Peer " + r
 		}
+		name = uniqueName(names, name, r)
 		ck := model.Check{Key: "snmp:wg:" + name, Name: "WireGuard " + name, Group: "VPN", State: model.StateOK, Facts: map[string]string{}}
 		if endpoint != "" {
 			ck.Facts["Gegenstelle"] = endpoint
@@ -519,7 +527,9 @@ func fmtAge(d time.Duration) string {
 func (p *poll) securepointServices() {
 	unused := map[string]bool{}
 	if av, err := walkRows(p.s, spAVPattern); err != nil {
-		p.optional("Virenmuster", err)
+		if p.optional("Virenmuster", err, "snmp:av", "snmp:services") {
+			return // without it a scanner that is not licensed counts as a failed service
+		}
 	} else {
 		ck := model.Check{Key: "snmp:av", Name: "Virenmuster", Group: "Dienste", State: model.StateOK, Facts: map[string]string{}}
 		var failed []string
@@ -550,7 +560,7 @@ func (p *poll) securepointServices() {
 	}
 	t, err := walkRows(p.s, spApps)
 	if err != nil {
-		p.optional("Dienste", err)
+		p.optional("Dienste", err, "snmp:services")
 		return
 	}
 	if len(t.rows) == 0 {
@@ -593,7 +603,7 @@ func (p *poll) securepointServices() {
 func (p *poll) securepointConntrack() {
 	pdus, err := subtree(p.s, spConntrack)
 	if err != nil {
-		p.optional("Verbindungstabelle", err)
+		p.optional("Verbindungstabelle", err, "snmp:conntrack")
 		return
 	}
 	var maxN, count float64

@@ -40,7 +40,7 @@ const (
 	keyVersion     = "version"    // server version of the last start (inventory baseline)
 	maxPolls       = 16           // concurrent polls
 	maxPollTimeout = 45 * time.Second
-	notifyTimeout  = 60 * time.Second
+	notifyTimeout  = 4 * time.Minute // the channels have shorter limits of their own
 )
 
 // timings are the periods of the background jobs (shortened in tests).
@@ -83,6 +83,7 @@ func New(st *store.Store, opt Options) (*Core, error) {
 		devices: map[string]model.Device{}, rt: map[string]*devState{}, open: map[string]*openAlert{},
 		windows: map[string]MaintWindow{}, winActive: map[string]int64{},
 		nrules: map[string]NotifyRule{}, digests: map[string]int64{},
+		outbox: map[string]*outItem{}, unclosed: map[int64]int64{},
 		wake: make(chan struct{}, 1), tm: defaultTimings(),
 	}
 	c.settings = DefaultSettings()
@@ -133,6 +134,7 @@ func New(st *store.Store, opt Options) (*Core, error) {
 		return nil, fmt.Errorf("statuses: %w", err)
 	}
 	for _, d := range devs {
+		d.Rev = max(d.Rev, 1) // stored before devices had one
 		c.devices[d.ID] = d
 		rt := newDevState(d.ID)
 		if s, ok := statuses[d.ID]; ok {
@@ -185,7 +187,20 @@ func New(st *store.Store, opt Options) (*Core, error) {
 			_ = st.CloseAlert(a.ID, 0)
 			continue
 		}
-		c.open[k] = &openAlert{a: a, notified: a.Started, reported: a.Started, peak: a.Worst()}
+		c.open[k] = restoreAlert(a)
+		// The check may have been without data when the status was saved: the open alert still
+		// tells that a threshold was broken. Without it the next bad value would close the alert
+		// and open it again.
+		if rt := c.rt[a.DeviceID]; rt.thr[a.CheckKey] == "" && len(a.Metrics) > 0 {
+			for _, cs := range rt.st.Checks {
+				if cs.Key == a.CheckKey && cs.State == model.StateUnknown {
+					rt.thr[a.CheckKey] = a.Severity
+				}
+			}
+		}
+	}
+	if err := c.loadOutbox(); err != nil {
+		return nil, fmt.Errorf("outbox: %w", err)
 	}
 	// Before the first report or poll: without the growth rates the open forecast alerts would be
 	// resolved and raised again after every restart.
@@ -230,7 +245,9 @@ func (c *Core) Run(ctx context.Context) {
 			c.expireAcks()
 			c.releaseHeld()
 			c.renotify()
+			c.outboxTick() // before notifyTick: a "Wieder OK" held by a quiet time comes first
 			c.notifyTick()
+			c.storeTick()
 			c.updateTick(ctx)
 			c.forecastTick()
 			if c.centralReset.Swap(false) {
@@ -260,8 +277,8 @@ func (c *Core) Run(ctx context.Context) {
 }
 
 // start records the start time: agents get a full silence period to report again, and the
-// re-notify period of alerts restored from the store counts from now (the time of their
-// last notification is not persisted, so a restart would otherwise repeat them all at once).
+// re-notify period of alerts restored from the store counts from now (after a longer downtime it
+// would otherwise repeat them all at once).
 func (c *Core) start() {
 	now := c.Now().Unix()
 	c.runStart.Store(now)
@@ -282,7 +299,7 @@ func (c *Core) waitNotify(d time.Duration) {
 	select {
 	case <-done:
 	case <-time.After(d):
-		log.Printf("notifications still pending at shutdown")
+		log.Printf("notifications still pending at shutdown: they are sent after the next start")
 	}
 }
 
@@ -394,9 +411,17 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 		}
 		if n.MailFrom == "" {
 			errs["notify.mail_from"] = "Absender angeben."
+		} else if !notify.ValidAddress(n.MailFrom) {
+			errs["notify.mail_from"] = "Keine gültige Mailadresse."
 		}
 		if n.MailTo == "" {
 			errs["notify.mail_to"] = "Mindestens einen Empfänger angeben."
+		}
+		for _, a := range notify.Recipients(n.MailTo) {
+			if !notify.ValidAddress(a) {
+				errs["notify.mail_to"] = "Keine gültige Mailadresse: " + a
+				break
+			}
 		}
 	}
 	if n.HookKind == "" {
@@ -653,7 +678,7 @@ func (c *Core) event(severity, source, title, body string, details *notify.Detai
 	}
 	log.Printf("[%s] %s: %s %s", severity, source, title, strings.ReplaceAll(body, "\n", " "))
 	if notifyIt {
-		c.send(c.message(severity, source, title, body, details), gate)
+		c.send(c.message(severity, source, title, body, details), gate, alertRef{})
 	}
 }
 
@@ -665,43 +690,6 @@ func (c *Core) message(severity, source, title, body string, d *notify.Details) 
 	}
 	return notify.Message{Severity: severity, Source: source, Title: title, Body: body, Details: d,
 		Host: host, URL: c.PublicURL(), Version: c.Opt.Version, Time: c.Now()}
-}
-
-// send delivers m in the background when a channel is on and gate passes the filter.
-// The first failure of a channel becomes a warning event; further ones are only logged until a
-// notification succeeds over it again.
-func (c *Core) send(m notify.Message, gate string) {
-	ns := c.Settings().Notify
-	if !channelsOn(ns) || !ns.Wants(gate) {
-		return
-	}
-	c.deliver(ns, m)
-}
-
-// deliver sends m with the channel settings ns in the background.
-func (c *Core) deliver(ns notify.Settings, m notify.Message) {
-	c.notifyWG.Add(1)
-	go func() {
-		defer c.notifyWG.Done()
-		if ns.MailEnabled || ns.TelegramEnabled && ns.TelegramFiles {
-			m = withPictures(m)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
-		defer cancel()
-		err := c.Notify(ctx, ns, m)
-		fresh := c.noteDelivery(ns, err)
-		if err == nil {
-			return
-		}
-		log.Printf("notify: %v", err)
-		if fresh {
-			ev := store.Event{TS: c.Now().Unix(), Severity: "warning", Source: "Benachrichtigung",
-				Title: "Benachrichtigung fehlgeschlagen", Body: err.Error()}
-			if _, err := c.St.AddEvent(ev); err != nil {
-				log.Printf("event: %v", err)
-			}
-		}
-	}()
 }
 
 // persist saves changed statuses (all = also unchanged agent devices with a newer LastSeen).
@@ -723,7 +711,9 @@ func (c *Core) persist(final bool) {
 	}
 	c.mu.Unlock()
 	for _, s := range sts {
-		if err := c.St.SaveStatus(s); err != nil {
+		err := c.St.SaveStatus(s)
+		c.noteStore(err)
+		if err != nil {
 			log.Printf("save status %s: %v", s.DeviceID, err)
 		}
 	}

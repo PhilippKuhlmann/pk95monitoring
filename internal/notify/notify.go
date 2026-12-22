@@ -4,18 +4,23 @@ package notify
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/smtp"
+	"net/textproto"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"pk95monitoring/internal/netguard"
@@ -68,7 +73,7 @@ type Message struct {
 	Attachments []Attachment
 	// Pictures draws pictures for the message; called by the sender, in the background, and
 	// only when a channel shows them. nil = none.
-	Pictures func() Pictures
+	Pictures func() Pictures `json:"-"`
 }
 
 // Pictures are images with their inline attachments and a heading.
@@ -150,29 +155,45 @@ func ChannelErrors(err error) []*ChannelError {
 	return out
 }
 
-// Send delivers the message to all enabled channels and joins their errors (ChannelErrors).
+// Upper limits of one delivery, whatever the context of the caller allows.
+const (
+	mailTimeout     = 3 * time.Minute // attachments can be a few MB
+	hookTimeout     = 20 * time.Second
+	telegramTimeout = 2 * time.Minute // the message and its pictures
+)
+
+// Send delivers the message to all enabled channels at the same time, so one that hangs does not
+// hold up the others, and joins their errors in the order of Channels (ChannelErrors).
 func Send(ctx context.Context, s Settings, m Message) error {
-	var errs []error
-	if s.MailEnabled {
-		if err := sendMail(s, m); err != nil {
-			errs = append(errs, &ChannelError{ChannelMail, err})
-		}
+	channels := s.Channels()
+	errs := make([]error, len(channels))
+	var wg sync.WaitGroup
+	for i, ch := range channels {
+		wg.Go(func() {
+			if err := sendChannel(ctx, ch, s, m); err != nil {
+				errs[i] = &ChannelError{ch, err}
+			}
+		})
 	}
-	if s.HookEnabled {
-		if err := sendHook(ctx, s, m); err != nil {
-			errs = append(errs, &ChannelError{ChannelHook, err})
-		}
-	}
-	if s.TelegramEnabled {
-		if err := sendTelegram(ctx, s, m); err != nil {
-			errs = append(errs, &ChannelError{ChannelTelegram, err})
-		}
-	}
+	wg.Wait()
 	return errors.Join(errs...)
 }
 
-func sendMail(s Settings, m Message) error {
-	return SendMail(s, m, Recipients(s.MailTo))
+// sendChannel delivers the message over one channel within its own time limit.
+func sendChannel(ctx context.Context, channel string, s Settings, m Message) error {
+	switch channel {
+	case ChannelMail:
+		return SendMail(ctx, s, m, Recipients(s.MailTo)) // has its own limit
+	case ChannelHook:
+		ctx, cancel := context.WithTimeout(ctx, hookTimeout)
+		defer cancel()
+		return sendHook(ctx, s, m)
+	case ChannelTelegram:
+		ctx, cancel := context.WithTimeout(ctx, telegramTimeout)
+		defer cancel()
+		return sendTelegram(ctx, s, m)
+	}
+	return nil
 }
 
 // Recipients splits a comma separated list of addresses.
@@ -186,9 +207,43 @@ func Recipients(list string) []string {
 	return to
 }
 
+// ValidAddress reports whether a is a plain mail address ("mon@example.org"), as sender or
+// recipient: no display name, no list, nothing that could break a header or an SMTP command.
+func ValidAddress(a string) bool {
+	at := strings.LastIndex(a, "@")
+	return at > 0 && at < len(a)-1 && len(a) <= 254 &&
+		!strings.ContainsFunc(a, func(r rune) bool { return r <= ' ' || r == 0x7f || strings.ContainsRune("<>,;", r) })
+}
+
+// Rejected is the error of a mail that went out, but not to all: the server refused the
+// addresses To. The others have it.
+type Rejected struct {
+	To  []string
+	Err error // the answers of the server
+}
+
+func (e *Rejected) Error() string {
+	return "Empfänger vom Mailserver abgelehnt: " + strings.Join(e.To, ", ") + " (" + strings.ReplaceAll(e.Err.Error(), "\n", "; ") + ")"
+}
+
+func (e *Rejected) Unwrap() error { return e.Err }
+
 // SendMail sends m by e-mail to the given addresses with the SMTP settings of s (whether or
-// not mail notifications are switched on).
-func SendMail(s Settings, m Message, to []string) error {
+// not mail notifications are switched on). It ends with ctx, after mailTimeout at the latest.
+// When the server refuses some of the addresses, the others still get the mail and the error is
+// a *Rejected; every other error means that the mail was not delivered.
+func SendMail(ctx context.Context, s Settings, m Message, to []string) error {
+	ctx, cancel := context.WithTimeout(ctx, mailTimeout)
+	defer cancel()
+	err := sendMail(ctx, s, m, to)
+	var rejected *Rejected
+	if err != nil && ctx.Err() != nil && !errors.As(err, &rejected) {
+		return fmt.Errorf("Der Mailserver hat nicht rechtzeitig geantwortet: %w", ctx.Err())
+	}
+	return err
+}
+
+func sendMail(ctx context.Context, s Settings, m Message, to []string) error {
 	if s.SMTPHost == "" || len(to) == 0 || s.MailFrom == "" {
 		return errors.New("Server, Absender und Empfänger angeben")
 	}
@@ -200,14 +255,16 @@ func SendMail(s Settings, m Message, to []string) error {
 	var err error
 	tlsCfg := &tls.Config{ServerName: s.SMTPHost, MinVersion: tls.VersionTLS12}
 	if s.SMTPSec == "tls" {
-		conn, err = netguard.DialTLS(context.Background(), dialer, addr, tlsCfg)
+		conn, err = netguard.DialTLS(ctx, dialer, addr, tlsCfg)
 	} else {
-		conn, err = netguard.DialContext(dialer)(context.Background(), "tcp", addr)
+		conn, err = netguard.DialContext(dialer)(ctx, "tcp", addr)
 	}
 	if err != nil {
 		return err
 	}
-	_ = conn.SetDeadline(time.Now().Add(3 * time.Minute)) // attachments can be a few MB
+	// The end of ctx ends every read and write at once; the connection is closed on return.
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	defer stop()
 	c, err := smtp.NewClient(conn, s.SMTPHost)
 	if err != nil {
 		conn.Close()
@@ -227,10 +284,19 @@ func SendMail(s Settings, m Message, to []string) error {
 	if err := c.Mail(s.MailFrom); err != nil {
 		return err
 	}
+	var refused []string
+	var answers []error
 	for _, t := range to {
 		if err := c.Rcpt(t); err != nil {
-			return err
+			var answer *textproto.Error
+			if !errors.As(err, &answer) {
+				return err // no answer: the connection is gone
+			}
+			refused, answers = append(refused, t), append(answers, err)
 		}
+	}
+	if len(refused) == len(to) {
+		return fmt.Errorf("Kein Empfänger angenommen: %w", errors.Join(answers...))
 	}
 	w, err := c.Data()
 	if err != nil {
@@ -242,16 +308,31 @@ func SendMail(s Settings, m Message, to []string) error {
 	if err := w.Close(); err != nil {
 		return err
 	}
-	return c.Quit()
+	// The server has taken the mail: how the connection ends says nothing about it any more.
+	_ = c.Quit()
+	if len(refused) > 0 {
+		return &Rejected{To: refused, Err: errors.Join(answers...)}
+	}
+	return nil
 }
 
-func mimeHeader(s string) string {
-	for _, r := range s {
-		if r > 127 {
-			return "=?utf-8?B?" + b64(s) + "?="
-		}
+// mimeHeader encodes a header value that is not plain ASCII as RFC 2047 encoded words (at most 75
+// characters each), separated by blanks.
+func mimeHeader(s string) string { return mime.BEncoding.Encode("utf-8", s) }
+
+// messageID identifies a mail. It is made from the message, so sending the same one again (after
+// an error that left open whether it arrived) keeps the ID and mail programs show it once.
+func messageID(s Settings, m Message, to []string) string {
+	t := m.Time
+	if t.IsZero() {
+		t = time.Now()
 	}
-	return s
+	sum := sha256.Sum256([]byte(strings.Join([]string{strconv.FormatInt(t.UnixNano(), 10), m.Host, m.Source, m.Title, m.Body, strings.Join(to, ",")}, "\x00")))
+	domain := "pk95monitoring.invalid"
+	if ValidAddress(s.MailFrom) {
+		domain = s.MailFrom[strings.LastIndex(s.MailFrom, "@")+1:]
+	}
+	return "<" + hex.EncodeToString(sum[:16]) + "@" + domain + ">"
 }
 
 func sendHook(ctx context.Context, s Settings, m Message) error {
@@ -300,7 +381,7 @@ func sendHook(ctx context.Context, s Settings, m Message) error {
 	if err != nil {
 		return err
 	}
-	resp, err := (&http.Client{Timeout: 20 * time.Second, Transport: netguard.Transport()}).Do(req)
+	resp, err := (&http.Client{Timeout: hookTimeout, Transport: netguard.Transport()}).Do(req)
 	if err != nil {
 		// The URL may contain a token (Gotify): never pass it on in the error.
 		var ue *url.Error
@@ -324,7 +405,7 @@ func hookText(m Message) string {
 		t = t[i+1:]
 	}
 	if len(t) > 3500 {
-		t = t[:3500] + "\n…"
+		t = strings.ToValidUTF8(t[:3500], "") + "\n…" // the cut may be within a character
 	}
 	return strings.TrimSpace(t)
 }
@@ -351,8 +432,8 @@ func BuildMail(s Settings, m Message, to []string) []byte {
 	id := fmt.Sprint(time.Now().UnixNano())
 	bMixed, bRel, bAlt := "pk95-mix-"+id, "pk95-rel-"+id, "pk95-alt-"+id
 	var b bytes.Buffer
-	fmt.Fprintf(&b, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=%q\r\n\r\n",
-		s.MailFrom, strings.Join(to, ", "), mimeHeader(Subject(m)), time.Now().Format(time.RFC1123Z), bMixed)
+	fmt.Fprintf(&b, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMessage-ID: %s\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=%q\r\n\r\n",
+		s.MailFrom, strings.Join(to, ", "), strings.ReplaceAll(mimeHeader(Subject(m)), "?= =?", "?=\r\n =?"), time.Now().Format(time.RFC1123Z), messageID(s, m, to), bMixed)
 	fmt.Fprintf(&b, "--%s\r\nContent-Type: multipart/related; boundary=%q\r\n\r\n", bMixed, bRel)
 	fmt.Fprintf(&b, "--%s\r\nContent-Type: multipart/alternative; boundary=%q\r\n\r\n", bRel, bAlt)
 	for _, part := range []struct{ ctype, body string }{{"text/plain", Text(m)}, {"text/html", HTML(m)}} {

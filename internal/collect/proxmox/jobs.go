@@ -43,12 +43,17 @@ type backupJobConf struct {
 
 func (j backupJobConf) enabled() bool { return j.Enabled == nil || *j.Enabled != 0 }
 
-// jobHistory is the cached job list and vzdump tasks of a cluster.
+// jobHistory is the cached job list and vzdump tasks of a cluster. A part that could not be
+// read keeps its last good state and is read again on the next poll.
 type jobHistory struct {
 	at    time.Time
 	jobs  []backupJobConf
-	tasks []task // finished vzdump tasks of jobHistoryWindow, all nodes
-	err   error
+	tasks map[string]nodeTasks // node -> tasks
+}
+
+type nodeTasks struct {
+	at   time.Time
+	list []task // vzdump tasks of jobHistoryWindow
 }
 
 // jobLog is what the log of a finished vzdump task says about its job.
@@ -72,27 +77,31 @@ func (c *Collector) backupJobs(ctx context.Context, cl *client, devID string, in
 	c.mu.Lock()
 	h := c.dev(devID).jobs
 	c.mu.Unlock()
-	if h == nil || now.Sub(h.at) >= jobsTTL {
-		h = &jobHistory{at: now}
-		h.jobs, h.err = cl.backupJobs(ctx)
-		if h.err == nil {
-			since := now.Add(-jobHistoryWindow).Unix()
-			for _, n := range inv.nodes {
-				if !inv.online[n.Node] {
-					continue
-				}
-				if ts, err := cl.backupTasks(ctx, n.Node, since); err == nil {
-					h.tasks = append(h.tasks, ts...)
-				}
+	next := jobHistory{tasks: map[string]nodeTasks{}}
+	if h != nil {
+		next.at, next.jobs = h.at, h.jobs
+	}
+	if now.Sub(next.at) >= jobsTTL {
+		if jobs, err := cl.backupJobs(ctx); err == nil || lasting(err) {
+			next.at, next.jobs = now, jobs
+		}
+	}
+	for _, n := range inv.nodes {
+		var nt nodeTasks
+		if h != nil {
+			nt = h.tasks[n.Node]
+		}
+		if len(next.jobs) > 0 && inv.online[n.Node] && now.Sub(nt.at) >= jobsTTL {
+			if ts, err := cl.backupTasks(ctx, n.Node, now.Add(-jobHistoryWindow).Unix()); err == nil || lasting(err) {
+				nt = nodeTasks{at: now, list: ts}
 			}
 		}
-		c.mu.Lock()
-		c.dev(devID).jobs = h
-		c.mu.Unlock()
+		next.tasks[n.Node] = nt
 	}
-	if h.err != nil {
-		return nil
-	}
+	h = &next
+	c.mu.Lock()
+	c.dev(devID).jobs = h
+	c.mu.Unlock()
 	var confs []backupJobConf
 	for _, j := range h.jobs {
 		if j.Type == "" || j.Type == "vzdump" {
@@ -104,12 +113,16 @@ func (c *Collector) backupJobs(ctx context.Context, cl *client, devID string, in
 	}
 
 	var ts []task
-	for _, t := range h.tasks {
-		if t.EndTime != 0 && t.Status != "" {
-			ts = append(ts, t)
+	for _, nt := range h.tasks {
+		for _, t := range nt.list {
+			if t.EndTime != 0 && t.Status != "" {
+				ts = append(ts, t)
+			}
 		}
 	}
-	slices.SortFunc(ts, func(a, b task) int { return cmp.Compare(b.StartTime, a.StartTime) }) // newest first
+	slices.SortFunc(ts, func(a, b task) int { // newest first
+		return cmp.Or(cmp.Compare(b.StartTime, a.StartTime), strings.Compare(a.UPID, b.UPID))
+	})
 	logs := c.jobLogs(ctx, cl, devID, ts)
 
 	byJob := map[string][]task{}

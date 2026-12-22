@@ -32,6 +32,49 @@ const aptUbuntu = `Inst libssl3 [3.0.2-0ubuntu1.14] (3.0.2-0ubuntu1.15 Ubuntu:22
 Inst tzdata [2024a-0ubuntu0.22.04] (2024a-0ubuntu0.22.04.1 Ubuntu:22.04/jammy-updates [all])
 `
 
+// aptKernel is "apt-get -s --with-new-pkgs upgrade" with a kernel update: the metapackage is
+// upgraded and pulls in the new kernel package, which is no update of its own.
+const aptKernel = `Inst linux-image-6.1.0-22-amd64 (6.1.94-1 Debian-Security:12/stable-security [amd64])
+Inst linux-image-amd64 [6.1.90-1] (6.1.94-1 Debian-Security:12/stable-security [amd64])
+Inst base-files [12.4+deb12u5] (12.4+deb12u6 Debian:12.6/stable [amd64]) []
+Conf linux-image-6.1.0-22-amd64 (6.1.94-1 Debian-Security:12/stable-security [amd64])
+`
+
+// TestAptArgsIncludeNewPackages: a plain "upgrade" keeps back every update that needs a new
+// package, among them all kernel updates.
+func TestAptArgsIncludeNewPackages(t *testing.T) {
+	if !slices.Contains(aptUpgradeArgs, "--with-new-pkgs") || !slices.Contains(aptUpgradeArgs, "-s") || aptUpgradeArgs[len(aptUpgradeArgs)-1] != "upgrade" {
+		t.Error(aptUpgradeArgs)
+	}
+}
+
+// TestUnitChecksWithoutAnswer: systemctl that did not answer says nothing about the services.
+func TestUnitChecksWithoutAnswer(t *testing.T) {
+	units := []string{"nginx", "sshd", "gone"}
+	for _, tc := range []struct {
+		name, out string
+		err       error
+		want      []string
+	}{
+		{"complete", "active\nfailed\nunknown\n", errors.New("exit status 3"), []string{"ok", "crit", "crit"}},
+		{"timeout", "", errors.New("signal: killed"), []string{"unknown", "unknown", "unknown"}},
+		{"cut off", "active\n", errors.New("signal: killed"), []string{"ok", "unknown", "unknown"}},
+	} {
+		got := unitChecks(units, tc.out, tc.err)
+		if len(got) != len(units) {
+			t.Fatalf("%s: %+v", tc.name, got)
+		}
+		for i, ch := range got {
+			if ch.Key != "svc:"+units[i] || ch.State != tc.want[i] {
+				t.Errorf("%s: %s is %s (%s), want %s", tc.name, ch.Key, ch.State, ch.Message, tc.want[i])
+			}
+			if ch.State == "unknown" && !strings.Contains(ch.Message, "signal: killed") {
+				t.Errorf("%s: message without the error: %q", tc.name, ch.Message)
+			}
+		}
+	}
+}
+
 func TestParseAptUpgrade(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -42,6 +85,7 @@ func TestParseAptUpgrade(t *testing.T) {
 		{"ubuntu", aptUbuntu, updateCount{Pending: 2, Security: 1}},
 		{"none", "Reading package lists...\n0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n", updateCount{}},
 		{"empty", "", updateCount{}},
+		{"kernel", aptKernel, updateCount{Pending: 2, Security: 1}},
 	} {
 		if got := parseAptUpgrade(tc.out); got.Pending != tc.want.Pending || got.Security != tc.want.Security {
 			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
@@ -91,7 +135,7 @@ func TestParseSystemctl(t *testing.T) {
 		t.Errorf("no failed units: %v", got)
 	}
 	states := parseIsActive([]string{"sshd", "nginx", "missing"}, "active\nfailed\n")
-	if states["sshd"] != "active" || states["nginx"] != "failed" || states["missing"] != "unknown" {
+	if _, ok := states["missing"]; ok || states["sshd"] != "active" || states["nginx"] != "failed" {
 		t.Errorf("is-active %v", states)
 	}
 	if unitStateText("inactive") != "gestoppt" || unitStateText("weird") != "weird" {
@@ -195,9 +239,9 @@ func TestFormat(t *testing.T) {
 		got, want string
 	}{
 		{humanBytes(512), "512 B"},
-		{humanBytes(1536), "1,5 KB"},
-		{humanBytes(50 * 1 << 30), "50,0 GB"},
-		{humanBytes(500 * 1 << 30), "500 GB"},
+		{humanBytes(1536), "1,5 KiB"},
+		{humanBytes(50 * 1 << 30), "50,0 GiB"},
+		{humanBytes(500 * 1 << 30), "500 GiB"},
 		{humanDuration(90061), "1 Tag 1 Std."},
 		{humanDuration(3 * 86400), "3 Tage 0 Std."},
 		{humanDuration(3700), "1 Std. 1 Min."},

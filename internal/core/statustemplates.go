@@ -194,7 +194,7 @@ func (c *Core) ApplyStatusTemplate(pageID, id, input string) (StatusPage, string
 			c.mu.Lock()
 			defer c.mu.Unlock()
 			for _, d := range c.devices {
-				if slices.ContainsFunc(d.Checks, func(n model.NetCheck) bool { return n.Type == model.NetHTTP && n.Target == u }) {
+				if d.Enabled && slices.ContainsFunc(d.Checks, func(n model.NetCheck) bool { return n.Type == model.NetHTTP && n.Target == u }) {
 					return d, true
 				}
 			}

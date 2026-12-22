@@ -2,7 +2,10 @@ package core
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -81,12 +84,17 @@ func TestMonthlyReportMail(t *testing.T) {
 		t.Fatal(f, err)
 	}
 	var sent [][]string
-	e.c.Mail = func(_ notify.Settings, m notify.Message, to []string) error { sent = append(sent, to); return nil }
+	e.c.Mail = func(_ context.Context, _ notify.Settings, m notify.Message, to []string) error {
+		sent = append(sent, to)
+		return nil
+	}
 
 	// Due once from the 1st at 06:00 on.
 	e.c.Now = func() time.Time { return time.Date(2026, 11, 1, 7, 0, 0, 0, time.Local) }
-	e.c.maybeMonthlyReport()
-	e.c.maybeMonthlyReport()
+	for range 2 {
+		e.c.maybeMonthlyReport()
+		e.wait()
+	}
 	if len(sent) != 1 || strings.Join(sent[0], ",") != "chef@example.org,it@example.org" {
 		t.Fatalf("sent %v", sent)
 	}
@@ -100,7 +108,119 @@ func TestMonthlyReportMail(t *testing.T) {
 	_, _ = e.c.SaveSettings(s)
 	e.c.Now = func() time.Time { return time.Date(2026, 12, 1, 7, 0, 0, 0, time.Local) }
 	e.c.maybeMonthlyReport()
+	e.wait()
 	if len(sent) != 1 {
 		t.Fatalf("sent while off %v", sent)
+	}
+}
+
+// reportEnv has the monthly report switched on; Mail answers with *ret and collects the titles.
+func reportEnv(t *testing.T) (e *env, sent func() []string, ret *error) {
+	t.Helper()
+	e = newEnv(t, Options{})
+	s := e.c.Settings()
+	s.Notify.SMTPHost, s.Notify.MailFrom, s.Notify.MailTo = "smtp.example.org", "mon@example.org", "chef@example.org, weg@example.org"
+	s.Report.Enabled = true
+	if f, err := e.c.SaveSettings(s); err != nil || len(f) > 0 {
+		t.Fatal(f, err)
+	}
+	var mu sync.Mutex
+	var titles []string
+	ret = new(error)
+	e.c.Mail = func(_ context.Context, _ notify.Settings, m notify.Message, _ []string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		titles = append(titles, strings.TrimPrefix(m.Title, "Verfügbarkeitsbericht "))
+		return *ret
+	}
+	return e, func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(titles) }, ret
+}
+
+// Only the previous month sent by hand counts as the automatic report.
+func TestReportSentByHand(t *testing.T) {
+	e, sent, _ := reportEnv(t) // 11.11.2026
+	month := func(m time.Month) {
+		t.Helper()
+		if err := e.c.SendReport(context.Background(), time.Date(2026, m, 1, 0, 0, 0, 0, time.Local)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tick := func() { e.c.maybeMonthlyReport(); e.wait() }
+	month(time.October)
+	tick()
+	month(time.September) // an older one: October is not due again
+	tick()
+	month(time.November) // the running one: the whole month is still due on the 1st
+	tick()
+	e.at(time.Date(2026, 12, 1, 7, 0, 0, 0, time.Local))
+	tick()
+	tick()
+	if got := strings.Join(sent(), ", "); got != "Oktober 2026, September 2026, November 2026, November 2026" {
+		t.Fatalf("sent %s", got)
+	}
+}
+
+// Refused recipients: the report went out, so it is not sent again every hour.
+func TestReportRejectedRecipient(t *testing.T) {
+	e, sent, ret := reportEnv(t)
+	*ret = &notify.Rejected{To: []string{"weg@example.org"}, Err: errors.New("550 no such user")}
+	for range 3 {
+		e.c.maybeMonthlyReport()
+		e.wait()
+	}
+	if len(sent()) != 1 {
+		t.Fatalf("sent %v", sent())
+	}
+	if b := lastEventBody(t, e, "Monatsbericht nicht an alle verschickt"); !strings.Contains(b, "weg@example.org") {
+		t.Fatalf("event %q", b)
+	}
+	if b := lastEventBody(t, e, "Monatsbericht verschickt"); !strings.Contains(b, "chef@example.org") || strings.Contains(b, "weg@example.org") {
+		t.Fatalf("event %q", b)
+	}
+}
+
+// A slow mail server holds up neither the caller (the Run loop), nor is the report sent twice.
+func TestReportInBackground(t *testing.T) {
+	e, _, _ := reportEnv(t)
+	calls, release := make(chan struct{}, 10), make(chan struct{})
+	e.c.Mail = func(context.Context, notify.Settings, notify.Message, []string) error {
+		calls <- struct{}{}
+		<-release
+		return nil
+	}
+	returned := make(chan struct{})
+	go func() {
+		e.c.maybeMonthlyReport()
+		e.c.maybeMonthlyReport()
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("waits for the mail server")
+	}
+	<-calls
+	if err := e.c.SendReport(context.Background(), time.Date(2026, 10, 1, 0, 0, 0, 0, time.Local)); err == nil {
+		t.Error("sent by hand while it is being sent")
+	}
+	close(release)
+	e.wait()
+	if len(calls) != 0 {
+		t.Errorf("%d more mails", len(calls))
+	}
+	// a failure leaves it due
+	e.at(time.Date(2026, 12, 1, 7, 0, 0, 0, time.Local))
+	n := 0
+	e.c.Mail = func(context.Context, notify.Settings, notify.Message, []string) error {
+		n++
+		return errors.New("kaputt")
+	}
+	for range 2 {
+		e.c.maybeMonthlyReport()
+		e.wait()
+	}
+	if n != 2 {
+		t.Errorf("%d attempts", n)
 	}
 }

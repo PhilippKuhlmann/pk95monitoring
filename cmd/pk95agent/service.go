@@ -170,6 +170,65 @@ func waitStopped(s service.Service) {
 	}
 }
 
+// replaceService stops an existing service, runs prepare (new config and binary) and sets the
+// service up and starts it. When a step fails, the service that ran before is started again: a
+// failed installation must not end the monitoring of the host.
+func replaceService(s service.Service, prepare func() error) (err error) {
+	before, statusErr := s.Status()
+	installed := statusErr == nil
+	if installed {
+		fmt.Println("Vorhandener Dienst wird gestoppt …")
+		_ = s.Stop()
+		waitStopped(s)
+		defer func() {
+			if err != nil {
+				restoreService(s, before == service.StatusRunning)
+			}
+		}()
+	}
+	if err := prepare(); err != nil {
+		return err
+	}
+	if installed {
+		_ = s.Uninstall()
+	}
+	if err := setupService(s); err != nil {
+		return err
+	}
+	if err := s.Start(); err != nil {
+		return fmt.Errorf("Dienst starten: %w", err)
+	}
+	return nil
+}
+
+func setupService(s service.Service) error {
+	if err := s.Install(); err != nil {
+		return fmt.Errorf("Dienst einrichten: %w", err)
+	}
+	if err := agent.ConfigureRecovery(agent.ServiceName); err != nil {
+		fmt.Fprintln(os.Stderr, "Hinweis: Wiederherstellungsoptionen des Dienstes nicht gesetzt:", err)
+	}
+	return nil
+}
+
+// restoreService brings back the service after a failed installation.
+func restoreService(s service.Service, start bool) {
+	if _, err := s.Status(); err != nil { // already removed
+		if err := setupService(s); err != nil {
+			fmt.Fprintln(os.Stderr, "Der vorhandene Dienst ist nicht wieder eingerichtet:", err)
+			return
+		}
+	}
+	if !start {
+		return
+	}
+	if err := s.Start(); err != nil {
+		fmt.Fprintln(os.Stderr, "Der vorhandene Dienst startet nicht wieder:", err)
+		return
+	}
+	fmt.Fprintln(os.Stderr, "Der vorhandene Dienst läuft wieder.")
+}
+
 // installBinary copies the running executable to target unless it already runs from there.
 func installBinary(target string) error {
 	self, err := os.Executable()
@@ -196,6 +255,9 @@ func installBinary(target string) error {
 		return err
 	}
 	_, err = io.Copy(dst, src)
+	if err == nil {
+		err = dst.Sync() // on disk before it replaces the old binary
+	}
 	if cerr := dst.Close(); err == nil {
 		err = cerr
 	}

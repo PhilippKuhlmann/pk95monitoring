@@ -164,6 +164,23 @@ func TestRegisterAndReport(t *testing.T) {
 		t.Errorf("400 report was buffered")
 	}
 
+	// A proxy whose backend is away (404 for everything): nothing is lost, neither the live
+	// report nor the buffered ones, and each cycle sends one request only.
+	fs.set(http.StatusNotFound)
+	for i := range 3 {
+		if wait, _ := a.Cycle(ctx); wait != 20*time.Second {
+			t.Errorf("404: wait %v", wait)
+		}
+		if a.Buffer.Len() != i+1 {
+			t.Errorf("404 cycle %d: %d reports buffered", i+1, a.Buffer.Len())
+		}
+	}
+	fs.set(0)
+	a.Cycle(ctx)
+	if n := len(fs.take()); n != 4 || a.Buffer.Len() != 0 {
+		t.Errorf("after the 404: %d reports delivered, %d left", n, a.Buffer.Len())
+	}
+
 	// Token rejected: buffered, and the agent slows down.
 	a.Client, _ = NewClient(srv.URL, "revoked", fp, false)
 	fs.set(0)

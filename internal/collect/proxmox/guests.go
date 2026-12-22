@@ -77,9 +77,10 @@ func (c *Collector) guestChecks(ctx context.Context, cl *client, d model.Device,
 			}
 		}
 		if inv.online[g.Node] {
-			if list, ok := c.guestSnapshots(ctx, cl, d.ID, g, now, &snapReads); ok {
-				addSnapshots(&ch, inst, list, now)
-			}
+			list, err := c.guestSnapshots(ctx, cl, d.ID, g, now, &snapReads)
+			addSnapshots(&ch, inst, list, now)
+			// The age of the snapshots is missing for now, not gone (an unknown check keeps its alerts anyway).
+			ch.Unreadable = err != nil && !lasting(err) && ch.State != model.StateUnknown
 		}
 		checks = append(checks, ch)
 	}

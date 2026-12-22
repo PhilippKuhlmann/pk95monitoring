@@ -24,22 +24,23 @@ type winService struct {
 
 // serviceChecks reports the configured services (names must run; patterns and the central
 // list: every matching service that runs or starts automatically) and, with
-// WatchAutoServices, every automatic-start service that is not running.
-func serviceChecks(cfg Config, uptime uint64) []model.Check {
+// WatchAutoServices, every automatic-start service that is not running. With an error the only
+// check carries its message.
+func serviceChecks(cfg Config, uptime uint64) ([]model.Check, error) {
 	if len(cfg.Services) == 0 && len(cfg.CentralServices) == 0 && !cfg.WatchAutoServices {
-		return nil
+		return nil, nil
 	}
 	// Least privilege, so "pk95agent once" also works without elevation.
 	h, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT|windows.SC_MANAGER_ENUMERATE_SERVICE)
 	if err != nil {
 		return []model.Check{{Key: "services", Name: "Dienste", Group: groupServices, State: model.StateUnknown,
-			Message: "Dienststeuerung nicht erreichbar: " + err.Error()}}
+			Message: "Dienststeuerung nicht erreichbar: " + err.Error()}}, err
 	}
 	defer windows.CloseServiceHandle(h)
 	list, err := enumServices(h)
 	if err != nil {
 		return []model.Check{{Key: "services", Name: "Dienste", Group: groupServices, State: model.StateUnknown,
-			Message: "Dienste nicht lesbar: " + err.Error()}}
+			Message: "Dienste nicht lesbar: " + err.Error()}}, err
 	}
 	byName := make(map[string]winService, len(list))
 	entries := make([]svcEntry, 0, len(list))
@@ -82,7 +83,7 @@ func serviceChecks(cfg Config, uptime uint64) []model.Check {
 			out = append(out, winServiceCheck(s))
 		}
 	}
-	return out
+	return out, nil
 }
 
 func winServiceCheck(s winService) model.Check {

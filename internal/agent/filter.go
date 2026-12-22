@@ -19,6 +19,50 @@ var skipFSTypes = map[string]bool{
 	"binfmt_misc": true, "ramfs": true, "rpc_pipefs": true, "devfs": true, "nullfs": true, "devicefs": true,
 }
 
+// mountModes remembers which file systems are meant to be writable: those seen writable
+// before and those /etc/fstab does not mount read-only. The kernel remounts such a file system
+// read-only after an error – the moment its check matters most.
+type mountModes struct {
+	seen  map[string]bool // device and mount point, seen writable
+	fstab map[string]bool // mount point → writable
+}
+
+func mountID(p disk.PartitionStat) string { return p.Device + "\x00" + p.Mountpoint }
+
+// observe records the writable mounts of this report.
+func (m *mountModes) observe(parts []disk.PartitionStat) {
+	if m.seen == nil {
+		m.seen = map[string]bool{}
+	}
+	for _, p := range parts {
+		if !readOnly(p.Opts) {
+			m.seen[mountID(p)] = true
+		}
+	}
+}
+
+// lostWrite reports whether a mount that should be writable is read-only.
+func (m *mountModes) lostWrite(p disk.PartitionStat) bool {
+	return readOnly(p.Opts) && (m.seen[mountID(p)] || m.fstab[p.Mountpoint])
+}
+
+// parseFstab maps the mount points of /etc/fstab to whether they are mounted writable.
+func parseFstab(text string) map[string]bool {
+	out := map[string]bool{}
+	for line := range strings.Lines(text) {
+		f := strings.Fields(line)
+		if len(f) < 4 || strings.HasPrefix(f[0], "#") || readOnlyFS[strings.ToLower(f[2])] {
+			continue
+		}
+		mount := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\134`, `\`).Replace(f[1])
+		out[mount] = !readOnly(strings.Split(f[3], ","))
+	}
+	return out
+}
+
+// readOnlyFS are file systems that cannot be written at all (media, images).
+var readOnlyFS = map[string]bool{"iso9660": true, "udf": true, "cdfs": true, "erofs": true, "cramfs": true, "romfs": true, "squashfs": true}
+
 var skipMountPrefixes = []string{
 	"/snap/", "/proc/", "/sys/", "/dev/", "/run/", "/var/lib/docker/", "/var/lib/containers/",
 	"/var/snap/", "/System/Volumes/", "/private/var/", "/Library/Developer/",
@@ -43,13 +87,14 @@ func skipMount(fstype, mount string) bool {
 }
 
 // filterPartitions drops pseudo mounts and keeps one mount per device (the shortest path,
-// e.g. "/" instead of a bind mount of the same file system).
-func filterPartitions(parts []disk.PartitionStat) []disk.PartitionStat {
+// e.g. "/" instead of a bind mount of the same file system). Read-only mounts (ISO, recovery,
+// images) are full by design and dropped, unless lost says they should be writable.
+func filterPartitions(parts []disk.PartitionStat, lost func(disk.PartitionStat) bool) []disk.PartitionStat {
 	byDev := map[string]int{}
 	var out []disk.PartitionStat
 	for _, p := range parts {
-		if skipMount(p.Fstype, p.Mountpoint) || p.Mountpoint != "/" && readOnly(p.Opts) {
-			continue // read-only mounts (ISO, recovery, images) are full by design
+		if skipMount(p.Fstype, p.Mountpoint) || p.Mountpoint != "/" && readOnly(p.Opts) && (readOnlyFS[strings.ToLower(p.Fstype)] || !lost(p)) {
+			continue
 		}
 		dev := p.Device
 		if dev == "" || dev == "none" {

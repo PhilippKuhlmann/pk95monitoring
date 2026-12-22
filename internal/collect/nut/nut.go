@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"pk95monitoring/internal/collect/httpx"
 	"pk95monitoring/internal/model"
 )
 
@@ -74,12 +75,13 @@ func listErr(err error) error {
 	return err
 }
 
+// names lists the UPS for a message.
 func names(es []upsEntry) string {
 	n := make([]string, len(es))
 	for i, e := range es {
 		n[i] = e.name
 	}
-	return strings.Join(n, ", ")
+	return httpx.Clip(strings.Join(n, ", "))
 }
 
 // Collect polls the NUT server at d.Host and returns one check per UPS. The error is set
@@ -100,10 +102,15 @@ func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check,
 	if err != nil {
 		return nil, err
 	}
+	total := len(sel)
+	sel = sel[:min(total, maxUPS)]
 	multi := len(sel) > 1
 	checks := make([]model.Check, 0, len(sel))
 	for _, u := range sel {
 		ck := model.Check{Key: "nut:" + u.name, Name: checkName(u), Group: "USV", Facts: map[string]string{}}
+		if total > len(sel) && len(checks) == 0 {
+			ck.Facts["Hinweis"] = fmt.Sprintf("Nur %d von %d USV ausgewertet", len(sel), total)
+		}
 		if missing {
 			ck.State = model.StateUnknown
 			ck.Message = "USV „" + u.name + "“ ist auf dem NUT-Server nicht bekannt"
@@ -375,7 +382,7 @@ func Test(ctx context.Context, host string, cfg model.NUTConfig) (TestResult, er
 		}
 		return TestResult{}, errors.New(msg)
 	}
-	for _, u := range sel {
+	for _, u := range sel[:min(len(sel), maxUPS)] {
 		info := UPSInfo{Name: u.name, Desc: u.desc}
 		raw, err := cl.vars(u.name)
 		switch code := errCode(err); {

@@ -94,6 +94,9 @@ type Container struct {
 	Service   string `json:"service"`  // Compose service
 	OneOff    bool   `json:"one_off"`  // docker compose run
 	Ports     string `json:"ports"`
+	// ReadError: the engine lists the container but did not tell its details; everything but
+	// the name, image, project, ports and State is unknown then.
+	ReadError string `json:"read_error,omitempty"`
 
 	HasStats bool    `json:"has_stats"`
 	CPU      float64 `json:"cpu"` // % of the host's CPUs (of the limit, if one is set)
@@ -121,6 +124,32 @@ func (c Container) mustRun() bool {
 		return c.ExitCode != 0
 	}
 	return c.Project != "" && !c.OneOff && c.ExitCode != 0
+}
+
+// startFailed reports whether a container that should run never started: the engine could not
+// start it (port in use, missing volume or program) and leaves it in the state "created".
+func (c Container) startFailed() bool {
+	if c.State != "created" || c.Error == "" && c.ExitCode == 0 {
+		return false
+	}
+	switch c.Policy {
+	case "always", "unless-stopped", "on-failure":
+		return true
+	}
+	return c.Project != "" && !c.OneOff
+}
+
+// statusError is an answer of the engine other than 200.
+type statusError struct {
+	code int
+	msg  string
+}
+
+func (e *statusError) Error() string {
+	if e.msg != "" {
+		return fmt.Sprintf("HTTP %d: %s", e.code, e.msg)
+	}
+	return fmt.Sprintf("HTTP %d", e.code)
 }
 
 // Client talks to the Engine API.
@@ -167,10 +196,8 @@ func (c *Client) get(ctx context.Context, path string, timeout time.Duration, v 
 		var e struct {
 			Message string `json:"message"`
 		}
-		if json.Unmarshal(body, &e) == nil && e.Message != "" {
-			return fmt.Errorf("HTTP %d: %s", resp.StatusCode, e.Message)
-		}
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
+		_ = json.Unmarshal(body, &e)
+		return &statusError{code: resp.StatusCode, msg: e.Message}
 	}
 	return json.Unmarshal(body, v)
 }
@@ -264,11 +291,28 @@ type cpuStats struct {
 	Online int     `json:"online_cpus"`
 }
 
-// statsWorkers bounds the parallel stats requests (each takes about a second: the engine
-// samples twice to compute the CPU usage).
-const statsWorkers = 8
+// workers bounds the parallel requests per container (one for the stats takes about a second:
+// the engine samples twice to compute the CPU usage).
+const workers = 8
 
-// Query reads the engine and all containers.
+// forEach runs fn for every container, at most workers at a time.
+func forEach(cts []Container, fn func(*Container)) {
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, workers)
+	for i := range cts {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(ct *Container) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			fn(ct)
+		}(&cts[i])
+	}
+	wg.Wait()
+}
+
+// Query reads the engine and all containers: first the state of each one, then the slow stats.
+// When ctx ends during the stats, the containers left have none.
 func (c *Client) Query(ctx context.Context) (Report, error) {
 	var v apiVersion
 	if err := c.get(ctx, "/version", 10*time.Second, &v); err != nil {
@@ -291,28 +335,33 @@ func (c *Client) Query(ctx context.Context) (Report, error) {
 	for i, it := range list {
 		r.Cts[i] = fromList(it)
 	}
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, statsWorkers)
-	for i := range r.Cts {
-		wg.Add(1)
-		go func(ct *Container) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			var in apiInspect
-			if err := c.get(ctx, "/containers/"+ct.ID+"/json", 10*time.Second, &in); err == nil {
-				applyInspect(ct, in)
-			}
-			if ct.State != "running" {
-				return
-			}
-			var st apiStats
-			if err := c.get(ctx, "/containers/"+ct.ID+"/stats?stream=false", 15*time.Second, &st); err == nil {
-				applyStats(ct, st, r.MemTotal)
-			}
-		}(&r.Cts[i])
+	const gone = "gone"
+	forEach(r.Cts, func(ct *Container) {
+		var in apiInspect
+		err := c.get(ctx, "/containers/"+ct.ID+"/json", 10*time.Second, &in)
+		var se *statusError
+		switch {
+		case err == nil:
+			applyInspect(ct, in)
+		case errors.As(err, &se) && se.code == http.StatusNotFound:
+			ct.State = gone // removed since the list was read
+		default:
+			ct.ReadError = err.Error()
+		}
+	})
+	if err := ctx.Err(); err != nil {
+		return Report{}, fmt.Errorf("Container nicht rechtzeitig gelesen: %w", err)
 	}
-	wg.Wait()
+	r.Cts = slices.DeleteFunc(r.Cts, func(ct Container) bool { return ct.State == gone })
+	forEach(r.Cts, func(ct *Container) {
+		if ct.State != "running" || ct.ReadError != "" || ctx.Err() != nil {
+			return
+		}
+		var st apiStats
+		if err := c.get(ctx, "/containers/"+ct.ID+"/stats?stream=false", 15*time.Second, &st); err == nil {
+			applyStats(ct, st, r.MemTotal)
+		}
+	})
 	return r, nil
 }
 
@@ -447,6 +496,11 @@ func (t *Tracker) Update(r *Report, now time.Time) {
 	for i := range r.Cts {
 		c := &r.Cts[i]
 		p, ok := t.prev[c.Name]
+		if c.ReadError != "" {
+			// Nothing was read: the next reading is compared with the last real one.
+			next[c.Name] = p
+			continue
+		}
 		if ok && p.id == c.ID {
 			for n := c.Restarts - p.restarts; n > 0; n-- {
 				t.restarts[c.Name] = append(t.restarts[c.Name], now.Unix())
@@ -551,6 +605,10 @@ func ctCheck(c Container, now time.Time) model.Check {
 	inst := c.Name
 	ch.Facts["Image"] = c.Image
 	ch.Facts["ID"] = shortID(c.ID)
+	if c.ReadError != "" {
+		ch.State, ch.Message = model.StateUnknown, "Zustand nicht lesbar: "+truncate(c.ReadError, 200)
+		return ch
+	}
 	if t, ok := policyText[c.Policy]; ok {
 		ch.Facts["Neustart-Richtlinie"] = t
 	}
@@ -636,6 +694,13 @@ func ctCheck(c Container, now time.Time) model.Check {
 		ch.Message = "angehalten (pausiert)"
 	case "created":
 		ch.Message = "angelegt, nie gestartet"
+		if c.startFailed() {
+			ch.State = model.StateCrit
+			ch.Message = "startet nicht – " + ended()
+			if c.Error != "" {
+				ch.Message = "startet nicht – " + truncate(c.Error, 200)
+			}
+		}
 	case "removing":
 		ch.Message = "wird entfernt"
 	default: // exited, dead

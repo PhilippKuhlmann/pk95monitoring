@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -38,12 +39,23 @@ func (c *Core) pushCentral(ctx context.Context) {
 	}
 }
 
-// redactedURL hides a password in the URL (events are shown to every signed-in user).
+// redactedURL hides a password and the query, which may hold a token, in the URL (events are
+// shown to every signed-in user).
 func redactedURL(raw string) string {
 	if u, err := url.Parse(raw); err == nil {
+		u.RawQuery, u.Fragment = "", ""
 		return u.Redacted()
 	}
 	return "(ungültige Adresse)"
+}
+
+// withoutURL drops the address a url.Error repeats in full.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
 }
 
 func (c *Core) postSummary(ctx context.Context, cs CentralSettings) error {
@@ -55,14 +67,14 @@ func (c *Core) postSummary(ctx context.Context, cs CentralSettings) error {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cs.URL, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("Ungültige Adresse: %w", err)
+		return fmt.Errorf("Ungültige Adresse: %w", withoutURL(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+cs.Token)
 	req.Header.Set("User-Agent", "PK95-Monitoring/"+c.Opt.Version)
 	res, err := centralClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("Zentrale nicht erreichbar: %w", err)
+		return fmt.Errorf("Zentrale nicht erreichbar: %w", withoutURL(err))
 	}
 	defer res.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))

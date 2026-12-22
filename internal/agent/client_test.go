@@ -89,19 +89,27 @@ func TestFingerprintPinning(t *testing.T) {
 
 func TestClientStatusErrors(t *testing.T) {
 	var code atomic.Int32
+	var body atomic.Value
 	srv, fp := tlsServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(int(code.Load()))
-		w.Write([]byte(`{"error":"kaputt"}`))
+		w.Write([]byte(body.Load().(string)))
 	})
+	const own, proxy = `{"error":"kaputt"}`, "<html>404 page not found</html>"
 	c, _ := NewClient(srv.URL, "tok", fp, false)
 	for _, tc := range []struct {
 		code               int
+		body               string
 		permanent, unauthz bool
 	}{
-		{400, true, false}, {404, true, false}, {401, false, true}, {408, false, false},
-		{429, false, false}, {500, false, false}, {503, false, false},
+		{400, own, true, false}, {413, own, true, false}, {422, own, true, false}, {413, proxy, true, false},
+		{401, own, false, true}, {401, proxy, false, true},
+		// a proxy or firewall in front of the server: the reports are kept
+		{400, proxy, false, false}, {403, proxy, false, false}, {404, proxy, false, false}, {404, own, false, false},
+		{405, proxy, false, false}, {409, own, false, false},
+		{408, own, false, false}, {429, own, false, false}, {500, own, false, false}, {502, proxy, false, false}, {503, own, false, false},
 	} {
 		code.Store(int32(tc.code))
+		body.Store(tc.body)
 		_, err := c.Report(context.Background(), model.AgentReport{})
 		if err == nil {
 			t.Fatalf("%d: no error", tc.code)

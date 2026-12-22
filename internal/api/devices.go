@@ -232,7 +232,11 @@ func (s *Server) maintenance(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, redactDevice(d))
+	out := redactDevice(d)
+	if currentUser(r).Role != store.RoleAdmin { // as GET: operators do not see how it is reached
+		out = out.withoutAccess()
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // discovery accepts new checks and removes vanished ones from the device's inventory.
@@ -723,6 +727,31 @@ func (s *Server) setGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"changed": n})
+}
+
+// renameFolder renames a folder everywhere it is used.
+func (s *Server) renameFolder(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		From string `json:"from"`
+		To   string `json:"to"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	n, errs, err := s.C.RenameFolder(req.From, req.To)
+	if msg := errs["to"]; msg != "" {
+		fieldErrs(w, map[string]string{"group": msg}) // the field of the dialog
+		return
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "Den Ordner gibt es nicht mehr. Bitte die Seite neu laden.")
+		return
+	}
+	if err != nil {
+		internalErr(w, "rename folder", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, n)
 }
 
 // reportMailPreview shows the monthly report mail of ?month=YYYY-MM (default: last month)

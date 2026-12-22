@@ -62,8 +62,5 @@ func journal(ctx context.Context, args []string) (string, string, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "journalctl", append(append([]string{}, args...), journalFields)...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C", "SYSTEMD_PAGER=")
-	stdout, stderr := newCappedBuffer(maxJournalOutput), newCappedBuffer(maxCommandStderr)
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-	err := cmd.Run()
-	return stdout.String(), stderr.String(), err
+	return runCapped(cmd, maxJournalOutput)
 }

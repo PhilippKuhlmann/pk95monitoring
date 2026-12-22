@@ -367,7 +367,7 @@ func TestPoETimeoutIsPartial(t *testing.T) {
 		}
 		return flaky{Session: s, fail: "1.3.6.1.2.1.105"}, nil
 	}
-	m := collect(t, c, device("usw", model.SNMPConfig{}))
+	m := collectPartial(t, c, device("usw", model.SNMPConfig{}), "snmp:poe")
 	if ck := mustCheck(t, m, "snmp:system"); ck.State != model.StateUnknown || !strings.Contains(ck.Message, "PoE") {
 		t.Errorf("system: %+v", ck)
 	}

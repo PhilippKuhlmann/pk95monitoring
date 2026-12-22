@@ -164,6 +164,21 @@ func TestAgentDevUpdate(t *testing.T) {
 	}
 }
 
+// After going back to an older server the agents keep their newer version.
+func TestAgentNoDowngrade(t *testing.T) {
+	dir := t.TempDir()
+	writeAgentBinary(t, dir)
+	e := newEnv(t, Options{AgentDir: dir, Version: "1.2.0"})
+	id := e.agentDevice(t, "a", nil)
+	for ver, offered := range map[string]bool{"1.1.9": true, "1.2.0": false, "1.3.0": false, "dev": true} {
+		e.clk.Add(time.Minute)
+		r, err := e.c.IngestReport(id, model.AgentReport{OS: "linux", Arch: "amd64", Version: ver, Time: e.clk.Now().Unix()})
+		if err != nil || (r.Update != nil) != offered {
+			t.Errorf("agent %s: update %+v, %v", ver, r.Update, err)
+		}
+	}
+}
+
 func TestAgentSilenceAndBuffered(t *testing.T) {
 	e := newEnv(t, Options{})
 	id := e.agentDevice(t, "db01", nil)

@@ -31,7 +31,7 @@ const (
 // accepted there. Backup groups, jobs and their tasks also come and go with the backups, and
 // a new job must alert at once instead of waiting as "new" until somebody accepts it.
 func inventoryKey(k string) bool {
-	return k != "" && k != reachKey && k != model.DiscoveryKey && !strings.HasPrefix(k, "net:") &&
+	return k != "" && k != reachKey && k != partialKey && k != model.DiscoveryKey && !strings.HasPrefix(k, "net:") &&
 		!model.SeparateCheck(k) && !strings.HasPrefix(k, "hv:") // Hyper-V VMs move (cluster, Replica failover)
 }
 
@@ -76,8 +76,9 @@ func modeOf(d model.Device, rt *devState, key string) string {
 }
 
 // discover merges a successful collection (all checks, before rules switch any off) into
-// the inventory of d. Caller holds c.mu.
-func discover(d model.Device, rt *devState, checks []model.Check, now int64) {
+// the inventory of d. The checks of areas that could not be read (areas) are neither missing nor
+// gone, and those of the first inventory are still expected. Caller holds c.mu.
+func discover(d model.Device, rt *devState, checks []model.Check, areas []model.FailedArea, now int64) {
 	seen := map[string]model.Check{}
 	for _, ch := range checks {
 		if inventoryKey(ch.Key) {
@@ -97,6 +98,8 @@ func discover(d model.Device, rt *devState, checks []model.Check, now int64) {
 		}
 		if ch, ok := seen[it.Key]; ok {
 			it.Name, it.Group, it.Last, it.Missing, it.Removable = ch.Name, ch.Group, now, 0, ch.Removable
+		} else if _, miss := unread(areas, it.Key); miss {
+			// no word about it
 		} else if rt.acceptUnseen {
 			continue // the selection changed: what is gone now was deselected, not lost
 		} else {
@@ -125,7 +128,11 @@ func discover(d model.Device, rt *devState, checks []model.Check, now int64) {
 		inv = append(inv, model.InventoryItem{Key: ch.Key, Name: ch.Name, Group: ch.Group, First: now, Last: now,
 			New: !first && !auto && !decided(ch.Key), Removable: ch.Removable})
 	}
-	rt.acceptUnseen, rt.acceptMax = false, 0
+	if len(areas) == 0 {
+		rt.acceptUnseen, rt.acceptMax = false, 0
+	} else if first {
+		rt.acceptUnseen = true // the baseline is not complete yet
+	}
 	if len(inv) > maxInventory {
 		// keep the present keys: drop the ones missing longest
 		slices.SortStableFunc(inv, func(a, b model.InventoryItem) int { return a.Missing - b.Missing })

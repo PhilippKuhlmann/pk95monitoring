@@ -66,14 +66,15 @@ var sfosServiceNames = map[int]struct {
 // (when HOST-RESOURCES-MIB had none), snmp:ha, snmp:lic:<name>, snmp:vpn:<name> and
 // snmp:services.
 func (p *poll) sophos() {
+	all := []string{"snmp:mem", "snmp:storage:Firewall", "snmp:ha", "snmp:lic:", "snmp:vpn:", "snmp:services"}
 	v, err := get(p.s, sfosDeviceType, sfosFWVersion, sfosAppKey, sfosDiskCap, sfosDiskPct, sfosMemCap, sfosMemPct,
 		sfosSwapPct, sfosLiveUsers, sfosHAStatus, sfosHAState, sfosHAPeerState, sfosHAMode, sfosHAPeerIP)
 	if err != nil {
-		p.partial("Sophos", err)
+		p.partial("Sophos", err, all...)
 		return
 	}
+	p.vendorData(len(v) > 0, "Keine Sophos-Daten (SFOS-FIREWALL-MIB) gefunden", all...)
 	if len(v) == 0 {
-		p.problem(model.StateUnknown, "Keine Sophos-Daten (SFOS-FIREWALL-MIB) gefunden")
 		return
 	}
 	p.facts["Modell"] = v.str(sfosDeviceType)
@@ -154,7 +155,7 @@ func (p *poll) sophosLicenses() {
 	}
 	v, err := get(p.s, oids...)
 	if err != nil {
-		p.optional("Lizenzen", err)
+		p.optional("Lizenzen", err, "snmp:lic:")
 		return
 	}
 	for _, l := range sfosLicenses {
@@ -230,14 +231,16 @@ var sfosIPSecTypes = map[int]string{1: "Host-zu-Host", 2: "Site-to-Site", 3: "Tu
 func (p *poll) sophosVPN() {
 	t, err := walkTable(p.s, sfosIPSecRow, ipsecName, ipsecDescr, ipsecPolicy, ipsecMode, ipsecType, ipsecGwPort, ipsecStatus, ipsecActivated)
 	if err != nil {
-		p.optional("IPsec", err)
+		p.optional("IPsec", err, "snmp:vpn:")
 		return
 	}
+	names := map[string]bool{}
 	for _, r := range t.rows {
 		name := t.str(ipsecName, r)
 		if name == "" {
 			continue
 		}
+		name = uniqueName(names, name, r)
 		ck := model.Check{Key: "snmp:vpn:" + name, Name: "VPN " + name, Group: "VPN", State: model.StateOK, Facts: map[string]string{}}
 		for col, label := range map[int]string{ipsecDescr: "Beschreibung", ipsecPolicy: "Richtlinie", ipsecMode: "Modus", ipsecGwPort: "Gateway"} {
 			if s := t.str(col, r); s != "" {
@@ -277,7 +280,7 @@ func (p *poll) sophosServices() {
 	}
 	v, err := get(p.s, oids...)
 	if err != nil {
-		p.optional("Dienste", err)
+		p.optional("Dienste", err, "snmp:services")
 		return
 	}
 	if len(v) == 0 {

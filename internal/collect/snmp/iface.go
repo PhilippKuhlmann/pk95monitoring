@@ -107,10 +107,7 @@ func readInterfaces(s Session) ([]iface, error) {
 		if f.name == "" {
 			f.name = "if" + r
 		}
-		if names[strings.ToLower(f.name)] {
-			f.name += " (" + r + ")"
-		}
-		names[strings.ToLower(f.name)] = true
+		f.name = uniqueName(names, f.name, r)
 
 		if hs, ok := x.uint(ifHighSpeed, r); ok && hs > 0 {
 			f.speed = hs * 1_000_000
@@ -164,7 +161,7 @@ func (p *poll) interfaces(ifs []iface, err error) {
 			State: model.StateUnknown, Message: msg, Facts: map[string]string{"Alarm bei Link-Ausfall": "ja"}}
 	}
 	if err != nil {
-		p.partial("Schnittstellen", err)
+		p.partial("Schnittstellen", err, "snmp:if:")
 		emitted := map[string]bool{}
 		for _, w := range watchList {
 			if ck := missingCheck(w, "Abfrage fehlgeschlagen"); !emitted[ck.Key] {
