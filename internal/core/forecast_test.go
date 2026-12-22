@@ -217,3 +217,28 @@ func TestGrowthRateGarbageCollection(t *testing.T) {
 		t.Errorf("forecast %v %% a day from the rising edge after garbage collection", r)
 	}
 }
+
+// Two temporary files within hours are no regular cleanup: extrapolated to a day they would look
+// like a disk that is full in three days.
+func TestForecastTemporaryPeaks(t *testing.T) {
+	hours := func(days int, peaks map[int]float64) []store.Point {
+		var pts []store.Point
+		for h := range days * 24 {
+			v := 50.0
+			if p, ok := peaks[h]; ok {
+				v = p
+			}
+			pts = append(pts, store.Point{TS: int64(1_700_000_000 + h*3600), Avg: v})
+		}
+		return pts
+	}
+	for name, peaks := range map[string]map[int]float64{
+		"two within hours":   {200: 60, 203: 62},
+		"three within hours": {200: 60, 203: 62, 206: 65},
+		"two far apart":      {10: 60, 220: 75},
+	} {
+		if r, ok := growthRate(hours(10, peaks)); ok {
+			t.Errorf("%s: %v %% a day", name, r)
+		}
+	}
+}

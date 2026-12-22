@@ -191,7 +191,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	if !decodeLimit(w, r, &req, registerBody) {
 		return
 	}
-	res, err := s.C.RegisterAgent(r.Context(), req, ip)
+	res, err := s.C.RegisterAgent(r.Context(), req, s.clientIP(r)) // ip may be a whole network
 	if errors.Is(err, core.ErrBadEnrollKey) {
 		s.failed(ip)
 		writeErr(w, http.StatusUnauthorized, err.Error())

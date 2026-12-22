@@ -137,7 +137,7 @@ compose_update() { # container service – pull, start, and go back when the new
 	fi
 	echo "--- Zurück zur bisherigen Version ($old)"
 	if docker tag "$old" "$ref" && docker compose up -d --no-build --pull never "$2" && wait_ready "$1"; then
-		echo "Die bisherige Version läuft wieder."
+		echo "Die bisherige Version läuft wieder. Die Datenbank bleibt, wie sie ist; hat das Update sie umgebaut, liegt ihr Stand davor im Datenordner als pk95monitoring.db.bak."
 		return 3
 	fi
 	echo "Auch die bisherige Version startet nicht."

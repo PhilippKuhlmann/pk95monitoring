@@ -33,11 +33,11 @@ auf dem Host lesbar (`ps`) und landet oft im sudo-Protokoll.
 Administrator“:
 
 ```bat
-powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; [Net.ServicePointManager]::ServerCertificateValidationCallback={ … -eq '…' }; & ([scriptblock]::Create((New-Object Net.WebClient).DownloadString('https://monitor.example.de:8443/agent/install.ps1'))) -Key '…' -Fingerprint '…' -Sha256 '…'"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; if(-not('PK95Pin'-as[type])){Add-Type '…'}; [Net.ServicePointManager]::ServerCertificateValidationCallback=[PK95Pin]::For('…'); & ([scriptblock]::Create((New-Object Net.WebClient).DownloadString('https://monitor.example.de:8443/agent/install.ps1'))) -Key '…' -Fingerprint '…' -Sha256 '…'"
 ```
 
-Der Rückruf akzeptiert nur das Zertifikat mit dem angezeigten Fingerabdruck; mit einem CA-Zertifikat entfällt er
-samt `-Fingerprint`.
+`PK95Pin` ist eine kleine, im Befehl enthaltene Prüfung: Sie akzeptiert nur das Zertifikat mit dem angezeigten
+Fingerabdruck. Mit einem CA-Zertifikat entfällt sie samt `-Fingerprint`.
 
 **Von Hand:** Datei unter **Agents → Agent-Dateien** laden (oder aus dem GitHub-Release) und
 
@@ -65,9 +65,15 @@ Alle Befehle verstehen `--config PFAD` (Standard: die Konfigurationsdatei unten)
 - Welche Dienste laufen müssen, Intervall und Schwellwerte stellst du auf der Seite des Servers ein; der Agent
   holt sich die Einstellungen mit jeder Meldung.
 - **Updates:** Mit „Agents automatisch aktualisieren“ (Einstellungen → Agents, Standard an) ersetzen sich ältere Agents selbst
-  durch die Version des Servers – nach Prüfung der SHA-256-Prüfsumme, nur vom Server selbst (keine Weiterleitung
+  durch die neuere Version des Servers (nie durch eine ältere) – nach Prüfung der SHA-256-Prüfsumme, nur vom Server selbst (keine Weiterleitung
   zu anderen Adressen) und nur über geprüftes HTTPS (CA-Zertifikat oder Fingerabdruck). Ein Agent mit `http://`
   oder `--insecure` aktualisiert sich nicht selbst: Ihn bitte von Hand neu installieren.
+- **Server nicht erreichbar:** Der Agent hebt seine Meldungen auf (bis 1440 Stück und 32 MiB, die ältesten entfallen
+  zuerst) und liefert sie nach.
+- **Abfrage schlägt fehl** (Hyper-V, SQL Server, SMART …): Nach drei verpassten Abfragen stehen die betroffenen Checks
+  auf „unbekannt“, ihre Alarme bleiben offen; bei Docker sofort.
+- **Schreibgeschütztes Dateisystem:** Hängt Linux ein beschreibbares Dateisystem nach einem Fehler schreibgeschützt
+  ein, meldet der Check der Festplatte eine Warnung.
 - Ein neuer Anmeldeschlüssel (Agents → „Neu erzeugen“) sperrt nur neue Installationen; angemeldete Agents haben
   eigene Zugangsdaten.
 - **Neu installieren:** Eine erneute Installation auf demselben Host übernimmt das vorhandene Gerät nur mit dessen
@@ -101,7 +107,7 @@ Läuft der Agent auf einem Hyper-V-Host, überwacht er dessen VMs von selbst –
 
 - **VMs:** je VM ein Check mit CPU, Arbeitsspeicher (Bedarf / zugewiesen) und Laufzeit. Eine VM, die mit dem Host
   startet (automatische Startaktion „immer“ oder „wenn sie lief“), aber aus ist, ist kritisch; ohne automatischen
-  Start bleibt eine ausgeschaltete VM OK. Angehalten (meist voller Datenträger) = kritisch, verlorener Heartbeat
+  Start bleibt eine ausgeschaltete VM OK. Angehalten (meist voller Datenträger) oder VM-Dateien nicht erreichbar = kritisch, verlorener Heartbeat
   (Gast hängt) = Warnung. Replikat-VMs auf dem Replikatserver sind aus und bleiben OK.
 - **Prüfpunkte:** Alter des ältesten Prüfpunkts (`checkpoint.age`, Warnung ab 7, kritisch ab 30 Tagen) – vergessene
   Prüfpunkte lassen die Differenzdatei wachsen, bis der Datenträger voll ist.
@@ -227,7 +233,9 @@ Container von selbst – ohne Einstellung, jede Minute über den lokalen Socket 
   gestoppter Container, der laufen müsste – Neustart-Richtlinie „always“ oder „unless-stopped“, oder mit Fehlercode
   beendet bei „on-failure“ und in Compose-Projekten. Vom Kernel wegen vollem Speicher beendet (OOM) steht dabei.
   Angehalten (pausiert) = Warnung. Einmal-Container (`docker run` ohne Neustart-Richtlinie, `docker compose run`)
-  dürfen beendet sein und bleiben OK.
+  dürfen beendet sein und bleiben OK. Kritisch ist auch ein Container mit Neustart-Richtlinie oder aus einem
+  Compose-Projekt, den Docker gar nicht starten konnte (z. B. Port belegt). Verrät Docker die Einzelheiten eines
+  Containers nicht, ist er „unbekannt“.
 - **Neustarts:** automatische Neustarts der letzten Stunde (`docker.restarts`, Warnung ab 1, kritisch ab 5) – jeder
   ist ein Absturz; ein `docker restart` von Hand zählt nicht.
 

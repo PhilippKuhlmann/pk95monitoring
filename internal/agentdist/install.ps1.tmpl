@@ -37,13 +37,9 @@ if ($Fingerprint) {
     # Self-signed server certificate: accept only the certificate with this SHA-256
     # fingerprint. The download is also verified by its SHA-256 below, and the agent pins the
     # certificate afterwards.
-    $pin = ($Fingerprint -replace '[^0-9a-fA-F]', '').ToLower()
-    [Net.ServicePointManager]::ServerCertificateValidationCallback = {
-        param($src, $cert, $chain, $policyErrors)
-        $sha = [Security.Cryptography.SHA256]::Create()
-        $hex = ([BitConverter]::ToString($sha.ComputeHash($cert.GetRawCertData())) -replace '-', '').ToLower()
-        return $hex -eq $pin
-    }.GetNewClosure()
+    # Compiled, not a script block: .NET calls it on threads without a PowerShell runspace.
+    {{pin}}
+    [Net.ServicePointManager]::ServerCertificateValidationCallback = [PK95Pin]::For(($Fingerprint -replace '[^0-9a-fA-F]', '').ToUpper())
 }
 
 # The binary stays in memory from the download to the write: what was checked is what gets
@@ -57,37 +53,60 @@ if ($hash -ne $Sha256) {
 Write-Host 'Pruefsumme in Ordnung.'
 
 $svc = Get-Service -Name 'pk95agent' -ErrorAction SilentlyContinue
-if ($svc -and $svc.Status -ne 'Stopped') {
-    Write-Host 'Vorhandener Dienst wird gestoppt ...'
-    Stop-Service -Name 'pk95agent' -Force
-    $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
-}
-New-Item -ItemType Directory -Force -Path $Dir | Out-Null
-if (Test-Path $Exe) {
-    # A running or locked exe can be renamed but not overwritten.
-    Remove-Item "$Exe.old" -Force -ErrorAction SilentlyContinue
-    Move-Item -Path $Exe -Destination "$Exe.old" -Force
-}
-[IO.File]::WriteAllBytes($Exe, $bytes)
+$wasRunning = $svc -and $svc.Status -ne 'Stopped'
+$moved = $false
+try {
+    if ($wasRunning) {
+        Write-Host 'Vorhandener Dienst wird gestoppt ...'
+        Stop-Service -Name 'pk95agent' -Force
+        $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+    }
+    New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+    if (Test-Path $Exe) {
+        # A running or locked exe can be renamed but not overwritten.
+        Remove-Item "$Exe.old" -Force -ErrorAction SilentlyContinue
+        Move-Item -Path $Exe -Destination "$Exe.old" -Force
+        $moved = $true
+    }
+    [IO.File]::WriteAllBytes($Exe, $bytes)
 
-# The key goes in the environment of the agent process, not onto its command line.
-$installArgs = @('install', '--server', $Server)
-if ($Fingerprint) {
-    $installArgs += @('--fingerprint', $Fingerprint)
-}
-if ($Device) {
-    $installArgs += @('--device', $Device)
-    if ($Node) {
-        $installArgs += @('--node', $Node)
+    # The key goes in the environment of the agent process, not onto its command line.
+    $installArgs = @('install', '--server', $Server)
+    if ($Fingerprint) {
+        $installArgs += @('--fingerprint', $Fingerprint)
+    }
+    if ($Device) {
+        $installArgs += @('--device', $Device)
+        if ($Node) {
+            $installArgs += @('--node', $Node)
+        }
+    }
+    $env:PK95_ENROLL_KEY = $Key
+    try {
+        & $Exe @installArgs
+    }
+    finally {
+        Remove-Item Env:PK95_ENROLL_KEY -ErrorAction SilentlyContinue
+    }
+    if ($LASTEXITCODE -ne 0) {
+        throw "Installation fehlgeschlagen (Exit-Code $LASTEXITCODE)."
     }
 }
-$env:PK95_ENROLL_KEY = $Key
-try {
-    & $Exe @installArgs
-}
-finally {
-    Remove-Item Env:PK95_ENROLL_KEY -ErrorAction SilentlyContinue
-}
-if ($LASTEXITCODE -ne 0) {
-    throw "Installation fehlgeschlagen (Exit-Code $LASTEXITCODE)."
+catch {
+    # Put the old agent back and start it: a failed update must not end the monitoring.
+    if ($moved) {
+        try {
+            Remove-Item $Exe -Force -ErrorAction SilentlyContinue
+            Move-Item -Path "$Exe.old" -Destination $Exe -Force
+        }
+        catch { Write-Host "Vorheriges Programm nicht wiederhergestellt: $_" }
+    }
+    if ($wasRunning) {
+        try {
+            Start-Service -Name 'pk95agent'
+            Write-Host 'Der vorhandene Dienst laeuft wieder.'
+        }
+        catch { Write-Host "Der vorhandene Dienst startet nicht: $_" }
+    }
+    throw
 }

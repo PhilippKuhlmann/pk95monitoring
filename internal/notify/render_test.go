@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 )
@@ -82,7 +83,7 @@ func TestBuildMailWithImagesAndAttachment(t *testing.T) {
 	}
 }
 
-func base64Of(s string) string { return b64(s)[:12] }
+func base64Of(s string) string { return base64.StdEncoding.EncodeToString([]byte(s))[:12] }
 
 func TestLinkPathFallsBackToEvents(t *testing.T) {
 	if got := linkPath(Message{}); got != "/events" {

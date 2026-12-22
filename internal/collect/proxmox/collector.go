@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"pk95monitoring/internal/collect/httpx"
 	"pk95monitoring/internal/model"
 )
 
@@ -160,8 +162,9 @@ func (inv inventory) onlineCount() int {
 }
 
 // Collect polls one Proxmox VE device (a single node or a whole cluster). It returns an
-// error only when the API cannot be reached or the token is rejected; partial failures
-// become check states.
+// error only when the API cannot be reached or the token is rejected. Areas that could not be
+// read are left out and named in a model.Partial; missing rights and features that are not
+// installed are no failure (hints on the node, see lasting).
 func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check, error) {
 	if d.Proxmox == nil || strings.TrimSpace(d.Proxmox.TokenID) == "" {
 		return nil, errors.New("Proxmox-Zugang fehlt (Token-ID und Secret)")
@@ -186,15 +189,24 @@ func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check,
 	inv.applyClusterStatus(cs)
 	now := c.now()
 	details := c.nodeDetails(ctx, cl, d.ID, inv, now)
-
-	checks := []model.Check{clusterCheck(ver, cs, csErr, inv)}
-	// HA and Ceph only when used: an error (not configured, no permission) leaves them out.
-	if ha, err := cl.haStatus(ctx); err == nil {
-		if ch, ok := haCheck(ha); ok {
-			checks = append(checks, ch)
+	part := &model.Partial{}
+	failed := func(err error, prefixes ...string) {
+		if !lasting(err) {
+			part.Add(err, prefixes...)
 		}
 	}
-	if ce, err := cl.ceph(ctx); err == nil && ce.Health.Status != "" {
+
+	checks := []model.Check{clusterCheck(ver, cs, csErr, inv)}
+	failed(csErr, "pve:cluster")
+	// HA and Ceph only when used: not configured or no permission leaves them out.
+	ha, err := cl.haStatus(ctx)
+	failed(err, "pve:ha")
+	if ch, ok := haCheck(ha); err == nil && ok {
+		checks = append(checks, ch)
+	}
+	ce, err := cl.ceph(ctx)
+	failed(err, "pve:ceph")
+	if err == nil && ce.Health.Status != "" {
 		checks = append(checks, cephCheck(ce))
 	}
 	for _, n := range inv.nodes {
@@ -203,7 +215,16 @@ func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check,
 	checks = append(checks, c.guestChecks(ctx, cl, d, inv, now)...)
 	checks = append(checks, storageChecks(inv)...)
 	for _, n := range inv.nodes {
-		if det := details[n.Node]; det != nil {
+		det := details[n.Node]
+		if det == nil { // its disks and pools are not gone: their alerts stay
+			part.AddKnown(offlineError(n.Node), "pve:zfs:"+n.Node+":", "pve:disk:"+n.Node+":", "pve:repl:", "pve:cert:"+n.Node, "pve:updates:"+n.Node)
+		} else {
+			failed(det.zfsErr, "pve:zfs:"+n.Node+":")
+			failed(det.disksErr, "pve:disk:"+n.Node+":")
+			failed(det.replErr, "pve:repl:")
+			failed(det.certs.err, "pve:cert:"+n.Node)
+			failed(det.apt.err, "pve:updates:"+n.Node)
+			failed(det.tasksErr, "pve:backup")
 			checks = append(checks, zfsChecks(n.Node, det.zfs, det.zfsDetails, now)...)
 			checks = append(checks, diskChecks(n.Node, det.disks, det.smart)...)
 			checks = append(checks, replicationChecks(n.Node, det.repl, inv.names, now)...)
@@ -220,9 +241,26 @@ func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check,
 	bak := c.backupCheck(ctx, cl, d.ID, inv, details, now)
 	bak.Jobs = c.backupJobs(ctx, cl, d.ID, inv, now)
 	checks = append(checks, bak)
-	checks = append(checks, guestBackupChecks(inv, c.guestBackupsFor(ctx, cl, d.ID, inv, now), d.Proxmox.IgnoreGuests, now)...)
+	checks = append(checks, guestBackupChecks(inv, c.guestBackupsFor(ctx, cl, d.ID, inv, now), d.Proxmox.IgnoreGuests, now, part)...)
 	c.prune(d.ID, inv)
-	return checks, nil
+	return checks, part.Err()
+}
+
+func offlineError(node string) error { return errors.New("Knoten " + node + " offline") }
+
+// notInstalled are the answers (status 500) for a feature the node does not have, e.g.
+// "binary not installed: /usr/bin/ceph-mon" or "pveceph configuration not initialized".
+var notInstalled = regexp.MustCompile(`(?i)\bnot (installed|initialized|enabled|fully configured)\b`)
+
+// lasting reports whether err is a permanent state and no failure: the token lacks a right (shown as a hint),
+// or this Proxmox VE does not have the feature.
+func lasting(err error) bool {
+	var ae *APIError
+	if !errors.As(err, &ae) {
+		return false
+	}
+	return ae.Status == http.StatusForbidden || ae.Status == http.StatusNotFound || ae.Status == http.StatusNotImplemented ||
+		ae.Status == http.StatusInternalServerError && notInstalled.MatchString(ae.Message)
 }
 
 // prune drops cached guest configs, snapshot lists and apt counts of guests and nodes that are gone.
@@ -294,6 +332,13 @@ func (c *Collector) nodeDetails(ctx context.Context, cl *client, devID string, i
 		det := &nodeDetail{}
 		out[n.Node] = det
 		wg.Go(func() {
+			var err error
+			defer func() {
+				if err != nil { // the code panicked: nothing it had read so far counts
+					*det = nodeDetail{statusErr: err, zfsErr: err, disksErr: err, replErr: err, tasksErr: err, certs: certEntry{err: err}, apt: aptEntry{err: err}}
+				}
+			}()
+			defer httpx.Recover("proxmox "+devID+" "+n.Node, &err)
 			det.status, det.statusErr = cl.nodeStatus(ctx, n.Node)
 			det.zfs, det.zfsErr = cl.zfsPools(ctx, n.Node)
 			det.zfsDetails = map[string]zfsDetail{}
@@ -412,6 +457,7 @@ func nodeCheck(n resource, inv inventory, det *nodeDetail) model.Check {
 		nodeFacts(ch.Facts, s)
 	} else {
 		ch.Facts["Hinweis"] = permMessage(det.statusErr, "Sys.Audit auf /nodes")
+		ch.Unreadable = !lasting(det.statusErr) // load, swap and IO delay are missing
 	}
 	if det.zfsErr != nil && !isStatus(det.zfsErr, 501) {
 		ch.Facts["Hinweis ZFS"] = permMessage(det.zfsErr, "Sys.Audit auf /nodes")

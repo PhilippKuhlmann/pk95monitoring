@@ -26,6 +26,8 @@ const (
 	forecastMinSpan  = 2 * 86400  // at least two days of history after a one-time cleanup
 	forecastMinRate  = 0.05       // percentage points per day; slower growth counts as stable
 	forecastMaxDays  = 365        // further away is no forecast
+	forecastPeaks    = 3          // regular cleanups: at least this many …
+	forecastPeakSpan = 7 * 86400  // … over at least this long, else they say nothing about the growth
 	forecastDrop     = 3.0        // a drop by more percentage points (cleanup, resize) restarts the trend
 	forecastMetric   = "forecast.days"
 	factFull         = "Voll voraussichtlich"
@@ -96,7 +98,8 @@ func (c *Core) UpdateForecasts() error {
 // other days once). A single drop is a one-time cleanup or resize: only the points after it
 // count. Two or more are regular cleanups (garbage collection, prune, rotation – a sawtooth):
 // every rising edge looks like growth, so the line runs through the levels just before each
-// cleanup instead – they rise only when the data really grows. ok is false without a clear
+// cleanup instead – they rise only when the data really grows. That takes forecastPeaks cleanups
+// over forecastPeakSpan: two temporary files within hours look like a steep growth. ok is false without a clear
 // growth (too little history, stable or shrinking).
 func growthRate(pts []store.Point) (float64, bool) {
 	var ok []store.Point
@@ -119,6 +122,9 @@ func growthRate(pts []store.Point) (float64, bool) {
 		}
 	}
 	if len(peaks) >= 2 {
+		if len(peaks) < forecastPeaks || peaks[len(peaks)-1].TS-peaks[0].TS < forecastPeakSpan {
+			return 0, false
+		}
 		return positive(fitLine(peaks, false))
 	}
 	from := ok[len(ok)-1].TS - forecastWindow

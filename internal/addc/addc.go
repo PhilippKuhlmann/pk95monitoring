@@ -72,10 +72,11 @@ try { $sv.migration = [int](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Ser
 $sv.shares = @(Get-SmbShare -ErrorAction SilentlyContinue | Where-Object { $_.Name -in 'SYSVOL','NETLOGON' } | ForEach-Object { $_.Name })
 $out.sysvol = $sv
 $t = @{ source = ""; checked = $false }
-try { $t.source = "$((& w32tm /query /source 2>$null | Select-Object -First 1))".Trim() } catch {}
+$w32tm = "$env:SystemRoot\System32\w32tm.exe"
+try { $t.source = "$((& $w32tm /query /source 2>$null | Select-Object -First 1))".Trim() } catch {}
 if ($out.pdc -and $out.hostname -and $out.pdc -ne $out.hostname) {
   $t.checked = $true
-  foreach ($l in @(& w32tm /stripchart /computer:$($out.pdc) /samples:1 /dataonly 2>$null)) {
+  foreach ($l in @(& $w32tm /stripchart /computer:$($out.pdc) /samples:1 /dataonly 2>$null)) {
     if ("$l" -match '([+-]\d+[\.,]\d+)s\s*$') { $t.offset = [double]($matches[1] -replace ',', '.') }
   }
 }
@@ -292,10 +293,25 @@ func Checks(r Report, err error, now time.Time) []model.Check {
 		return nil
 	}
 	out := []model.Check{dcCheck(r)}
-	if r.Domain != "" { // the AD module answered
+	if !r.replUnread() {
 		out = append(out, replChecks(r, now)...)
 	}
 	return append(out, sysvolCheck(r), serviceCheck(r), timeCheck(r))
+}
+
+// replUnread: the AD module did not answer, or the replication query failed (the script
+// notes the error and leaves the list empty) – not the same as having no partner.
+func (r Report) replUnread() bool {
+	return r.Domain == "" || len(r.Replication) == 0 && len(r.Errors) > 0
+}
+
+// Unread returns the key prefixes of the checks that are missing because they could not be
+// read.
+func (r Report) Unread() []string {
+	if r.Available && r.replUnread() {
+		return []string{KeyRepl}
+	}
+	return nil
 }
 
 func shortHost(fqdn string) string {
@@ -352,6 +368,10 @@ func dcCheck(r Report) model.Check {
 	ch.Message = strings.Join(parts, " · ")
 	if len(r.Errors) > 0 {
 		ch.Facts["Hinweis"] = r.Errors[0]
+	}
+	if r.replUnread() {
+		ch.State = model.StateUnknown
+		ch.Message += " · Replikation nicht lesbar: " + r.Errors[0]
 	}
 	return ch
 }

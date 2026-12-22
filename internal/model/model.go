@@ -112,6 +112,9 @@ type Device struct {
 
 	Created int64 `json:"created"`
 	Updated int64 `json:"updated"`
+	// Rev counts the changes of the configuration. A save that sends the Rev it was read with is
+	// refused when the device was changed in between; 0 saves without that check.
+	Rev int `json:"rev"`
 }
 
 // Clone returns a deep copy, so callers can modify the result without touching shared state.
@@ -162,6 +165,7 @@ func (d Device) Clone() Device {
 	}
 	if d.Maintenance != nil {
 		m := *d.Maintenance
+		m.Skipped = slices.Clone(m.Skipped)
 		d.Maintenance = &m
 	}
 	d.Checks = slices.Clone(d.Checks)
@@ -454,6 +458,15 @@ type Maintenance struct {
 	// (empty/0 for a maintenance set by hand).
 	Window string `json:"window,omitempty"`
 	Start  int64  `json:"start,omitempty"`
+	// Skipped are the window occurrences that were running when the maintenance was ended by
+	// hand: none of them starts it again.
+	Skipped []WindowRun `json:"skipped,omitempty"`
+}
+
+// WindowRun is one occurrence of a maintenance window.
+type WindowRun struct {
+	Window string `json:"window"`
+	Start  int64  `json:"start"`
 }
 
 // ProxmoxConfig connects to the Proxmox VE API with an API token.
@@ -956,6 +969,27 @@ type Alert struct {
 	// reported or acknowledged: a higher value reports the alert again. nil = not known (an
 	// alert from before this field).
 	Counters map[string]float64 `json:"-"`
+	// Progress is what was notified about the alert; it survives a restart of the server.
+	Progress AlertProgress `json:"-"`
+}
+
+// AlertProgress is the state of the notifications of an alert.
+type AlertProgress struct {
+	Known    bool   `json:"known,omitempty"`    // false for alerts from before this was stored
+	Notified int64  `json:"notified,omitempty"` // last notification
+	Peak     string `json:"peak,omitempty"`     // worst state notified
+	// Rules is the progress per notification rule (by rule ID).
+	Rules map[string]RuleProgress `json:"rules,omitempty"`
+}
+
+// RuleProgress is the progress of one notification rule for one alert.
+type RuleProgress struct {
+	Sent      bool  `json:"sent,omitempty"`      // the rule's channels know of the alert (message or summary)
+	Held      bool  `json:"held,omitempty"`      // the quiet time held something back they do not know yet
+	HeldOK    bool  `json:"held_ok,omitempty"`   // the alert ended in the quiet time: its end belongs into the summary
+	Escalated bool  `json:"escalated,omitempty"` // the escalation went out
+	First     int64 `json:"first,omitempty"`     // first notification: the escalation counts from here
+	Last      int64 `json:"last,omitempty"`      // last notification or reminder
 }
 
 // NoteCritCause records, after SetState and with Metrics set for the new state, where a critical

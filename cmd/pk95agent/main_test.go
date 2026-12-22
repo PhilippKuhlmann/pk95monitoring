@@ -1,12 +1,15 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/kardianos/service"
 )
 
 func TestCheckServerURL(t *testing.T) {
@@ -80,6 +83,65 @@ func TestInstallPath(t *testing.T) {
 	default:
 		if p != "/usr/local/bin/pk95agent" {
 			t.Error(p)
+		}
+	}
+}
+
+// fakeService records the calls of an installation; err makes single calls fail once.
+type fakeService struct {
+	service.Service
+	status service.Status // StatusUnknown = not installed
+	calls  []string
+	err    map[string]error
+}
+
+func (f *fakeService) call(name string, st service.Status) error {
+	f.calls = append(f.calls, name)
+	if err := f.err[name]; err != nil {
+		delete(f.err, name)
+		return err
+	}
+	f.status = st
+	return nil
+}
+func (f *fakeService) Status() (service.Status, error) {
+	if f.status == service.StatusUnknown {
+		return f.status, service.ErrNotInstalled
+	}
+	return f.status, nil
+}
+func (f *fakeService) Start() error     { return f.call("start", service.StatusRunning) }
+func (f *fakeService) Stop() error      { return f.call("stop", service.StatusStopped) }
+func (f *fakeService) Install() error   { return f.call("install", service.StatusStopped) }
+func (f *fakeService) Uninstall() error { return f.call("uninstall", service.StatusUnknown) }
+
+// TestReplaceServiceRestoresOldOne: a failed installation leaves the service that ran before
+// running.
+func TestReplaceServiceRestoresOldOne(t *testing.T) {
+	boom := errors.New("boom")
+	for _, tc := range []struct {
+		name    string
+		before  service.Status
+		prepare error
+		err     map[string]error
+		fails   bool
+		after   service.Status
+		calls   string
+	}{
+		{"first installation", service.StatusUnknown, nil, nil, false, service.StatusRunning, "install start"},
+		{"re-installation", service.StatusRunning, nil, nil, false, service.StatusRunning, "stop uninstall install start"},
+		{"config or binary fails", service.StatusRunning, boom, nil, true, service.StatusRunning, "stop start"},
+		{"install fails", service.StatusRunning, nil, map[string]error{"install": boom}, true, service.StatusRunning, "stop uninstall install install start"},
+		{"was stopped before", service.StatusStopped, boom, nil, true, service.StatusStopped, "stop"},
+		{"first installation fails", service.StatusUnknown, boom, nil, true, service.StatusUnknown, ""},
+	} {
+		f := &fakeService{status: tc.before, err: tc.err}
+		err := replaceService(f, func() error { return tc.prepare })
+		if (err != nil) != tc.fails || tc.fails && !errors.Is(err, boom) {
+			t.Errorf("%s: err %v", tc.name, err)
+		}
+		if f.status != tc.after || strings.Join(f.calls, " ") != tc.calls {
+			t.Errorf("%s: status %v, calls %v, want %v, %s", tc.name, f.status, f.calls, tc.after, tc.calls)
 		}
 	}
 }

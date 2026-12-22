@@ -77,7 +77,7 @@ func TestLinuxMatch(t *testing.T) {
 func TestJournalQuery(t *testing.T) {
 	ssh, _ := Default("ssh_failed")
 	q := Queries([]model.EventRule{ssh}, nil)[0]
-	want := []string{"-o", "json", "--no-pager", "-r", "-n", "100", "SYSLOG_IDENTIFIER=sshd", "+", "SYSLOG_IDENTIFIER=sshd-session"}
+	want := []string{"-o", "json", "--no-pager", "-r", "-n", "100", "SYSLOG_IDENTIFIER=sshd", "_UID=0", "+", "SYSLOG_IDENTIFIER=sshd-session", "_UID=0"}
 	if !slices.Equal(q.Args, want) || q.Hours != 1 || q.Grep != "Failed password|Failed publickey|maximum authentication attempts" || q.XPath != "" {
 		t.Fatalf("ssh query: %+v", q)
 	}
@@ -86,8 +86,12 @@ func TestJournalQuery(t *testing.T) {
 		t.Fatal(a)
 	}
 	fs, _ := Default("fs_error")
-	if a := JournalArgs(fs, 100); !slices.Contains(a, "-k") || slices.ContainsFunc(a, func(s string) bool { return strings.Contains(s, "=") }) {
+	// not -k: that implies the current boot and hides what happened before a crash and restart
+	if a := JournalArgs(fs, 100); a[len(a)-1] != "_TRANSPORT=kernel" || slices.Contains(a, "-k") || slices.Contains(a, "-b") || slices.Contains(a, "+") {
 		t.Fatal(a)
+	}
+	if a := JournalArgs(model.EventRule{OS: OSLinux, Logs: []string{LogJournal}, Sources: []string{"nginx"}}, 50); slices.Contains(a, "_UID=0") {
+		t.Fatal("other sources need not run as root:", a)
 	}
 	if a := JournalArgs(model.EventRule{OS: OSLinux, Logs: []string{LogJournal}, Sources: []string{"nginx.service", "php*"}}, 50); slices.ContainsFunc(a, func(s string) bool { return strings.Contains(s, "=") }) {
 		t.Fatal("pattern used as match:", a)

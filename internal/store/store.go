@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"sync"
 	"time"
@@ -206,6 +207,10 @@ CREATE TABLE totp_recovery (
 ALTER TABLE alerts ADD COLUMN crit_threshold INTEGER NOT NULL DEFAULT 0;
 UPDATE alerts SET crit_threshold = 1 WHERE crit_from > 0 AND metrics != '';
 `,
+	// what was notified about an alert (JSON model.AlertProgress, '' = not known)
+	`
+ALTER TABLE alerts ADD COLUMN progress TEXT NOT NULL DEFAULT '';
+`,
 }
 
 // ErrNotFound is returned when an object does not exist.
@@ -250,7 +255,7 @@ func Open(path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(4)
 	s := &Store{db: db, series: map[string]int64{}, nseries: map[string]int{}, capWarned: map[string]bool{}}
-	if err := s.migrate(); err != nil {
+	if err := s.migrate(path); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -270,10 +275,45 @@ func Open(path string) (*Store, error) {
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
-func (s *Store) migrate() error {
+// backupPath is the copy of the database made before the last schema change.
+func backupPath(path string) string { return path + ".bak" }
+
+// backup writes a consistent copy of the database next to it (replacing the previous one).
+func (s *Store) backup(path string) error {
+	tmp := backupPath(path) + ".tmp"
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// Created here with the permissions of the database: it holds the same secrets. VACUUM INTO
+	// accepts an existing empty file.
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	f.Close()
+	if _, err := s.db.Exec("VACUUM INTO ?", tmp); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, backupPath(path))
+}
+
+func (s *Store) migrate(path string) error {
 	var v int
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
+	}
+	if v > len(migrations) {
+		// An older server on a newer database, e.g. after a rollback to the previous image.
+		// Migrations only add to the schema, so it can run; the backup has the state before.
+		log.Printf("store: the database was changed by a newer server version (schema %d, known %d); state before that update: %s",
+			v, len(migrations), backupPath(path))
+	}
+	if v > 0 && v < len(migrations) {
+		// The rollback of the update helper restores only the image, not the data.
+		if err := s.backup(path); err != nil {
+			log.Printf("store: backup before the schema change failed: %v", err)
+		}
 	}
 	for i := v; i < len(migrations); i++ {
 		tx, err := s.db.Begin()

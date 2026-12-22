@@ -74,7 +74,7 @@ func (c *Core) dropStaleProfiles(s Settings) error {
 		if _, ok := s.Profile(d.ThresholdProfile); ok {
 			continue
 		}
-		d.ThresholdProfile, d.Updated = "", now
+		d.ThresholdProfile, d.Updated, d.Rev = "", now, d.Rev+1
 		if err := c.St.Put(KindDevice, id, d); err != nil {
 			return err
 		}
@@ -98,7 +98,7 @@ func (c *Core) AssignProfile(ids []string, profile string) (int, map[string]stri
 		if !ok || d.ThresholdProfile == profile {
 			continue
 		}
-		d.ThresholdProfile, d.Updated = profile, now
+		d.ThresholdProfile, d.Updated, d.Rev = profile, now, d.Rev+1
 		if err := c.St.Put(KindDevice, id, d); err != nil {
 			c.mu.Unlock()
 			return n, nil, err
@@ -153,7 +153,7 @@ func (c *Core) PromoteThreshold(deviceID, metric, profile string) (map[string]st
 	cur, ok := c.devices[deviceID]
 	if ok {
 		cur.Thresholds = slices.DeleteFunc(slices.Clone(cur.Thresholds), func(x model.Threshold) bool { return x.Metric == metric })
-		cur.Updated = c.Now().Unix()
+		cur.Updated, cur.Rev = c.Now().Unix(), cur.Rev+1
 		if err := c.St.Put(KindDevice, deviceID, cur); err != nil {
 			c.mu.Unlock()
 			return nil, err

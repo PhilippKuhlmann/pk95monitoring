@@ -6,6 +6,7 @@
 package m365
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"pk95monitoring/internal/collect/httpx"
 	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/netguard"
 )
@@ -68,14 +70,15 @@ type devState struct {
 	sig     string
 	token   string
 	expires time.Time
-	slow    *slowData
-	slowAt  time.Time
+	slow    slowData
 }
 
-// New returns a Collector for the global Microsoft cloud.
+// New returns a Collector for the global Microsoft cloud. Redirects to another server are
+// refused: a 307 would resend the client secret there.
 func New() *Collector {
-	return &Collector{LoginURL: DefaultLoginURL, GraphURL: DefaultGraphURL, HTTP: &http.Client{Timeout: requestTimeout, Transport: netguard.Transport()},
-		now: time.Now, devs: map[string]*devState{}}
+	return &Collector{LoginURL: DefaultLoginURL, GraphURL: DefaultGraphURL,
+		HTTP: &http.Client{Timeout: requestTimeout, Transport: netguard.Transport(), CheckRedirect: httpx.SameOrigin},
+		now:  time.Now, devs: map[string]*devState{}}
 }
 
 // Forget drops the state of a device (deleted or changed).
@@ -113,10 +116,15 @@ func (e *graphError) Error() string {
 	return fmt.Sprintf("Microsoft Graph antwortet mit HTTP %d", e.status)
 }
 
-func forbidden(err error) bool {
+func status(err error) int {
 	var ge *graphError
-	return errors.As(err, &ge) && ge.status == http.StatusForbidden
+	if errors.As(err, &ge) {
+		return ge.status
+	}
+	return 0
 }
+
+func forbidden(err error) bool { return status(err) == http.StatusForbidden }
 
 // tokenError turns an Entra ID sign-in error (AADSTS code) into German.
 func tokenError(status int, body []byte) error {
@@ -144,7 +152,7 @@ func tokenError(status int, body []byte) error {
 	}
 	if e.Error != "" {
 		d, _, _ := strings.Cut(e.Description, "\r\n")
-		return fmt.Errorf("Anmeldung bei Microsoft fehlgeschlagen: %s", strings.TrimSpace(d))
+		return fmt.Errorf("Anmeldung bei Microsoft fehlgeschlagen: %s", httpx.Clip(d))
 	}
 	return fmt.Errorf("Anmeldung bei Microsoft fehlgeschlagen (HTTP %d)", status)
 }
@@ -242,7 +250,7 @@ func (cl *client) get(ctx context.Context, path string, out any) error {
 			} `json:"error"`
 		}
 		_ = json.Unmarshal(body, &e)
-		return &graphError{status: resp.StatusCode, code: e.Error.Code, msg: e.Error.Message}
+		return &graphError{status: resp.StatusCode, code: httpx.Clip(e.Error.Code), msg: httpx.Clip(e.Error.Message)}
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return fmt.Errorf("Microsoft Graph: unerwartete Antwort (%v)", err)
@@ -250,24 +258,29 @@ func (cl *client) get(ctx context.Context, path string, out any) error {
 	return nil
 }
 
-// list reads every page of a collection.
+// list reads every page of a collection, at most maxPages.
 func list[T any](ctx context.Context, cl *client, path string) ([]T, error) {
-	var all []T
+	all, _, err := listCut[T](ctx, cl, path)
+	return all, err
+}
+
+// listCut is list; cut reports that there are more than maxPages pages.
+func listCut[T any](ctx context.Context, cl *client, path string) (all []T, cut bool, err error) {
 	for range maxPages {
 		var page struct {
 			Value []T    `json:"value"`
 			Next  string `json:"@odata.nextLink"`
 		}
 		if err := cl.get(ctx, path, &page); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		all = append(all, page.Value...)
 		if page.Next == "" {
-			break
+			return all, false, nil
 		}
 		path = page.Next
 	}
-	return all, nil
+	return all, true, nil
 }
 
 // ---- Graph resources ----
@@ -337,13 +350,40 @@ type issue struct {
 	Start          string `json:"startDateTime"`
 }
 
-// slowData are the parts read every slowTTL; denied lists the areas without permission.
+// slowData are the parts read every slowTTL.
 type slowData struct {
-	domains []domain
-	skus    []sku
-	subs    []subscription
-	apps    []application
-	denied  []string
+	domains area[domain]
+	skus    area[sku]
+	subs    area[subscription]
+	apps    area[application]
+}
+
+// area is one collection of slowData.
+type area[T any] struct {
+	items  []T
+	at     time.Time // when it was last read (or refused); zero = never
+	denied bool      // the permission is missing
+	cut    bool      // more than maxPages pages
+	err    error     // the last read failed; items are the ones from at
+}
+
+// refresh reads the area when it is older than slowTTL. A failed read keeps the last items and
+// is repeated by the next poll.
+func (a *area[T]) refresh(ctx context.Context, cl *client, path string, now time.Time) {
+	if a.err == nil && !a.at.IsZero() && now.Sub(a.at) < slowTTL {
+		return
+	}
+	items, cut, err := listCut[T](ctx, cl, path)
+	switch status(err) {
+	case http.StatusForbidden, http.StatusNotFound, http.StatusNotImplemented: // lasting: ask again after slowTTL
+		*a = area[T]{at: now, denied: forbidden(err)}
+		return
+	}
+	if err != nil {
+		a.err = err
+		return
+	}
+	*a = area[T]{items: items, at: now, cut: cut}
 }
 
 func parseTime(s string) (time.Time, bool) {
@@ -357,7 +397,8 @@ func parseTime(s string) (time.Time, bool) {
 // ---- Collect ----
 
 // Collect polls one tenant. It returns an error when the sign-in fails or the tenant cannot
-// be read; areas without permission are listed in the check "Berechtigungen".
+// be read; areas without permission are listed in the check "Berechtigungen", areas that
+// failed (Graph throttles, HTTP 5xx, timeout) are reported as a *model.Partial.
 func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check, error) {
 	if d.M365 == nil || d.M365.TenantID == "" || d.M365.ClientID == "" || d.M365.Secret == "" {
 		return nil, errors.New("Zugang zu Microsoft 365 fehlt (Mandanten-ID, Anwendungs-ID und geheimer Schlüssel)")
@@ -380,8 +421,7 @@ func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check,
 	cl := &client{hc: c.HTTP, base: strings.TrimRight(c.GraphURL, "/"), token: tok}
 	orgs, err := list[organization](ctx, cl, "/v1.0/organization")
 	if err != nil {
-		var ge *graphError
-		if errors.As(err, &ge) && ge.status == http.StatusUnauthorized {
+		if status(err) == http.StatusUnauthorized {
 			st.token = "" // fetch a new token next time
 		}
 		if forbidden(err) {
@@ -395,59 +435,102 @@ func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check,
 	org := orgs[0]
 	now := c.now()
 
-	if st.slow == nil || now.Sub(st.slowAt) >= slowTTL {
-		st.slow, st.slowAt = readSlow(ctx, cl), now
-	}
-	sd := st.slow
-	denied := slices.Clone(sd.denied)
+	sd := &st.slow
+	sd.read(ctx, cl, now)
+	denied, failed := sd.denied(), sd.failed()
+	var part model.Partial
 
-	checks := []model.Check{tenantCheck(org, sd.domains)}
+	tenant := tenantCheck(org, sd.domains.items)
+	if sd.domains.err != nil && sd.domains.at.IsZero() { // never read: unverified domains are not known
+		tenant.State, tenant.Message = model.StateUnknown, "Domains nicht lesbar: "+sd.domains.err.Error()
+	}
+	checks := []model.Check{tenant}
 	if ch, ok := syncCheck(org, now); ok {
 		checks = append(checks, ch)
 	}
-	checks = append(checks, licenseChecks(sd.skus, sd.subs, now)...)
-	checks = append(checks, appChecks(sd.apps, cfg.ClientID, now)...)
-
-	overviews, err := list[healthOverview](ctx, cl, "/v1.0/admin/serviceAnnouncement/healthOverviews")
-	if err == nil {
-		var issues []issue
-		issues, err = list[issue](ctx, cl, "/v1.0/admin/serviceAnnouncement/issues?$filter="+url.QueryEscape("isResolved eq false"))
-		if err == nil {
-			checks = append(checks, healthCheck(overviews, issues))
+	// The end of a subscription only comes from its own list: the last known one is fine.
+	if err := cmp.Or(sd.skus.err, neverRead(sd.subs)); err != nil {
+		part.Add(fmt.Errorf("Lizenzen: %w", err), "m365:sku:")
+	} else {
+		checks = append(checks, licenseChecks(sd.skus.items, sd.subs.items, now)...)
+	}
+	if sd.apps.err != nil {
+		part.Add(fmt.Errorf("App-Registrierungen: %w", sd.apps.err), "m365:app:")
+	} else {
+		apps, total := appChecks(sd.apps.items, cfg.ClientID, now)
+		checks = append(checks, apps...)
+		if len(apps) < total {
+			tenant.Facts["Hinweis"] = fmt.Sprintf("Nur die %d von %d App-Registrierungen, deren Zugangsdaten zuerst ablaufen", len(apps), total)
+		} else if sd.apps.cut {
+			tenant.Facts["Hinweis"] = fmt.Sprintf("Nur die ersten %d App-Registrierungen ausgewertet", len(sd.apps.items))
 		}
 	}
-	switch {
-	case forbidden(err):
+
+	health, err := readHealth(ctx, cl)
+	if forbidden(err) {
 		denied = append(denied, "Dienststatus")
-	case err != nil:
-		checks = append(checks, model.Check{Key: "m365:health", Name: "Microsoft-Dienststatus", Group: groupTenant, State: model.StateUnknown, Message: err.Error()})
+	} else {
+		if err != nil {
+			failed = append(failed, "Dienststatus")
+		}
+		checks = append(checks, health)
 	}
-	return append(checks, permCheck(denied)), nil
+	return append(checks, permCheck(denied, failed)), part.Err()
 }
 
-// readSlow reads domains, licenses, subscriptions and apps; areas without permission are
-// listed in denied, other errors leave the area empty.
-func readSlow(ctx context.Context, cl *client) *slowData {
-	sd := &slowData{}
-	deny := func(area string, err error) {
-		if forbidden(err) {
-			sd.denied = append(sd.denied, area)
+func neverRead[T any](a area[T]) error {
+	if a.at.IsZero() {
+		return a.err
+	}
+	return nil
+}
+
+// readHealth reads the service health. When it is not readable the check is unknown, unless the
+// readable part already shows a problem.
+func readHealth(ctx context.Context, cl *client) (model.Check, error) {
+	unknown := func(err error) model.Check {
+		return model.Check{Key: "m365:health", Name: "Microsoft-Dienststatus", Group: groupTenant, State: model.StateUnknown, Message: err.Error()}
+	}
+	overviews, err := list[healthOverview](ctx, cl, "/v1.0/admin/serviceAnnouncement/healthOverviews")
+	if err != nil {
+		return unknown(err), err
+	}
+	issues, err := list[issue](ctx, cl, "/v1.0/admin/serviceAnnouncement/issues?$filter="+url.QueryEscape("isResolved eq false"))
+	ch := healthCheck(overviews, issues)
+	if err != nil {
+		if ch.State == model.StateOK {
+			return unknown(err), err
+		}
+		ch.Facts["Hinweis"] = "Vorfälle nicht lesbar: " + err.Error()
+	}
+	return ch, err
+}
+
+// read refreshes domains, licenses, subscriptions and apps.
+func (sd *slowData) read(ctx context.Context, cl *client, now time.Time) {
+	sd.domains.refresh(ctx, cl, "/v1.0/domains", now)
+	sd.skus.refresh(ctx, cl, "/v1.0/subscribedSkus", now)
+	sd.subs.refresh(ctx, cl, "/v1.0/directory/subscriptions", now)
+	sd.apps.refresh(ctx, cl, "/v1.0/applications?$select=appId,displayName,passwordCredentials,keyCredentials&$top=999", now)
+}
+
+// denied lists the areas without permission.
+func (sd *slowData) denied() []string {
+	return pick(sd.domains.denied, sd.skus.denied, sd.subs.denied, sd.apps.denied)
+}
+
+// failed lists the areas whose last read failed.
+func (sd *slowData) failed() []string {
+	return pick(sd.domains.err != nil, sd.skus.err != nil, sd.subs.err != nil, sd.apps.err != nil)
+}
+
+func pick(domains, skus, subs, apps bool) (out []string) {
+	for i, on := range []bool{domains, skus, subs, apps} {
+		if on {
+			out = append(out, []string{"Domains", "Lizenzen", "Abonnements", "App-Registrierungen"}[i])
 		}
 	}
-	var err error
-	if sd.domains, err = list[domain](ctx, cl, "/v1.0/domains"); err != nil {
-		deny("Domains", err)
-	}
-	if sd.skus, err = list[sku](ctx, cl, "/v1.0/subscribedSkus"); err != nil {
-		deny("Lizenzen", err)
-	}
-	if sd.subs, err = list[subscription](ctx, cl, "/v1.0/directory/subscriptions"); err != nil {
-		deny("Abonnements", err)
-	}
-	if sd.apps, err = list[application](ctx, cl, "/v1.0/applications?$select=appId,displayName,passwordCredentials,keyCredentials&$top=999"); err != nil {
-		deny("App-Registrierungen", err)
-	}
-	return sd
+	return out
 }
 
 // areaPermission is the permission each area needs.
@@ -456,10 +539,15 @@ var areaPermission = map[string]string{
 	"App-Registrierungen": "Application.Read.All", "Dienststatus": "ServiceHealth.Read.All",
 }
 
-func permCheck(denied []string) model.Check {
+// permCheck lists the areas without permission. While others cannot be read for another reason
+// (failed), nobody knows whether the permissions are complete.
+func permCheck(denied, failed []string) model.Check {
 	ch := model.Check{Key: "m365:perm", Name: "Berechtigungen", Group: groupTenant, State: model.StateOK,
 		Message: "Alle Bereiche lesbar", Facts: map[string]string{"Benötigt": strings.Join(Permissions, ", ")}}
 	if len(denied) == 0 {
+		if len(failed) > 0 {
+			ch.State, ch.Message = model.StateUnknown, "Derzeit nicht lesbar: "+strings.Join(failed, ", ")
+		}
 		return ch
 	}
 	parts := make([]string, 0, len(denied))
@@ -468,6 +556,9 @@ func permCheck(denied []string) model.Check {
 	}
 	ch.State = model.StateWarn
 	ch.Message = "Nicht lesbar: " + strings.Join(parts, ", ") + " – Anwendungsberechtigung ergänzen und Administratorzustimmung erteilen"
+	if len(failed) > 0 {
+		ch.Facts["Derzeit nicht lesbar"] = strings.Join(failed, ", ")
+	}
 	return ch
 }
 
@@ -601,13 +692,18 @@ func licenseChecks(skus []sku, subs []subscription, now time.Time) []model.Check
 
 // appChecks judges the secrets and certificates of the app registrations by the credential
 // valid longest (while one is valid the app works). Apps without credentials and apps whose
-// credentials expired more than 30 days ago are left out.
-func appChecks(apps []application, self string, now time.Time) []model.Check {
+// credentials expired more than 30 days ago are left out. Of more than maxApps the ones that
+// expire first are kept; total counts all of them.
+func appChecks(apps []application, self string, now time.Time) (checks []model.Check, total int) {
 	type cred struct {
 		kind, name string
 		end        time.Time
 	}
-	var out []model.Check
+	type judged struct {
+		check model.Check
+		end   time.Time
+	}
+	var all []judged
 	for _, a := range apps {
 		var creds []cred
 		for _, p := range a.Passwords {
@@ -659,13 +755,17 @@ func appChecks(apps []application, self string, now time.Time) []model.Check {
 			}
 			ch.Facts[label(c)] = c.end.Local().Format("02.01.2006")
 		}
-		out = append(out, ch)
-		if len(out) >= maxApps {
-			break
-		}
+		all = append(all, judged{ch, best.end})
 	}
-	slices.SortFunc(out, func(a, b model.Check) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
-	return out
+	if total = len(all); total > maxApps {
+		slices.SortStableFunc(all, func(a, b judged) int { return a.end.Compare(b.end) })
+		all = all[:maxApps]
+	}
+	for _, j := range all {
+		checks = append(checks, j.check)
+	}
+	slices.SortFunc(checks, func(a, b model.Check) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
+	return checks, total
 }
 
 // healthBad maps the service health states that are a problem (serviceHealthStatus).
@@ -811,11 +911,15 @@ func (c *Collector) Test(ctx context.Context, cfg model.M365Config) (TestResult,
 			res.Domain = dm.Name
 		}
 	}
-	sd := readSlow(ctx, cl)
 	now := c.now()
-	res.Licenses = len(licenseChecks(sd.skus, sd.subs, now))
-	res.Apps = len(appChecks(sd.apps, cfg.ClientID, now))
-	denied := sd.denied
+	var sd slowData
+	sd.read(ctx, cl, now)
+	if err := cmp.Or(sd.domains.err, sd.skus.err, sd.subs.err, sd.apps.err); err != nil {
+		return TestResult{}, fmt.Errorf("Anmeldung klappt, aber nicht lesbar: %s – %w", strings.Join(sd.failed(), ", "), err)
+	}
+	res.Licenses = len(licenseChecks(sd.skus.items, sd.subs.items, now))
+	_, res.Apps = appChecks(sd.apps.items, cfg.ClientID, now)
+	denied := sd.denied()
 	if _, err := list[healthOverview](ctx, cl, "/v1.0/admin/serviceAnnouncement/healthOverviews"); forbidden(err) {
 		denied = append(denied, "Dienststatus")
 	}

@@ -47,7 +47,7 @@ func (p *poll) ups() {
 		upsBattTemp, upsInputVoltage, upsOutputSource, upsOutputVoltage, upsOutputLoad)
 	ck := model.Check{Key: "snmp:ups", Name: "USV", Group: "USV", State: model.StateOK, Facts: map[string]string{}}
 	if err != nil {
-		p.partial("USV", err)
+		p.partial("USV", err, "snmp:ups")
 		ck.State, ck.Message = model.StateUnknown, "Abfrage fehlgeschlagen"
 		p.add(ck)
 		return

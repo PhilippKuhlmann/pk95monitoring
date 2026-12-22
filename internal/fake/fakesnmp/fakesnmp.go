@@ -39,6 +39,7 @@ type Device struct {
 	unreachable bool
 	over        map[string]gosnmp.SnmpPDU
 	hidden      []string
+	failing     map[string]error // subtree -> error of every request for it
 
 	ups     upsState
 	printer printerState
@@ -110,6 +111,33 @@ func (d *Device) Hide(prefix string) {
 	d.mu.Unlock()
 }
 
+// Fail makes every request that asks for an object below the prefix (or walks a subtree that
+// contains it) fail with err; the rest of the device still answers. A nil err ends it.
+func (d *Device) Fail(prefix string, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failing == nil {
+		d.failing = map[string]error{}
+	}
+	d.failing[strings.TrimPrefix(prefix, ".")] = err
+}
+
+// failure returns the error set with Fail for a request of the given OIDs.
+func (d *Device) failure(walk bool, oids ...string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	below := func(oid, root string) bool { return oid == root || strings.HasPrefix(oid, root+".") }
+	for prefix, err := range d.failing {
+		for _, oid := range oids {
+			oid = strings.TrimPrefix(oid, ".")
+			if err != nil && (below(oid, prefix) || walk && below(prefix, oid)) {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // elapsed returns the seconds since start; the caller holds d.mu.
 func (d *Device) elapsed() float64 {
 	return max(d.clock().Sub(d.start).Seconds(), 0)
@@ -142,6 +170,9 @@ func (d *Device) snapshot() (mib, error) {
 
 // Get implements snmp.Session semantics for one device.
 func (d *Device) Get(oids []string) ([]gosnmp.SnmpPDU, error) {
+	if err := d.failure(false, oids...); err != nil {
+		return nil, err
+	}
 	m, err := d.snapshot()
 	if err != nil {
 		return nil, err
@@ -160,6 +191,9 @@ func (d *Device) Get(oids []string) ([]gosnmp.SnmpPDU, error) {
 
 // Walk returns every object below root (and root itself) in OID order.
 func (d *Device) Walk(root string) ([]gosnmp.SnmpPDU, error) {
+	if err := d.failure(true, root); err != nil {
+		return nil, err
+	}
 	m, err := d.snapshot()
 	if err != nil {
 		return nil, err

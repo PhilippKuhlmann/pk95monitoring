@@ -51,7 +51,8 @@ func (c *Collector) platformChecks(ctx context.Context, cfg Config, h HostInfo) 
 	if systemdBooted() {
 		out = append(out, systemdCheck(ctx))
 		out = append(out, serviceChecks(ctx, cfg.Services)...)
-		out = append(out, patternServiceChecks(ctx, cfg, h.Uptime)...)
+		picked, err := patternServiceChecks(ctx, cfg, h.Uptime)
+		out = append(out, c.services.update(picked, err)...)
 	}
 	if c.plat.updates == nil {
 		c.plat.updates = newPeriodic(6*time.Hour, 30*time.Minute, 5*time.Minute, linuxUpdates)
@@ -78,7 +79,7 @@ func (c *Collector) platformChecks(ctx context.Context, cfg Config, h HostInfo) 
 	}
 	out = append(out, c.smartChecks(ctx)...)
 	if c.plat.docker == nil {
-		c.plat.docker = newPeriodic(time.Minute, time.Minute, 45*time.Second, c.plat.queryDocker)
+		c.plat.docker = newPeriodic(time.Minute, time.Minute, 45*time.Second, c.plat.queryDocker).failFast()
 	}
 	// The first result is waited for: without it an agent restart would drop the container
 	// checks for one report and close their alerts. Later reports use the cache.
@@ -125,14 +126,15 @@ func run(ctx context.Context, timeout time.Duration, name string, args ...string
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C")
-	stdout, stderr := newCappedBuffer(maxCommandOutput), newCappedBuffer(maxCommandStderr)
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-	err := cmd.Run()
+	stdout, stderr, err := runCapped(cmd, maxCommandOutput)
 	var ee *exec.ExitError
-	if errors.As(err, &ee) && strings.TrimSpace(stderr.String()) != "" {
-		err = fmt.Errorf("%w: %s", err, truncate(stderr.String(), 200))
+	switch {
+	case err != nil && ctx.Err() != nil:
+		err = fmt.Errorf("Zeitüberschreitung (%w)", err)
+	case errors.As(err, &ee) && strings.TrimSpace(stderr) != "":
+		err = fmt.Errorf("%w: %s", err, truncate(stderr, 200))
 	}
-	return stdout.String(), err
+	return stdout, err
 }
 
 func systemdCheck(ctx context.Context) model.Check {
@@ -164,34 +166,15 @@ func serviceChecks(ctx context.Context, services []string) []model.Check {
 	if len(units) == 0 {
 		return nil
 	}
-	// is-active exits non-zero when a unit is not active; the output is still complete.
 	out, err := run(ctx, 30*time.Second, "systemctl", append([]string{"is-active", "--"}, units...)...)
-	var ee *exec.ExitError
-	if err != nil && !errors.As(err, &ee) {
-		out = ""
-	}
-	states := parseIsActive(units, out)
-	checks := make([]model.Check, 0, len(units))
-	for _, u := range units {
-		st := states[u]
-		ch := model.Check{Key: "svc:" + u, Name: "Dienst " + u, Group: groupServices, Message: unitStateText(st)}
-		switch st {
-		case "active":
-			ch.State = model.StateOK
-		case "activating", "reloading":
-			ch.State = model.StateWarn
-		default:
-			ch.State = model.StateCrit
-		}
-		checks = append(checks, ch)
-	}
-	return checks
+	return unitChecks(units, out, err)
 }
 
 // patternServiceChecks reports the units matched by the patterns of the device's list and by
 // the central list: every matching unit that is active or enabled, except ignored ones and
-// units the device lists by name (serviceChecks reports those).
-func patternServiceChecks(ctx context.Context, cfg Config, uptime uint64) []model.Check {
+// units the device lists by name (serviceChecks reports those). With an error the only check
+// carries its message.
+func patternServiceChecks(ctx context.Context, cfg Config, uptime uint64) ([]model.Check, error) {
 	var patterns []string
 	named := map[string]bool{}
 	for _, s := range cfg.Services {
@@ -203,11 +186,11 @@ func patternServiceChecks(ctx context.Context, cfg Config, uptime uint64) []mode
 	}
 	patterns = append(patterns, cfg.CentralServices...)
 	if len(patterns) == 0 {
-		return nil
+		return nil, nil
 	}
 	lu, err := run(ctx, 30*time.Second, "systemctl", "list-units", "--type=service", "--all", "--no-legend", "--plain", "--no-pager")
 	if err != nil {
-		return []model.Check{{Key: "services", Name: "Dienste", Group: groupServices, State: model.StateUnknown, Message: "systemctl: " + err.Error()}}
+		return []model.Check{{Key: "services", Name: "Dienste", Group: groupServices, State: model.StateUnknown, Message: "systemctl: " + err.Error()}}, err
 	}
 	uf, err := run(ctx, 30*time.Second, "systemctl", "list-unit-files", "--type=service", "--no-legend", "--no-pager")
 	if err != nil {
@@ -248,13 +231,13 @@ func patternServiceChecks(ctx context.Context, cfg Config, uptime uint64) []mode
 		}
 		out = append(out, ch)
 	}
-	return out
+	return out, nil
 }
 
 // linuxUpdates counts pending updates with apt (Debian, Ubuntu, Proxmox) or dnf.
 func linuxUpdates(ctx context.Context) (updateCount, error) {
 	if _, err := exec.LookPath("apt-get"); err == nil {
-		out, err := run(ctx, 4*time.Minute, "apt-get", "-s", "-o", "Debug::NoLocking=1", "upgrade")
+		out, err := run(ctx, 4*time.Minute, "apt-get", aptUpgradeArgs...)
 		if err != nil {
 			return updateCount{}, fmt.Errorf("apt-get: %w", err)
 		}
@@ -298,8 +281,11 @@ func updatesCheck(ctx context.Context, p *periodic[updateCount], waitAll bool) (
 	}
 	defer cancel()
 	c, err, have := p.Get(wctx, true)
-	if errors.Is(err, errNoPackageManager) || !have {
+	if errors.Is(err, errNoPackageManager) {
 		return model.Check{}, false
+	}
+	if !have { // leaving the check out would close its alert
+		return model.Check{Key: "updates", Name: "Updates", Group: groupUpdates, State: model.StateUnknown, Message: "Updatesuche läuft"}, true
 	}
 	return buildUpdatesCheck(c, err, rebootRequired()), true
 }

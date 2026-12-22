@@ -782,8 +782,10 @@ func componentHistory(cp StatusComponent, ms []member, edges []time.Time, days b
 		return crit, warn
 	}
 	var units [][]span // failing spans per unit
+	var absent []span  // per unit: the time before its device existed (may be empty)
 	var limited []span
 	for _, m := range ms {
+		before := span{from, max(from, min(m.d.Created, now))}
 		var reach []span
 		for _, a := range m.alerts {
 			if a.CheckKey == reachKey {
@@ -794,8 +796,8 @@ func componentHistory(cp StatusComponent, ms []member, edges []time.Time, days b
 		if len(cp.Checks) == 0 {
 			fail := slices.Clone(reach)
 			for _, a := range m.alerts {
-				if a.CheckKey == reachKey || model.SeparateCheck(a.CheckKey) {
-					continue // updates, event logs and backups have their own pages
+				if a.CheckKey == reachKey || !model.OwnCheck(m.d.Type, a.CheckKey) {
+					continue // not part of the device's state either (updates, event logs, backups)
 				}
 				crit, warn := rate(a)
 				if cp.Mode == StatusAll || !m.reach {
@@ -805,7 +807,7 @@ func componentHistory(cp StatusComponent, ms []member, edges []time.Time, days b
 					limited = append(limited, warn...)
 				}
 			}
-			units = append(units, fail)
+			units, absent = append(units, fail), append(absent, before)
 			continue
 		}
 		for _, k := range m.units {
@@ -820,7 +822,7 @@ func componentHistory(cp StatusComponent, ms []member, edges []time.Time, days b
 					limited = append(limited, warn...)
 				}
 			}
-			units = append(units, fail)
+			units, absent = append(units, fail), append(absent, before)
 		}
 	}
 	var down []span
@@ -829,7 +831,16 @@ func componentHistory(cp StatusComponent, ms []member, edges []time.Time, days b
 			down = append(down, u...)
 		}
 	} else {
-		down = intersectAll(units)
+		// A device added later did not keep the service up before: the outages of the others
+		// stay outages.
+		all := make([][]span, len(units))
+		for i, u := range units {
+			all[i] = u
+			if absent[i].from < absent[i].to {
+				all[i] = append(slices.Clone(u), absent[i])
+			}
+		}
+		down = intersectAll(all)
 		for _, u := range units {
 			limited = append(limited, u...)
 		}

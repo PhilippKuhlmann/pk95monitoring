@@ -1,6 +1,7 @@
 package snmp
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -27,7 +28,7 @@ var winDrive = regexp.MustCompile(`^([A-Za-z]:)\\`)
 // hostResources reads CPU (snmp:cpu), memory (snmp:mem) and fixed disks (snmp:storage:…).
 func (p *poll) hostResources() {
 	if pdus, err := p.s.Walk(oidHrProcessorLoad); err != nil {
-		p.partial("CPU", err)
+		p.partial("CPU", err, "snmp:cpu")
 	} else {
 		var sum float64
 		n := 0
@@ -51,7 +52,7 @@ func (p *poll) hostResources() {
 
 	t, err := walkTable(p.s, oidHrStorageEntry, hrStorageType, hrStorageDescr, hrStorageUnits, hrStorageSize, hrStorageUsed)
 	if err != nil {
-		p.partial("Speicher", err)
+		p.partial("Speicher", err, "snmp:mem", "snmp:storage:")
 		return
 	}
 	type entry struct {
@@ -106,15 +107,17 @@ func (p *poll) hostResources() {
 	}
 
 	seen := map[string]bool{}
+	skipped := 0
 	for _, d := range disks {
-		if len(seen) >= maxStorages {
-			break
-		}
 		name := storageName(d.descr)
 		if name == "" || seen[name] {
 			continue
 		}
 		seen[name] = true
+		if len(seen) > maxStorages {
+			skipped++
+			continue
+		}
 		pct := d.used / d.total * 100
 		p.add(model.Check{Key: "snmp:storage:" + name, Name: "Speicher " + name, Group: "Speicher",
 			State:   model.StateOK,
@@ -125,6 +128,9 @@ func (p *poll) hostResources() {
 				{Name: "disk.used", Instance: name, Value: d.used, Unit: "B"},
 				{Name: "disk.total", Instance: name, Value: d.total, Unit: "B"},
 			}})
+	}
+	if skipped > 0 {
+		p.facts["Speicherbereiche"] = fmt.Sprintf("%d von %d erfasst (Obergrenze %d)", maxStorages, maxStorages+skipped, maxStorages)
 	}
 }
 

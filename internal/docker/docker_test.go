@@ -3,8 +3,11 @@ package docker
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -210,5 +213,118 @@ func TestPodmanAndStates(t *testing.T) {
 	}
 	if m := cs[KeyCt+"oom"].Message; !strings.Contains(m, "Arbeitsspeicher voll") {
 		t.Errorf("oom message %q", m)
+	}
+}
+
+// TestInspectFailure: a container whose details the engine does not tell is unknown, not "ok",
+// and the next good reading does not count its old restarts as new ones.
+func TestInspectFailure(t *testing.T) {
+	now := time.Now()
+	srv := fakedocker.New()
+	defer srv.Close()
+	srv.Set(fakedocker.Container{ID: "w1", Name: "web", Image: "nginx", State: "running", Policy: "always", Restarts: 7, Started: now.Add(-time.Hour), NetRate: 6000},
+		fakedocker.Container{ID: "d1", Name: "db", Image: "postgres", State: "exited", ExitCode: 1, Policy: "always", Finished: now},
+		fakedocker.Container{ID: "g1", Name: "gone", Image: "app", State: "running", Policy: "no"})
+	var broken atomic.Int32 // status for the details of the containers
+	inner := srv.Config.Handler
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c := int(broken.Load()); c != 0 && strings.HasSuffix(r.URL.Path, "1/json") {
+			if strings.Contains(r.URL.Path, "g1") {
+				c = http.StatusNotFound // removed between the list and the details
+			}
+			w.WriteHeader(c)
+			return
+		}
+		inner.ServeHTTP(w, r)
+	}))
+	defer front.Close()
+	cl := &Client{HTTP: front.Client(), Base: front.URL}
+	var tr Tracker
+	read := func(at time.Time) map[string]model.Check {
+		t.Helper()
+		r, err := cl.Query(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr.Update(&r, at)
+		return byKey(Checks(r, nil, at))
+	}
+	if m := read(now); m["docker:ct:web"].State != model.StateOK || m["docker:ct:db"].State != model.StateCrit || len(m) != 4 {
+		t.Fatalf("before: %+v", m)
+	}
+	broken.Store(http.StatusInternalServerError)
+	m := read(now.Add(time.Minute))
+	for _, k := range []string{"docker:ct:web", "docker:ct:db"} {
+		if m[k].State != model.StateUnknown || len(m[k].Metrics) != 0 || !strings.Contains(m[k].Message, "HTTP 500") {
+			t.Errorf("%s: %+v", k, m[k])
+		}
+	}
+	if _, ok := m["docker:ct:gone"]; ok || len(m) != 3 {
+		t.Errorf("removed container still reported: %+v", m)
+	}
+	broken.Store(0)
+	m = read(now.Add(2 * time.Minute))
+	if v, ok := metric(m["docker:ct:web"], "docker.restarts"); !ok || v != 0 || m["docker:ct:web"].State != model.StateOK {
+		t.Errorf("old restarts counted as new: %+v", m["docker:ct:web"])
+	}
+	if m["docker:ct:db"].State != model.StateCrit {
+		t.Errorf("db: %+v", m["docker:ct:db"])
+	}
+}
+
+// TestQueryEndsWithContext: an engine too slow for the details is an error, not a report
+// without details; missing stats only cost the stats.
+func TestQueryEndsWithContext(t *testing.T) {
+	srv := fakedocker.New()
+	defer srv.Close()
+	srv.Set(fakedocker.Container{ID: "w1", Name: "web", State: "running", Policy: "always"})
+	inner := srv.Config.Handler
+	for _, slow := range []string{"/json", "/stats"} {
+		front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/containers/w1") && strings.HasSuffix(r.URL.Path, slow) {
+				<-r.Context().Done()
+				return
+			}
+			inner.ServeHTTP(w, r)
+		}))
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		r, err := (&Client{HTTP: front.Client(), Base: front.URL}).Query(ctx)
+		cancel()
+		front.Close()
+		switch slow {
+		case "/json":
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("details: %v %+v", err, r)
+			}
+		case "/stats":
+			if err != nil || len(r.Cts) != 1 || r.Cts[0].Policy != "always" || r.Cts[0].HasStats {
+				t.Errorf("stats: %v %+v", err, r)
+			}
+		}
+	}
+}
+
+// TestCreatedStartFailed: a container the engine could not start stays "created".
+func TestCreatedStartFailed(t *testing.T) {
+	const portErr = "driver failed programming external connectivity: port is already allocated"
+	for _, tc := range []struct {
+		c     Container
+		state string
+	}{
+		{Container{Policy: "always", Error: portErr, ExitCode: 128}, model.StateCrit},
+		{Container{Policy: "on-failure", ExitCode: 127}, model.StateCrit},
+		{Container{Policy: "no", Project: "shop", Error: portErr}, model.StateCrit},
+		{Container{Policy: "no", Project: "shop", OneOff: true, Error: portErr}, model.StateOK},
+		{Container{Policy: "no", Error: portErr}, model.StateOK},
+		{Container{Policy: "always"}, model.StateOK}, // docker create, or waiting for a dependency
+	} {
+		tc.c.Name, tc.c.State = "x", "created"
+		ch := ctCheck(tc.c, time.Now())
+		if ch.State != tc.state {
+			t.Errorf("%+v: %s (%s)", tc.c, ch.State, ch.Message)
+		}
+		if tc.state == model.StateCrit && tc.c.Error != "" && !strings.Contains(ch.Message, "port is already allocated") {
+			t.Errorf("message without the reason: %q", ch.Message)
+		}
 	}
 }

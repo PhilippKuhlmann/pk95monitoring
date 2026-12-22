@@ -42,6 +42,17 @@ func mergeDisk(old knownDisk, label string, d smart.Disk, res smart.Result) (kno
 	return old, true
 }
 
+// unreadDisks marks every known disk as unreadable: reading the disks has failed for so long
+// that their last values say nothing any more.
+func unreadDisks(known map[smart.Device]knownDisk) map[smart.Device]knownDisk {
+	out := make(map[smart.Device]knownDisk, len(known))
+	for dev, k := range known {
+		k.unread = true
+		out[dev] = k
+	}
+	return out
+}
+
 // diskHealthChecks builds the checks. The key is the serial number: USB disks change their
 // device name. A disk seen twice (two paths) is reported once.
 func diskHealthChecks(known map[smart.Device]knownDisk) []model.Check {

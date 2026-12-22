@@ -152,8 +152,7 @@ type entityInfo struct{ model, serial string }
 func (p *poll) unifi() {
 	base, v, err := p.fastpath()
 	if err != nil {
-		p.optional("UniFi", err)
-		if isTimeout(err) {
+		if p.optional("UniFi", err, "snmp:cpu", "snmp:mem", "snmp:temp:", "snmp:fan:", "snmp:psu:") {
 			return
 		}
 	}
@@ -335,6 +334,12 @@ func units(rows []string) []string {
 // boxServices reads temperatures (snmp:temp:<name>), fans (snmp:fan:<name>) and power
 // supplies (snmp:psu:<name>) of the FASTPATH boxServices group. v holds the scalars.
 func (p *poll) boxServices(base string, v vals) {
+	p.temperatures(base, v)
+	p.fans(base)
+	p.psus(base)
+}
+
+func (p *poll) temperatures(base string, v vals) {
 	tmin, hasMin := v.num(base + fpTempMin)
 	tmax, hasMax := v.num(base + fpTempMax)
 	if hasMin && hasMax && tmin >= tmax {
@@ -342,12 +347,13 @@ func (p *poll) boxServices(base string, v vals) {
 	}
 
 	temps, err := walkTable(p.s, base+fpTempEntry, fpTempValue)
-	if err != nil {
-		p.optional("Temperatur", err)
+	if p.optional("Temperatur", err, "snmp:temp:") {
+		return
 	}
+	// The unit table holds the state of the sensors above: without it they would look healthy.
 	unitT, err := walkTable(p.s, base+fpTempUnit, fpTempUnitState, fpTempUnitT)
-	if err != nil {
-		p.optional("Temperatur", err)
+	if p.optional("Temperatur", err, "snmp:temp:") {
+		return
 	}
 	allUnits := units(append(append([]string{}, temps.rows...), unitT.rows...))
 	multi := len(allUnits) > 1
@@ -403,9 +409,6 @@ func (p *poll) boxServices(base string, v vals) {
 			p.add(s.ck)
 		}
 	}
-
-	p.fans(base)
-	p.psus(base)
 }
 
 func tempCheck(name string, t, tmin float64, hasMin bool, tmax float64, hasMax bool) model.Check {
@@ -444,7 +447,7 @@ func tempUnitState(s int) (string, string) {
 func (p *poll) fans(base string) {
 	t, err := walkTable(p.s, base+fpFanEntry, fpFanState, fpFanSpeed)
 	if err != nil {
-		p.optional("Lüfter", err)
+		p.optional("Lüfter", err, "snmp:fan:")
 		return
 	}
 	multi := len(units(t.rows)) > 1
@@ -485,7 +488,7 @@ func (p *poll) fans(base string) {
 func (p *poll) psus(base string) {
 	t, err := walkTable(p.s, base+fpPSUEntry, fpPSUState)
 	if err != nil {
-		p.optional("Netzteile", err)
+		p.optional("Netzteile", err, "snmp:psu:")
 		return
 	}
 	multi := len(units(t.rows)) > 1

@@ -56,7 +56,7 @@ func TestFilterPartitionsDedupesByDevice(t *testing.T) {
 		{Device: "tmpfs", Mountpoint: "/run", Fstype: "tmpfs"},
 		{Device: "C:", Mountpoint: "C:", Fstype: "NTFS"},
 	}
-	got := filterPartitions(parts)
+	got := filterPartitions(parts, func(disk.PartitionStat) bool { return false })
 	var mounts []string
 	for _, p := range got {
 		mounts = append(mounts, p.Mountpoint)
@@ -244,5 +244,115 @@ func TestPeriodic(t *testing.T) {
 	close(block)
 	if v, _, ok := slow.Get(ctx, true); !ok || v != "x" {
 		t.Errorf("wait for running refresh: %q %v", v, ok)
+	}
+}
+
+// TestPeriodicStaleValueBecomesError: a probe that stops working must not report its last good
+// value for ever.
+func TestPeriodicStaleValueBecomesError(t *testing.T) {
+	var fail atomic.Bool
+	var now atomic.Int64
+	now.Store(1000)
+	fn := func(context.Context) (string, error) {
+		if fail.Load() {
+			return "", errors.New("boom")
+		}
+		return "good", nil
+	}
+	ctx := context.Background()
+	p := newPeriodic(time.Hour, time.Minute, time.Second, fn)
+	p.now = func() time.Time { return time.Unix(now.Load(), 0) }
+	p.Get(ctx, true)
+	fail.Store(true)
+	now.Add(2 * 3600)
+	if v, err, _ := p.Get(ctx, true); v != "good" || err != nil {
+		t.Errorf("after 2 h: %q %v", v, err)
+	}
+	now.Add(3600)
+	if v, err, ok := p.Get(ctx, true); v != "good" || err == nil || !ok {
+		t.Errorf("after 3 h: %q %v, want the error along with the last value", v, err)
+	}
+	fail.Store(false)
+	now.Add(61)
+	if v, err, _ := p.Get(ctx, true); v != "good" || err != nil {
+		t.Errorf("recovered: %q %v", v, err)
+	}
+
+	quick := newPeriodic(time.Minute, time.Minute, time.Second, fn).failFast()
+	quick.now = p.now
+	quick.Get(ctx, true)
+	fail.Store(true)
+	now.Add(60)
+	if v, err, _ := quick.Get(ctx, true); v != "good" || err == nil {
+		t.Errorf("fail fast: %q %v, want the first error", v, err)
+	}
+}
+
+// TestPeriodicSlots: probes started together run side by side, but no more than there are
+// slots, and waiting for one does not use up a probe's timeout.
+func TestPeriodicSlots(t *testing.T) {
+	var running, most atomic.Int32
+	slots := make(chan struct{}, 3)
+	var probes []*periodic[int]
+	var all []starter
+	for range 7 {
+		p := newPeriodic(time.Hour, time.Minute, 400*time.Millisecond, func(ctx context.Context) (int, error) {
+			n := running.Add(1)
+			defer running.Add(-1)
+			for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+			}
+			time.Sleep(200 * time.Millisecond)
+			return 1, ctx.Err()
+		}).limited(slots)
+		probes, all = append(probes, p), append(all, p)
+	}
+	start := time.Now()
+	startAll(all...)
+	for i, p := range probes {
+		if v, err, ok := firstResult(context.Background(), p); v != 1 || err != nil || !ok {
+			t.Errorf("probe %d: %v %v %v", i, v, err, ok)
+		}
+	}
+	if d := time.Since(start); d > 1200*time.Millisecond {
+		t.Errorf("7 probes of 200 ms with 3 slots took %v", d)
+	}
+	if most.Load() != 3 {
+		t.Errorf("%d probes at the same time, want 3", most.Load())
+	}
+}
+
+// TestLostWriteKeepsDisk: a file system the kernel remounted read-only after an error stays in
+// the report as a warning; media and images that are read-only by design stay out.
+func TestLostWriteKeepsDisk(t *testing.T) {
+	part := func(dev, mount, fs, mode string) disk.PartitionStat {
+		return disk.PartitionStat{Device: dev, Mountpoint: mount, Fstype: fs, Opts: []string{mode, "relatime"}}
+	}
+	var m mountModes
+	m.observe([]disk.PartitionStat{part("/dev/sda1", "/", "ext4", "rw"), part("/dev/sdb1", "/var", "ext4", "rw")})
+	m.fstab = parseFstab("# comment\n/dev/sdc1 /data xfs defaults 0 2\nUUID=1 /my\\040disk ext4 defaults 0 2\n/dev/sdd1 /golden ext4 ro,noatime 0 0\n/dev/sr0 /media/cdrom iso9660 user,noauto 0 0\n")
+	parts := []disk.PartitionStat{
+		part("/dev/sda1", "/", "ext4", "rw"),
+		part("/dev/sdb1", "/var", "ext4", "ro"),     // seen writable before
+		part("/dev/sdc1", "/data", "xfs", "ro"),     // writable in fstab (agent restarted meanwhile)
+		part("/dev/sde1", "/my disk", "ext4", "ro"), // the same with an escaped name
+		part("/dev/sdd1", "/golden", "ext4", "ro"),  // read-only in fstab
+		part("/dev/sr0", "/media/cdrom", "iso9660", "ro"),
+		part("/dev/sdf1", "/image", "ext4", "ro"), // never seen writable
+	}
+	m.observe(parts)
+	var got []string
+	for _, p := range filterPartitions(parts, m.lostWrite) {
+		got = append(got, p.Mountpoint)
+	}
+	if strings.Join(got, ",") != "/,/data,/my disk,/var" {
+		t.Errorf("mounts %q", got)
+	}
+	u := &disk.UsageStat{Total: 100 << 30, Free: 60 << 30, Used: 40 << 30, UsedPercent: 40}
+	ch := diskCheck(parts[1], u, "/var", "", m.lostWrite(parts[1]))
+	if ch.Key != "disk:/var" || ch.State != model.StateWarn || !strings.Contains(ch.Message, "Schreibgeschützt") || len(ch.Metrics) != 3 {
+		t.Errorf("read-only disk %+v", ch)
+	}
+	if ch := diskCheck(parts[0], u, "/", "", m.lostWrite(parts[0])); ch.State != model.StateOK || strings.Contains(ch.Message, "chreibgeschützt") {
+		t.Errorf("writable disk %+v", ch)
 	}
 }

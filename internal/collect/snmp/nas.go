@@ -61,11 +61,11 @@ func (p *poll) nas() {
 	v, err := get(p.s, oidSynoModel, synoSystemStatus, synoTemperature, synoPowerStatus, synoSystemFan,
 		synoCPUFan, synoSerial, synoVersion, synoUpgrade)
 	if err != nil {
-		p.partial("Synology", err)
+		p.partial("Synology", err, "snmp:temp:System", "snmp:disk:", "snmp:raid:")
 		return
 	}
+	p.vendorData(len(v) > 0, "Keine Synology-Daten (SYNOLOGY-SYSTEM-MIB) gefunden", "snmp:temp:System", "snmp:disk:", "snmp:raid:")
 	if len(v) == 0 {
-		p.problem(model.StateUnknown, "Keine Synology-Daten (SYNOLOGY-SYSTEM-MIB) gefunden")
 		return
 	}
 	p.facts["Modell"] = v.str(oidSynoModel)
@@ -92,13 +92,15 @@ func (p *poll) nas() {
 	}
 
 	if t, err := walkTable(p.s, synoDiskEntry, diskID, diskModel, diskType, diskStatus, diskTemp, diskHealth); err != nil {
-		p.partial("Platten", err)
+		p.partial("Platten", err, "snmp:disk:")
 	} else {
+		names := map[string]bool{}
 		for _, r := range t.rows {
 			id := t.str(diskID, r)
 			if id == "" {
 				id = "Disk " + r
 			}
+			id = uniqueName(names, id, r)
 			ck := model.Check{Key: "snmp:disk:" + id, Name: "Platte " + id, Group: "Platten",
 				State: model.StateUnknown, Message: "Status unbekannt", Facts: map[string]string{}}
 			if s, ok := t.int(diskStatus, r); ok {
@@ -129,13 +131,15 @@ func (p *poll) nas() {
 	}
 
 	if t, err := walkTable(p.s, synoRaidEntry, raidName, raidStatus); err != nil {
-		p.partial("RAID", err)
+		p.partial("RAID", err, "snmp:raid:")
 	} else {
+		names := map[string]bool{}
 		for _, r := range t.rows {
 			name := t.str(raidName, r)
 			if name == "" {
 				name = "RAID " + r
 			}
+			name = uniqueName(names, name, r)
 			ck := model.Check{Key: "snmp:raid:" + name, Name: "RAID " + name, Group: "Speicher",
 				State: model.StateUnknown, Message: "Status unbekannt"}
 			if s, ok := t.int(raidStatus, r); ok {

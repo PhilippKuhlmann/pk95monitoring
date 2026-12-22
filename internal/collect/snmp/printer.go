@@ -51,7 +51,8 @@ func (p *poll) printer() {
 	ck := model.Check{Key: "snmp:printer", Name: "Drucker", Group: "Drucker", State: model.StateOK,
 		Facts: map[string]string{}}
 	idx := "1"
-	if pdus, err := p.s.Walk(oidHrPrinterStatus); err == nil {
+	pdus, werr := p.s.Walk(oidHrPrinterStatus)
+	if werr == nil {
 		for _, pdu := range pdus {
 			if i, ok := strings.CutPrefix(trimDot(pdu.Name), oidHrPrinterStatus+"."); ok {
 				idx = i
@@ -61,10 +62,14 @@ func (p *poll) printer() {
 	}
 	v, err := get(p.s, oidHrPrinterStatus+"."+idx, oidHrPrinterError+idx, oidHrDeviceDescr+idx,
 		oidHrDeviceStatus+idx, oidPrtSerial+idx)
+	if err == nil && unreachable(werr) {
+		err = werr // idx is only a guess: another device's status would be shown
+	}
 	if err != nil {
-		p.partial("Drucker", err)
+		p.partial("Drucker", err, "snmp:printer")
 		ck.State, ck.Message = model.StateUnknown, "Abfrage fehlgeschlagen"
 		p.add(ck)
+		p.supplies()
 		return
 	}
 	if d := v.str(oidHrDeviceDescr + idx); d != "" {
@@ -114,7 +119,7 @@ func (p *poll) printer() {
 	}
 
 	if pdus, err := p.s.Walk(oidMarkerLifeCount); err != nil {
-		p.partial("Seitenzähler", err)
+		p.partial("Seitenzähler", err, "snmp:printer")
 	} else {
 		for _, pdu := range pdus {
 			if n, ok := toFloat(pdu); ok {
@@ -145,7 +150,7 @@ func errorBits(b []byte) []int {
 func (p *poll) supplies() {
 	t, err := walkTable(p.s, oidSuppliesEntry, supDescr, supType, supMax, supLevel)
 	if err != nil {
-		p.partial("Verbrauchsmaterial", err)
+		p.partial("Verbrauchsmaterial", err, "snmp:toner:")
 		return
 	}
 	seen := map[string]bool{}
@@ -154,10 +159,7 @@ func (p *poll) supplies() {
 		if name == "" {
 			name = "Verbrauchsmaterial " + r
 		}
-		if seen[strings.ToLower(name)] {
-			name += " (" + r + ")"
-		}
-		seen[strings.ToLower(name)] = true
+		name = uniqueName(seen, name, r)
 
 		label := name // "Magenta Toner" already says what it is; "Black" alone does not
 		if !strings.Contains(strings.ToLower(name), "toner") {

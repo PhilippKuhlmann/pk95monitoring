@@ -297,6 +297,17 @@ func (t table) uint(col int, row string) (uint64, bool) {
 	return toUint(p)
 }
 
+// uniqueName returns the name of table row r for a check key: two checks with one key would
+// overwrite each other and open and close their alert on every poll. The first row keeps the
+// name, later ones with the same (ignoring case) get their index: "vpn (7)".
+func uniqueName(seen map[string]bool, name, r string) string {
+	if seen[strings.ToLower(name)] {
+		name += " (" + r + ")"
+	}
+	seen[strings.ToLower(name)] = true
+	return name
+}
+
 // ---- formatting (German) ----
 
 // fmtNum formats v with at most prec decimals and a decimal comma ("2,5"; "3").

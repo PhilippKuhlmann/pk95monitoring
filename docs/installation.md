@@ -125,7 +125,9 @@ Der Proxy reicht alles weiter, auch `/agent/` (Installation, Downloads und Meldu
 der Server nur von lokalen bzw. privaten Adressen aus (wie sie ein Proxy auf demselben Host oder im selben Netz
 hat). Steht der Proxy woanders oder liegen mehrere hintereinander, trägst du sie in `PK95_TRUSTED_PROXIES` ein (z. B.
 `192.0.2.10,198.51.100.0/24`). Dann zählen diese Kopfzeilen nur noch von dort, und als Besucher gilt der erste Eintrag
-von rechts in `X-Forwarded-For`, der kein eingetragener Proxy ist. Ein vollständiges Beispiel steht auskommentiert in der `docker-compose.yml` (`kunde-c`).
+von rechts in `X-Forwarded-For`, der kein eingetragener Proxy ist. Hinter einem Proxy ist der Eintrag immer sinnvoll:
+Ohne ihn kann jeder im lokalen Netz eine beliebige Besucheradresse vorgeben und so die Sperre nach Fehlversuchen
+umgehen. Anmeldungen werden dann nur verlangsamt; darauf weist der Server einmal im Protokoll hin. Ein vollständiges Beispiel steht auskommentiert in der `docker-compose.yml` (`kunde-c`).
 
 ## Umgebungsvariablen
 
@@ -324,7 +326,10 @@ Von Hand:
 docker compose pull && docker compose up -d
 ```
 
-Die Datenbank wird beim Start automatisch migriert. Die Agents ziehen mit automatischen Updates selbst nach.
+Die Datenbank wird beim Start automatisch migriert. Vorher legt der Server eine Kopie daneben ab
+(`/data/pk95monitoring.db.bak`, immer nur die letzte). Der Weg zurück zur bisherigen Version tauscht nur das Image, nicht
+die Datenbank: Kommt die alte Version damit nicht zurecht, bei gestopptem Container `pk95monitoring.db-wal` und
+`pk95monitoring.db-shm` löschen und die Kopie als `pk95monitoring.db` einsetzen – was seit dem Update dazukam, fehlt dann. Die Agents ziehen mit automatischen Updates selbst nach.
 
 ## Sicherheit
 

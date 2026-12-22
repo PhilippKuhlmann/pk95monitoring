@@ -28,6 +28,7 @@ import (
 	"github.com/gosnmp/gosnmp"
 	probing "github.com/prometheus-community/pro-bing"
 
+	"pk95monitoring/internal/collect/httpx"
 	"pk95monitoring/internal/collect/snmp"
 	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/netguard"
@@ -299,12 +300,16 @@ func withDefaults(o Options) Options {
 	return o
 }
 
-// probe checks one address; ok is false when nothing answered.
-func probe(ctx context.Context, o Options, ip netip.Addr) (Host, bool) {
-	h := Host{IP: ip.String(), Ports: []int{}}
+// probe checks one address; ok is false when nothing answered. A panic on an odd answer only
+// costs the part it happened in, not the scan (nor the server).
+func probe(ctx context.Context, o Options, ip netip.Addr) (h Host, ok bool) {
+	h = Host{IP: ip.String(), Ports: []int{}}
+	what := "netscan " + h.IP
+	defer httpx.Recover(what, nil) // the results so far stay
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	wg.Go(func() {
+		defer httpx.Recover(what, nil)
 		if o.Ping(ctx, ip) {
 			mu.Lock()
 			h.Ping = true
@@ -313,6 +318,7 @@ func probe(ctx context.Context, o Options, ip netip.Addr) (Host, bool) {
 	})
 	for _, p := range o.Ports {
 		wg.Go(func() {
+			defer httpx.Recover(what, nil)
 			c, cancel := context.WithTimeout(ctx, o.Timeout)
 			defer cancel()
 			conn, err := o.Dial(c, net.JoinHostPort(ip.String(), strconv.Itoa(p)))
@@ -327,6 +333,7 @@ func probe(ctx context.Context, o Options, ip netip.Addr) (Host, bool) {
 	}
 	if o.Community != "" {
 		wg.Go(func() {
+			defer httpx.Recover(what, nil)
 			if info, ok := o.SNMP(ctx, ip, o.Community); ok {
 				mu.Lock()
 				h.SNMP = info
@@ -339,11 +346,15 @@ func probe(ctx context.Context, o Options, ip netip.Addr) (Host, bool) {
 	if !h.Ping && len(h.Ports) == 0 && h.SNMP == nil {
 		return h, false
 	}
+	ok = true
 	h.Name = o.Lookup(ctx, ip)
 	if h.Name == "" && h.SNMP != nil {
 		h.Name = h.SNMP.Name
 	}
-	fingerprint(ctx, o, &h)
+	func() {
+		defer httpx.Recover(what, nil)
+		fingerprint(ctx, o, &h)
+	}()
 	Classify(&h)
 	return h, true
 }

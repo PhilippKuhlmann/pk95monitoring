@@ -40,7 +40,7 @@ func TestWatchedPortKeyStaysStable(t *testing.T) {
 		}
 		return flaky{Session: s, fail: "1.3.6.1.2.1.2.2"}, nil
 	}
-	m := collect(t, c, d)
+	m := collectPartial(t, c, d, "snmp:if:")
 	for _, k := range []string{"snmp:if:Gi1/0/2", "snmp:if:Gi1/0/20", "snmp:if:Gi1/0/5"} {
 		if ck := mustCheck(t, m, k); ck.State != model.StateUnknown || ck.Message != "Abfrage fehlgeschlagen" {
 			t.Errorf("%s: %+v", k, ck)
@@ -101,8 +101,9 @@ func TestDeviceDiesDuringPoll(t *testing.T) {
 		cs = &counting{Session: s, dev: sw, cut: "1.3.6.1.2.1.2.2"}
 		return cs, nil
 	}
-	m := collect(t, c, device("sw", model.SNMPConfig{Interfaces: []string{"Gi1/0/1"},
-		OIDs: []model.CustomOID{{OID: "1.3.6.1.2.1.1.7.0", Name: "Dienste"}}}))
+	m := collectPartial(t, c, device("sw", model.SNMPConfig{Interfaces: []string{"Gi1/0/1"},
+		OIDs: []model.CustomOID{{OID: "1.3.6.1.2.1.1.7.0", Name: "Dienste"}}}),
+		"snmp:", "snmp:if:", "snmp:cpu", "snmp:mem", "snmp:storage:", "snmp:custom:")
 	// system GET, the failing walk and one probe; everything else is skipped
 	if cs.calls != 3 {
 		t.Errorf("%d requests reached the dead device, want 3", cs.calls)
@@ -123,7 +124,7 @@ func TestDeviceDiesDuringPoll(t *testing.T) {
 		}
 		return flaky{Session: s, fail: "1.3.6.1.2.1.2.2"}, nil
 	}
-	m = collect(t, c, device("sw", model.SNMPConfig{Profile: "switch"}))
+	m = collectPartial(t, c, device("sw", model.SNMPConfig{Profile: "switch"}), "snmp:if:")
 	mustCheck(t, m, "snmp:cpu")
 }
 

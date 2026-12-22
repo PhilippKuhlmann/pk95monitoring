@@ -93,8 +93,10 @@ func (c *Core) noteCounters(oa *openAlert, list []counter) error {
 	if oa.a.Counters != nil && maps.Equal(next, oa.a.Counters) {
 		return nil
 	}
-	if err := c.St.SetAlertCounters(oa.a.ID, next); err != nil {
-		return err
+	if oa.a.ID != 0 { // 0 = not stored, the database cannot be written
+		if err := c.St.SetAlertCounters(oa.a.ID, next); err != nil {
+			return err
+		}
 	}
 	oa.a.Counters = next
 	return nil

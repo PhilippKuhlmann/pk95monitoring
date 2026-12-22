@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"pk95monitoring/internal/fake/fakehook"
 	"pk95monitoring/internal/model"
 )
 
@@ -26,6 +27,8 @@ const (
 
 // Server is the fake controller.
 type Server struct {
+	fakehook.Hook // tests break single requests with it
+
 	mu         sync.Mutex
 	srv        *httptest.Server
 	powerState string
@@ -197,6 +200,9 @@ func (s *Server) resources() map[string]any {
 }
 
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
+	if s.Intercept(w, r) {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json;odata.metadata=minimal")

@@ -55,6 +55,8 @@ const (
 	sessionWindow = 35 * 24 * time.Hour
 	// sessionTTL is how often the sessions are read again.
 	sessionTTL = 10 * time.Minute
+	// maxItems is how many jobs and repositories are read.
+	maxItems = 1000
 )
 
 // New returns a Collector.
@@ -172,7 +174,7 @@ func readErr(resp *http.Response) error {
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	_ = json.Unmarshal(b, &body)
-	return &apiError{status: resp.StatusCode, msg: body.Message}
+	return &apiError{status: resp.StatusCode, msg: httpx.Clip(body.Message)}
 }
 
 // login gets a token (password grant).
@@ -263,22 +265,41 @@ type jobState struct {
 }
 
 type repoState struct {
-	ID       string  `json:"id"`
-	Name     string  `json:"name"`
-	Type     string  `json:"type"`
-	HostName string  `json:"hostName"`
-	Path     string  `json:"path"`
-	Capacity float64 `json:"capacityGB"`
-	Free     float64 `json:"freeGB"`
-	Used     float64 `json:"usedSpaceGB"`
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Type     string   `json:"type"`
+	HostName string   `json:"hostName"`
+	Path     string   `json:"path"`
+	Capacity float64  `json:"capacityGB"`
+	Free     *float64 `json:"freeGB"`
+	Used     float64  `json:"usedSpaceGB"` // by the backups, not everything on the volume
 }
 
 type page[T any] struct {
-	Data []T `json:"data"`
+	Data       []T `json:"data"`
+	Pagination struct {
+		Total int `json:"total"`
+	} `json:"pagination"`
+}
+
+// cut describes a list that is longer than what was read ("" when it is complete).
+func (p page[T]) cut(what string) string {
+	if p.Pagination.Total <= len(p.Data) {
+		return ""
+	}
+	return fmt.Sprintf("Nur %d von %d %s ausgewertet", len(p.Data), p.Pagination.Total, what)
+}
+
+// unavailable reports whether err means that the user may not read something or the server
+// does not have it (older version): a lasting state, unlike a failed read.
+func unavailable(err error) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && (ae.status == http.StatusForbidden || ae.status == http.StatusNotFound || ae.status == http.StatusNotImplemented)
 }
 
 // Collect polls one Veeam server. It returns an error when the server cannot be reached or
-// the login fails; a failing repository list only leaves out the repositories.
+// the login fails; a failing repository list is reported as a *model.Partial along with the
+// other checks.
 func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check, error) {
 	if d.Veeam == nil || strings.TrimSpace(d.Veeam.Username) == "" {
 		return nil, errors.New("Veeam-Zugang fehlt (Benutzer und Kennwort)")
@@ -292,24 +313,36 @@ func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check,
 		return nil, err
 	}
 	var jobs page[jobState]
-	if err := cl.get(ctx, "/api/v1/jobs/states?limit=1000", &jobs); err != nil {
+	if err := cl.get(ctx, "/api/v1/jobs/states?limit="+strconv.Itoa(maxItems), &jobs); err != nil {
 		return nil, err
 	}
 	now := c.now()
 	runs := c.jobRuns(ctx, cl, d.ID, now)
-	checks := []model.Check{serverCheck(info, len(jobs.Data))}
+	server := serverCheck(info, len(jobs.Data))
+	checks := []model.Check{server}
 	for _, j := range jobs.Data {
 		ch := jobCheck(j, now)
-		ch.Runs = runs[j.ID]
+		ch.Runs = slices.Clone(runs[j.ID])
 		checks = append(checks, ch)
 	}
+	var part model.Partial
 	var repos page[repoState]
-	if err := cl.get(ctx, "/api/v1/backupInfrastructure/repositories/states?limit=1000", &repos); err == nil {
+	hints := []string{jobs.cut("Jobs")}
+	switch err := cl.get(ctx, "/api/v1/backupInfrastructure/repositories/states?limit="+strconv.Itoa(maxItems), &repos); {
+	case err == nil:
 		for _, r := range repos.Data {
 			checks = append(checks, repoCheck(r))
 		}
+		hints = append(hints, repos.cut("Repositories"))
+	case unavailable(err):
+		hints = append(hints, "Repositories nicht lesbar: "+err.Error())
+	default:
+		part.Add(fmt.Errorf("Repositories: %w", err), "veeam:repo:")
 	}
-	return checks, nil
+	if h := strings.Join(slices.DeleteFunc(hints, func(s string) bool { return s == "" }), " · "); h != "" {
+		server.Facts["Hinweis"] = h
+	}
+	return checks, part.Err()
 }
 
 type session struct {
@@ -326,7 +359,8 @@ type session struct {
 
 // jobRuns returns the latest finished runs per job ID (oldest first, at most
 // model.MaxJobRuns), read from the sessions of the last sessionWindow every sessionTTL. If
-// the sessions cannot be read (older version, no permission), the jobs have no runs.
+// the server does not offer the sessions (older version, no permission), the jobs have no
+// runs; after a failed read the last known runs stay and the next poll tries again.
 func (c *Collector) jobRuns(ctx context.Context, cl *client, devID string, now time.Time) map[string][]model.JobRun {
 	c.mu.Lock()
 	sc, ok := c.sessions[devID]
@@ -337,10 +371,10 @@ func (c *Collector) jobRuns(ctx context.Context, cl *client, devID string, now t
 	q := url.Values{"createdAfterFilter": {now.Add(-sessionWindow).UTC().Format(time.RFC3339)},
 		"orderColumn": {"CreationTime"}, "orderAsc": {"false"}, "limit": {"5000"}}
 	var list page[session]
-	sc = sessionCache{at: now, runs: map[string][]model.JobRun{}}
-	if err := cl.get(ctx, "/api/v1/sessions?"+q.Encode(), &list); err == nil {
-		sc.runs = runsOf(list.Data)
+	if err := cl.get(ctx, "/api/v1/sessions?"+q.Encode(), &list); err != nil && !unavailable(err) {
+		return sc.runs
 	}
+	sc = sessionCache{at: now, runs: runsOf(list.Data)}
 	c.mu.Lock()
 	c.sessions[devID] = sc
 	c.mu.Unlock()
@@ -408,7 +442,7 @@ func Test(ctx context.Context, host string, cfg model.VeeamConfig) (TestResult, 
 		return TestResult{}, err
 	}
 	var jobs page[jobState]
-	if err := cl.get(ctx, "/api/v1/jobs/states?limit=1000", &jobs); err != nil {
+	if err := cl.get(ctx, "/api/v1/jobs/states?limit="+strconv.Itoa(maxItems), &jobs); err != nil {
 		return TestResult{}, err
 	}
 	res := TestResult{Version: info.BuildVersion, Name: info.Name, Jobs: []string{}}
@@ -535,7 +569,8 @@ func jobCheck(j jobState, now time.Time) model.Check {
 }
 
 // repoCheck turns a repository into "veeam:repo:<id>" with its fill level (storage.usage);
-// repositories without a known capacity (object storage) have no metrics.
+// repositories without a known capacity (object storage) have no metrics. The fill level is
+// capacity minus free space: usedSpaceGB only counts the backups, not what else is on the volume.
 func repoCheck(r repoState) model.Check {
 	ch := model.Check{Key: "veeam:repo:" + r.ID, Name: "Repository " + r.Name, Group: "Repositories", State: model.StateOK, Facts: map[string]string{}}
 	if r.Path != "" {
@@ -547,25 +582,26 @@ func repoCheck(r repoState) model.Check {
 	if r.Type != "" {
 		ch.Facts["Typ"] = r.Type
 	}
-	if r.Capacity <= 0 {
+	if r.Used > 0 {
+		ch.Facts["Belegt durch Sicherungen"] = fmtGiB(r.Used)
+	}
+	if r.Capacity <= 0 || r.Free == nil {
 		ch.Message = "Kapazität unbekannt"
 		return ch
 	}
-	used := r.Used
-	if used <= 0 {
-		used = r.Capacity - r.Free
-	}
+	free := min(max(*r.Free, 0), r.Capacity)
+	used := r.Capacity - free
 	gb := float64(1 << 30)
 	usage := 100 * used / r.Capacity
 	ch.Metrics = []model.Metric{{Name: "storage.usage", Instance: r.Name, Value: float64(int(usage*100)) / 100, Unit: "%"},
 		{Name: "storage.used", Instance: r.Name, Value: used * gb, Unit: "B"}, {Name: "storage.total", Instance: r.Name, Value: r.Capacity * gb, Unit: "B"}}
-	ch.Message = fmt.Sprintf("%.0f %% belegt · %s frei von %s", usage, fmtGB(r.Free), fmtGB(r.Capacity))
+	ch.Message = fmt.Sprintf("%.0f %% belegt · %s frei von %s", usage, fmtGiB(free), fmtGiB(r.Capacity))
 	return ch
 }
 
-func fmtGB(v float64) string {
+func fmtGiB(v float64) string {
 	if v >= 1024 {
-		return strings.Replace(fmt.Sprintf("%.1f TB", v/1024), ".", ",", 1)
+		return strings.Replace(fmt.Sprintf("%.1f TiB", v/1024), ".", ",", 1)
 	}
-	return fmt.Sprintf("%.0f GB", v)
+	return fmt.Sprintf("%.0f GiB", v)
 }

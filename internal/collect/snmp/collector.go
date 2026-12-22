@@ -84,6 +84,8 @@ type devState struct {
 	ctr     map[string]sample
 	watch   map[string]string // lower-case configured interface → ifName it resolved to
 	profile string            // last reliably detected profile ("auto" only)
+	vendor  string            // profile whose vendor MIB the device answered
+	unsure  int               // detections in a row that failed without a profile to fall back on
 	static  staticCache       // slowly changing data (LLDP, bridge ports, inventory)
 }
 
@@ -213,8 +215,11 @@ func detectProfile(s Session, si sysInfo, ifs []iface, ifErr error) (profile str
 
 // autoProfile detects the profile of a device. A guess based on a failed request is
 // replaced by the last reliable one, so a single timeout does not switch a printer to
-// "generic" (which would drop its checks and silently close their alerts).
-func (c *Collector) autoProfile(key string, s Session, si sysInfo, ifs []iface, ifErr error) string {
+// "generic" (which would drop its checks and silently close their alerts). Without a reliable
+// one (after a restart of the server) ok is false for the first maxUnsure polls: checks that
+// the guessed profile does not have are not gone. Then the guess counts: some devices never
+// answer requests for a MIB they do not have.
+func (c *Collector) autoProfile(key string, s Session, si sysInfo, ifs []iface, ifErr error) (profile string, ok bool) {
 	profile, sure := detectProfile(s, si, ifs, ifErr)
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -222,12 +227,17 @@ func (c *Collector) autoProfile(key string, s Session, si sysInfo, ifs []iface, 
 	switch {
 	case st == nil:
 	case sure:
-		st.profile = profile
+		st.profile, st.unsure = profile, 0
 	case st.profile != "":
 		profile = st.profile
+	default:
+		st.unsure++
+		return profile, st.unsure > maxUnsure
 	}
-	return profile
+	return profile, true
 }
+
+const maxUnsure = 2 // fewer than the incomplete polls after which the core warns
 
 // guard stops asking a device that stopped answering in the middle of a poll: after a
 // timeout that a small probe (sysUpTime) confirms, every further request fails at once
@@ -258,7 +268,7 @@ func (g *guard) Walk(root string) ([]gosnmp.SnmpPDU, error) {
 }
 
 func (g *guard) check(err error) {
-	if err == nil || !isTimeout(err) {
+	if !unreachable(err) {
 		return
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
@@ -283,6 +293,16 @@ func isTimeout(err error) bool {
 	return strings.Contains(strings.ToLower(err.Error()), "timeout")
 }
 
+// unreachable reports whether err means that the device did not answer: a timeout, or the network
+// refused the packet (an agent that restarts). Other errors come from an answer.
+func unreachable(err error) bool {
+	if err == nil {
+		return false
+	}
+	var ne net.Error
+	return isTimeout(err) || errors.As(err, &ne)
+}
+
 // poll collects the checks of one device.
 type poll struct {
 	c       *Collector
@@ -299,6 +319,7 @@ type poll struct {
 	sysState string
 	sysMsgs  []string
 	checks   []model.Check
+	part     model.Partial // areas that could not be read
 }
 
 func (p *poll) add(ck model.Check) { p.checks = append(p.checks, ck) }
@@ -319,12 +340,15 @@ func (p *poll) has(key string) bool {
 	return slices.ContainsFunc(p.checks, func(ck model.Check) bool { return ck.Key == key })
 }
 
-// optional handles the error of a walk or GET of an optional MIB: a timeout makes
-// snmp:system unknown, any other error just means the MIB is not available.
-func (p *poll) optional(what string, err error) {
-	if err != nil && isTimeout(err) {
-		p.partial(what, err)
+// optional handles the error of a walk or GET of an optional MIB like partial when the device
+// did not answer or the table was cut off; any other error just means the MIB is not
+// available. It reports whether the part failed.
+func (p *poll) optional(what string, err error, prefixes ...string) bool {
+	if !unreachable(err) && !errors.Is(err, ErrWalkTooLarge) {
+		return false
 	}
+	p.partial(what, err, prefixes...)
+	return true
 }
 
 // problem raises the state of snmp:system with a message.
@@ -334,13 +358,36 @@ func (p *poll) problem(state, msg string) {
 }
 
 // partial records a failed part of the poll (the device answered the system group, but a
-// later walk failed): snmp:system becomes unknown.
-func (p *poll) partial(what string, err error) {
-	p.problem(model.StateUnknown, what+": "+err.Error())
+// later walk failed): snmp:system becomes unknown. The checks with the given keys or key
+// prefixes may be missing because of it.
+func (p *poll) partial(what string, err error, prefixes ...string) {
+	err = fmt.Errorf("%s: %w", what, err)
+	p.problem(model.StateUnknown, err.Error())
+	p.part.Add(err, prefixes...)
 }
 
-// Collect polls a device and returns its checks. The error is set only when the device
-// does not answer at all; missing MIBs just produce fewer checks.
+// vendorData notes whether the device answered the MIB of its profile. A device that never did
+// has the wrong profile; one that did before (its agent may be restarting) still has the
+// checks with the given prefixes.
+func (p *poll) vendorData(ok bool, missing string, prefixes ...string) {
+	if !ok {
+		p.problem(model.StateUnknown, missing)
+	}
+	p.c.mu.Lock()
+	defer p.c.mu.Unlock()
+	st := p.c.state[p.key]
+	switch {
+	case st == nil:
+	case ok:
+		st.vendor = p.profile
+	case st.vendor == p.profile:
+		p.part.Add(errors.New(missing), prefixes...)
+	}
+}
+
+// Collect polls a device and returns its checks. A plain error means that the device does not
+// answer at all, a model.Partial that some requests failed; missing MIBs just produce fewer
+// checks.
 func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check, error) {
 	cfg := model.SNMPConfig{}
 	if d.SNMP != nil {
@@ -372,7 +419,10 @@ func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check,
 	}
 	p.profile = cfg.Profile
 	if p.profile == ProfileAuto {
-		p.profile = c.autoProfile(key, s, si, ifs, ifErr)
+		var ok bool
+		if p.profile, ok = c.autoProfile(key, s, si, ifs, ifErr); !ok {
+			p.part.Add(errors.New("Geräteprofil nicht erkannt"), "snmp:")
+		}
 	}
 	if switchLike(p.profile) {
 		p.switchMIBs(ifs, ifErr)
@@ -402,7 +452,7 @@ func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return append([]model.Check{p.systemCheck()}, p.checks...), nil
+	return append([]model.Check{p.systemCheck()}, p.checks...), p.part.Err()
 }
 
 // begin prepares the counter state of a device: a reboot (uptime went back) invalidates
@@ -496,7 +546,9 @@ func (p *poll) custom() {
 	var v vals
 	var err error
 	if len(req) > 0 {
-		v, err = get(p.s, req...)
+		if v, err = get(p.s, req...); err != nil {
+			p.part.Add(fmt.Errorf("Eigene Werte: %w", err), "snmp:custom:")
+		}
 	}
 	seen := map[string]bool{}
 	for _, o := range oids {

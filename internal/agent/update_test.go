@@ -115,6 +115,27 @@ func TestUpdateRejectsWrongHash(t *testing.T) {
 	}
 }
 
+// TestUpdateRefusesOlderVersion: a server with an old version (restored backup) must not take
+// newer agents back to it; development builds have no order and follow the server.
+func TestUpdateRefusesOlderVersion(t *testing.T) {
+	for _, tc := range []struct {
+		running, offered string
+		installed        bool
+	}{
+		{"1.10.0", "1.9.9", false}, {"v0.20.0", "0.19.0", false}, {"1.2", "1.1.5", false},
+		{"1.9.9", "1.10.0", true}, {"dev", "1.0.0", true}, {"1.0.0", "abc1234", true}, {"1.0.0-rc1", "1.0.0", true},
+	} {
+		c, hits := updateServer(t, "new")
+		exe := writeExe(t, "old")
+		u := &Updater{Client: c, Exe: exe, Version: tc.running, Log: quietLog(), Check: func(string, string) error { return nil }}
+		err := u.Apply(context.Background(), model.AgentUpdate{Version: tc.offered,
+			URL: "/agent/download/" + runtime.GOOS + "/" + runtime.GOARCH, SHA256: sha("new")})
+		if errors.Is(err, ErrRestart) != tc.installed || (hits.Load() > 0) != tc.installed || (readFile(t, exe) == "new") != tc.installed {
+			t.Errorf("%s -> %s: err=%v downloads=%d", tc.running, tc.offered, err, hits.Load())
+		}
+	}
+}
+
 func TestUpdateNoops(t *testing.T) {
 	c, hits := updateServer(t, "x")
 	exe := writeExe(t, "old")

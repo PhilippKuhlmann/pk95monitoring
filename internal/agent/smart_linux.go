@@ -34,7 +34,10 @@ func (c *Collector) smartChecks(ctx context.Context) []model.Check {
 	}
 	wctx, cancel := context.WithTimeout(ctx, smartWait)
 	defer cancel()
-	known, _, _ := firstResult(wctx, c.plat.smart)
+	known, err, _ := firstResult(wctx, c.plat.smart)
+	if err != nil {
+		known = unreadDisks(known)
+	}
 	return diskHealthChecks(known)
 }
 

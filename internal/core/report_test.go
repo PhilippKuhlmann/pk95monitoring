@@ -142,3 +142,35 @@ func TestReport(t *testing.T) {
 		}
 	}
 }
+
+// Nothing is known about devices that are switched off or raise no alerts: as 100 % they would
+// hide the outage of the others.
+func TestReportLeavesOutSilentDevices(t *testing.T) {
+	e := newEnv(t, Options{})
+	t0 := e.clk.Now().Unix()
+	e.agentDevice(t, "down", nil)
+	e.agentDevice(t, "off", func(d *model.Device) { d.Enabled = false })
+	e.agentDevice(t, "mute", func(d *model.Device) { d.NoAlerts = true })
+	if _, err := e.st.OpenAlert(model.Alert{DeviceID: "down", DeviceName: "down", CheckKey: reachKey, CheckName: "Erreichbarkeit", Severity: model.StateCrit, Started: t0}); err != nil {
+		t.Fatal(err)
+	}
+	e.clk.Add(10 * time.Hour)
+	r, err := e.c.Report(context.Background(), t0, t0+36000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Devices) != 1 || r.Devices[0].ID != "down" || r.Availability == nil || *r.Availability != 0 || r.LeftOut != 2 {
+		t.Fatalf("report %+v", r)
+	}
+	m, err := e.c.ReportMessage(context.Background(), e.clk.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := map[string]string{}
+	for _, f := range m.Details.Facts {
+		facts[f.Label] = f.Value
+	}
+	if facts["Geräte"] != "1" || facts["Nicht enthalten"] != "2 Geräte (deaktiviert oder „Keine Alarme“)" {
+		t.Fatalf("facts %+v", facts)
+	}
+}

@@ -62,7 +62,8 @@ Dienste-Inventur. `PVEAuditor` genügt.
 …“, Gruppe Sicherungen): Zeit, Alter, Ziel und Größe aus allen Speichern mit Inhalt „backup“ (NFS, CIFS, PBS …,
 alle 15 Minuten gelesen). Warnung ab 30, kritisch ab 54 Stunden (Messwert `backup.age`; bei wöchentlichen
 Sicherungen am Gerät höher setzen). Gäste in keinem Sicherungsjob sind eine Warnung; ausgenommene VMIDs zählen
-nicht mit. Die Sicherungsjobs (Rechenzentrum → Backup) stehen mit ihren letzten 10 Läufen auf der Seite
+nicht mit. Lässt sich ein Speicher gerade nicht lesen, stehen die Gäste, deren letzte Sicherung dort liegt, auf
+„Unbekannt“. Die Sicherungsjobs (Rechenzentrum → Backup) stehen mit ihren letzten 10 Läufen auf der Seite
 **Sicherungen**. `PVEAuditor` genügt dafür.
 
 ## Proxmox Backup Server
@@ -103,8 +104,9 @@ signiertes Zertifikat) und „Verbindung testen“. Ein Benutzer mit der Veeam-R
 - **Jobs:** ein Check je Job mit letztem Ergebnis (Fehlgeschlagen = kritisch, Mit Warnungen = Warnung), letztem und
   nächstem Lauf, Typ, Ziel und Objekten. Ist ein geplanter Lauf seit über zwei Stunden nicht gestartet, ist das eine
   Warnung – so fallen auch wöchentliche Jobs richtig auf. Deaktivierte Jobs bleiben OK.
-- **Repositories:** Belegung, frei und gesamt (Schwellwerte wie bei Speichern: 85 / 95 %); Objektspeicher ohne
-  bekannte Kapazität ohne Werte.
+- **Repositories:** Belegung, frei und gesamt (Schwellwerte wie bei Speichern: 85 / 95 %). Als belegt zählt alles, was
+  nicht frei ist, auch fremde Dateien auf dem Laufwerk; wie viel davon Sicherungen sind, steht in den Details.
+  Objektspeicher ohne bekannte Kapazität ohne Werte.
 
 ## SNMP
 
@@ -154,6 +156,10 @@ UniFi UPS, ein Synology-/QNAP-NAS oder ein Raspberry Pi mit angeschlossener USV.
 hinzufügen → USV (NUT-Server)** Host, Port (Standard 3493) und optional UPS-Name, Benutzer und Passwort eintragen
 (nur nötig, wenn der Server eine Anmeldung zum Lesen verlangt). „Verbindung testen“ listet die USV des Servers;
 ein Klick übernimmt den Namen. UPS-Name leer = jede USV des Servers wird überwacht.
+
+**Benutzer und Passwort gehen unverschlüsselt über das Netz.** Lege dafür auf dem NUT-Server einen eigenen Benutzer nur
+zum Lesen an (`upsd.users`, ohne `actions`, `instcmds` und `upsmon`), verwende das Passwort nirgends sonst und lass Port 3493 nur
+vom Monitoring-Host aus zu.
 
 Je USV gibt es einen Check „USV <Name>“ (bzw. die Beschreibung vom Server; Gruppe USV) mit Ladung, Restlaufzeit,
 Last, Ein-/Ausgangsspannung, Leistung, Akkuspannung und Temperaturen sowie Hersteller, Modell, Seriennummer,

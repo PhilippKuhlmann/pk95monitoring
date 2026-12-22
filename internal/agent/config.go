@@ -138,19 +138,29 @@ func Save(path string, c Config) error {
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(append(b, '\n'))
+	return replaceFile(f, path, append(b, '\n'))
+}
+
+// syncFile is (*os.File).Sync, replaced in tests.
+var syncFile = (*os.File).Sync
+
+// replaceFile writes data to the open temp file f and renames it to path. The data is on disk
+// before the rename: after a power cut path has the old or the new content, never an empty file.
+func replaceFile(f *os.File, path string, data []byte) error {
+	_, err := f.Write(data)
+	if err == nil {
+		err = syncFile(f)
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
 	if err != nil {
-		os.Remove(tmp)
-		return err
+		os.Remove(f.Name())
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
+	return err
 }
 
 func sameDir(a, b string) bool {

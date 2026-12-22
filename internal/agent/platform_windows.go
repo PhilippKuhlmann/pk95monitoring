@@ -2,9 +2,9 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os/exec"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -35,6 +35,7 @@ type platformState struct {
 	disks   map[smart.Device]knownDisk // only used by querySMART
 
 	hvRole, adRole, sqlRole, avRole, spRole roleProbe
+	hvLast, adLast, sqlLast, avLast, spLast lastChecks
 
 	evMu      sync.Mutex
 	evQueries []eventrules.Query
@@ -54,6 +55,9 @@ func platformMachineID() string {
 	return v
 }
 
+// probeSlots is how many probes (each one a PowerShell) run at the same time.
+const probeSlots = 3
+
 // updatesCheck is the state of the last Windows Update search (every 6 hours).
 func (c *Collector) updatesCheck(ctx context.Context) model.Check {
 	u, err, have := c.plat.updates.Get(ctx, c.WaitSlow)
@@ -69,15 +73,19 @@ func (c *Collector) updatesCheck(ctx context.Context) model.Check {
 
 func (c *Collector) platformChecks(ctx context.Context, cfg Config, h HostInfo) []model.Check {
 	if c.plat.updates == nil {
-		c.plat.updates = newPeriodic(6*time.Hour, 30*time.Minute, 10*time.Minute, windowsUpdates)
-		c.plat.events = newPeriodic(5*time.Minute, 2*time.Minute, 3*time.Minute, c.plat.queryEvents)
-		c.plat.hyperv = newPeriodic(2*time.Minute, 2*time.Minute, 90*time.Second, c.plat.queryHyperV)
-		c.plat.ad = newPeriodic(5*time.Minute, 2*time.Minute, 2*time.Minute, c.plat.queryAD)
-		c.plat.sql = newPeriodic(5*time.Minute, 2*time.Minute, 3*time.Minute, c.plat.querySQL)
-		c.plat.av = newPeriodic(15*time.Minute, 5*time.Minute, 2*time.Minute, c.plat.queryDefender)
-		c.plat.spav = newPeriodic(15*time.Minute, 5*time.Minute, 2*time.Minute, c.plat.querySecurepoint)
+		slots := make(chan struct{}, probeSlots)
+		c.plat.updates = newPeriodic(6*time.Hour, 30*time.Minute, 10*time.Minute, windowsUpdates).limited(slots)
+		c.plat.events = newPeriodic(5*time.Minute, 2*time.Minute, 3*time.Minute, c.plat.queryEvents).limited(slots)
+		c.plat.hyperv = newPeriodic(2*time.Minute, 2*time.Minute, 90*time.Second, c.plat.queryHyperV).limited(slots)
+		c.plat.ad = newPeriodic(5*time.Minute, 2*time.Minute, 2*time.Minute, c.plat.queryAD).limited(slots)
+		c.plat.sql = newPeriodic(5*time.Minute, 2*time.Minute, 3*time.Minute, c.plat.querySQL).limited(slots)
+		c.plat.av = newPeriodic(15*time.Minute, 5*time.Minute, 2*time.Minute, c.plat.queryDefender).limited(slots)
+		c.plat.spav = newPeriodic(15*time.Minute, 5*time.Minute, 2*time.Minute, c.plat.querySecurepoint).limited(slots)
+		c.plat.smart = newPeriodic(30*time.Minute, 5*time.Minute, 5*time.Minute, c.plat.querySMART).limited(slots)
 	}
-	out := serviceChecks(cfg, h.Uptime)
+	roles := c.roleChecks(ctx) // before the updates and events, which must not take their slots
+	services, err := serviceChecks(cfg, h.Uptime)
+	out := c.services.update(services, err)
 	if !cfg.SkipUpdates {
 		out = append(out, c.updatesCheck(ctx))
 	}
@@ -94,31 +102,41 @@ func (c *Collector) platformChecks(ctx context.Context, cfg Config, h HostInfo) 
 		res = dropSelfRestarts(res, cfg.SelfRestarts)
 		out = append(out, eventrules.Evaluate(cfg.EventRules, cfg.EventIgnore, res, time.Now())...)
 	}
-	// The first Hyper-V, AD, SQL Server and antivirus results are waited for: without them an agent
-	// restart would drop their checks for one report and close their alerts. Later reports use the cache.
-	if hv, err, ok := firstResult(ctx, c.plat.hyperv); ok {
-		out = append(out, hyperv.Checks(hv, err, time.Now())...)
+	return append(out, roles...)
+}
+
+// roleChecks reports Hyper-V, AD, SQL Server, antivirus and the disks. The first results are
+// waited for: without them an agent restart would drop their checks for one report and close
+// their alerts. All probes start at once, so this takes as long as the slowest ones. Later
+// reports use the cache.
+func (c *Collector) roleChecks(ctx context.Context) []model.Check {
+	p := &c.plat
+	startAll(p.hyperv, p.ad, p.sql, p.spav, p.av, p.smart)
+	now := time.Now()
+	var out []model.Check
+	if hv, err, ok := firstResult(ctx, p.hyperv); ok {
+		out = append(out, p.hvLast.update(hyperv.Checks(hv, err, now), err)...)
 	}
-	if ad, err, ok := firstResult(ctx, c.plat.ad); ok {
-		out = append(out, addc.Checks(ad, err, time.Now())...)
+	if ad, err, ok := firstResult(ctx, p.ad); ok {
+		out = append(out, p.adLast.update(addc.Checks(ad, err, now), err, ad.Unread()...)...)
 	}
-	if sq, err, ok := firstResult(ctx, c.plat.sql); ok {
-		out = append(out, mssql.Checks(sq, err, time.Now())...)
+	if sq, err, ok := firstResult(ctx, p.sql); ok {
+		out = append(out, p.sqlLast.update(mssql.Checks(sq, err, now), err, sq.Unread()...)...)
 	}
-	// Defender switched off is fine while Securepoint Antivirus protects the server
+	// Defender switched off is fine while Securepoint Antivirus protects the server; when it
+	// cannot be read, sp is the last known state
 	other := ""
-	if sp, err, ok := firstResult(ctx, c.plat.spav); ok {
-		out = append(out, antivirus.SecurepointChecks(sp, err, time.Now())...)
-		if err == nil && sp.Available {
+	if sp, err, ok := firstResult(ctx, p.spav); ok {
+		out = append(out, p.spLast.update(antivirus.SecurepointChecks(sp, err, now), err)...)
+		if sp.Available {
 			other = antivirus.SecurepointName
 		}
 	}
-	if av, err, ok := firstResult(ctx, c.plat.av); ok {
+	if av, err, ok := firstResult(ctx, p.av); ok {
 		av.Other = other
-		out = append(out, antivirus.DefenderChecks(av, err, time.Now())...)
+		out = append(out, p.avLast.update(antivirus.DefenderChecks(av, err, now), err)...)
 	}
-	out = append(out, c.smartChecks(ctx)...)
-	return out
+	return append(out, c.smartChecks(ctx)...)
 }
 
 // roleRecheck is how long a server without a role (Hyper-V, domain controller) is not asked
@@ -232,20 +250,25 @@ func (p *platformState) querySecurepoint(ctx context.Context) (antivirus.Securep
 	return r, nil
 }
 
-// powershell runs a script hidden (no console window) and returns its standard output.
+// powershell runs a script hidden (no console window) and returns its standard output. The
+// program is started by its full path: the agent runs as LocalSystem and must not pick up a
+// powershell.exe from a folder in PATH.
 func powershell(ctx context.Context, script string) (string, error) {
-	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+	sys, err := windows.GetSystemDirectory()
+	if err != nil {
+		return "", fmt.Errorf("Systemverzeichnis: %w", err)
+	}
+	cmd := exec.CommandContext(ctx, powershellPath(sys), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
 		"-EncodedCommand", encodePS(script))
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
-	out, err := cmd.Output()
-	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-			return string(out), fmt.Errorf("%w: %s", err, truncate(string(ee.Stderr), 300))
-		}
-		return string(out), err
+	stdout, stderr, err := runCapped(cmd, maxCommandOutput)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		err = fmt.Errorf("Zeitüberschreitung (%w)", err)
+	case err != nil && strings.TrimSpace(stderr) != "":
+		err = fmt.Errorf("%w: %s", err, truncate(stderr, 300))
 	}
-	return string(out), nil
+	return stdout, err
 }
 
 // psUpdateSearch queries Windows Update over COM (the same API the settings app uses): the

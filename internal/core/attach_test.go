@@ -114,6 +114,7 @@ func TestAttachDetach(t *testing.T) {
 	if d, _ := e.c.Device(ag); d.ParentID != p.ID || d.Node != "pve1" || d.Name != "pve1-agent" {
 		t.Errorf("save lost the parent: %+v", d)
 	}
+	d, _ = e.c.Device(ag)
 	d.ParentID = "ag2"
 	if _, errs, _ := e.c.SaveDevice(d); errs["parent_id"] == "" {
 		t.Errorf("parent agent accepted: %v", errs)

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"pk95monitoring/internal/fake/fakehook"
 )
 
 // Credentials of the simulated app registration.
@@ -25,6 +27,8 @@ const (
 
 // Server is a running simulation.
 type Server struct {
+	fakehook.Hook // tests break single requests with it
+
 	srv *httptest.Server
 
 	mu       sync.Mutex
@@ -78,6 +82,9 @@ func graphErr(w http.ResponseWriter, status int, code, msg string) {
 }
 
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
+	if s.Intercept(w, r) {
+		return
+	}
 	if strings.HasSuffix(r.URL.Path, "/oauth2/v2.0/token") {
 		s.token(w, r)
 		return

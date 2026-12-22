@@ -166,3 +166,25 @@ func TestParseVariants(t *testing.T) {
 		t.Errorf("error %+v", cs)
 	}
 }
+
+// TestCriticalStates: Hyper-V appends "Critical" to the state of a VM whose files it lost; that
+// is a problem whether or not the VM starts with the host.
+func TestCriticalStates(t *testing.T) {
+	r := Report{Available: true}
+	for _, s := range []string{"RunningCritical", "OffCritical", "SavedCritical", "StartingCritical", "PausedCritical"} {
+		r.VMs = append(r.VMs, VM{ID: s, Name: s, State: s, AutoStart: "Nothing"})
+	}
+	r.VMs = append(r.VMs, VM{ID: "Off", Name: "Off", State: "Off", AutoStart: "Nothing"})
+	m := byKey(Checks(r, nil, time.Now()))
+	for _, v := range r.VMs[:5] {
+		if c := m["hv:vm:"+v.ID]; c.State != model.StateCrit || strings.HasPrefix(c.Message, "aus") {
+			t.Errorf("%s: %s %q", v.State, c.State, c.Message)
+		}
+	}
+	if c := m["hv:vm:OffCritical"]; !strings.Contains(c.Message, "nicht erreichbar") || !strings.Contains(c.Message, "OffCritical") {
+		t.Errorf("message %q", c.Message)
+	}
+	if m["hv:vm:Off"].State != model.StateOK || !strings.HasPrefix(m["hv:host"].Message, "1 von 6") {
+		t.Errorf("off %+v, host %+v", m["hv:vm:Off"], m["hv:host"])
+	}
+}

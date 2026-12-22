@@ -17,11 +17,14 @@ import (
 	"sync"
 	"time"
 
+	"pk95monitoring/internal/fake/fakehook"
 	"pk95monitoring/internal/model"
 )
 
 // Server is a simulated PVE API on a TLS test server.
 type Server struct {
+	fakehook.Hook // tests break single requests with it
+
 	URL     string // https://127.0.0.1:port
 	TokenID string
 	Secret  string
@@ -212,6 +215,9 @@ func fail(w http.ResponseWriter, status int, msg string) {
 }
 
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
+	if s.Intercept(w, r) {
+		return
+	}
 	if r.Header.Get("Authorization") != "PVEAPIToken="+s.TokenID+"="+s.Secret {
 		fail(w, http.StatusUnauthorized, "invalid token value!")
 		return

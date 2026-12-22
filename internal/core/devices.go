@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -73,6 +74,9 @@ var (
 	hostRe    = regexp.MustCompile(`^[^\s/?#@]+$`)
 )
 
+// ErrDeviceChanged is returned by SaveDevice when somebody else changed the device meanwhile.
+var ErrDeviceChanged = errors.New("Das Gerät wurde inzwischen von jemand anderem geändert. Bitte neu laden und die Änderung noch einmal machen.")
+
 // SaveDevice validates and stores a device (new when ID is empty). Empty secrets keep the
 // stored ones; NetCheck IDs are assigned when missing. Field errors are keyed like the JSON
 // ("name", "proxmox.token_id", "checks.0.target", "thresholds.1.warn", "rules.0.match").
@@ -88,15 +92,18 @@ func (c *Core) SaveDevice(d model.Device) (model.Device, map[string]string, erro
 		}
 		old = &o
 	}
+	if old != nil && d.Rev != 0 && d.Rev != old.Rev {
+		return d, nil, ErrDeviceChanged
+	}
 	errs := c.validateDevice(&d, old)
 	if len(errs) > 0 {
 		return d, errs, nil
 	}
 	now := c.Now().Unix()
 	if old == nil {
-		d.ID, d.Created, d.Maintenance = newID(8), now, nil
+		d.ID, d.Created, d.Maintenance, d.Rev = newID(8), now, nil, 1
 	} else {
-		d.Created, d.Maintenance = old.Created, old.Maintenance
+		d.Created = old.Created
 	}
 	d.Updated = now
 
@@ -105,6 +112,13 @@ func (c *Core) SaveDevice(d model.Device) (model.Device, map[string]string, erro
 	if old != nil && !ok {
 		c.mu.Unlock()
 		return d, nil, store.ErrNotFound // deleted meanwhile
+	}
+	if old != nil {
+		if cur.Rev != old.Rev {
+			c.mu.Unlock()
+			return d, nil, ErrDeviceChanged // changed while this one was checked
+		}
+		d.Maintenance, d.Rev = cur.Maintenance, cur.Rev+1 // the maintenance has its own route
 	}
 	// ParentID and Node change only through Attach, Detach and RegisterAgent.
 	d.ParentID, d.Node = cur.ParentID, cur.Node
@@ -157,6 +171,15 @@ func (c *Core) SaveDevice(d model.Device) (model.Device, map[string]string, erro
 	rt.reindex(d) // removable media changed: vanished or absent
 	checks = reapplyRules(d, rt, checks, now)
 	checks = c.refreshDiscovery(d, rt, checks, now)
+	if old != nil && !old.Enabled && d.Enabled {
+		// Nobody looked at the device while it was off: what it had then raises no alert now.
+		// Agents went on reporting, only their network checks are old.
+		for i, cs := range checks {
+			if cs.Key != model.DiscoveryKey && (d.Type != model.TypeAgent || strings.HasPrefix(cs.Key, "net:")) {
+				checks[i] = staleStatus(cs, now)
+			}
+		}
+	}
 	if len(rt.st.Checks) > 0 || old != nil {
 		c.finish(d, rt, checks, now)
 	}
@@ -175,7 +198,7 @@ func (c *Core) SaveDevice(d model.Device) (model.Device, map[string]string, erro
 // Values are compared as printed, so a nil and an empty list are the same.
 func collectChanged(a, b model.Device) bool {
 	show := func(d model.Device) string {
-		s := fmt.Sprintf("%s|%+v|%+v|%+v|%+v|%+v|%+v|%+v|%+v", d.Host, deref(d.Proxmox), deref(d.SNMP), deref(d.NUT), deref(d.Veeam), deref(d.PBS), deref(d.Redfish), deref(d.M365), deref(d.UniFi))
+		s := fmt.Sprintf("%s|%+v|%+v|%+v|%+v|%+v|%+v|%+v|%+v|%+v", d.Host, deref(d.Proxmox), deref(d.SNMP), deref(d.NUT), deref(d.Veeam), deref(d.PBS), deref(d.Redfish), deref(d.M365), deref(d.UniFi), deref(d.OPNsense))
 		if d.Agent != nil {
 			s += fmt.Sprintf("|%v|%v|%v", d.Agent.Services, d.Agent.WatchAutoServices, d.Agent.IgnoreServices)
 		}
@@ -975,14 +998,19 @@ func (c *Core) SetMaintenance(id string, until int64, note string) (model.Device
 		return model.Device{}, store.ErrNotFound
 	}
 	now := c.Now().Unix()
-	switch m := d.Maintenance; {
-	case until > now:
+	m := d.Maintenance
+	if until > now {
 		d.Maintenance = &model.Maintenance{Until: until, Note: strings.TrimSpace(note)}
-	case m != nil && m.Window != "" && m.Until > now:
-		// ended by hand: keep the occurrence, so the window does not start it again
-		d.Maintenance = &model.Maintenance{Until: now, Note: m.Note, Window: m.Window, Start: m.Start}
-	default:
+	} else {
+		// Ended by hand: remember every window running now, so none of them starts it again. Several
+		// can overlap, and a maintenance set by hand may have covered them.
+		runs := c.runningWindows(d)
 		d.Maintenance = nil
+		if m != nil && m.Window != "" && m.Until > now {
+			d.Maintenance = &model.Maintenance{Until: now, Note: m.Note, Window: m.Window, Start: m.Start, Skipped: runs}
+		} else if len(runs) > 0 {
+			d.Maintenance = &model.Maintenance{Until: now, Skipped: runs}
+		}
 	}
 	d.Updated = now
 	if err := c.St.Put(KindDevice, id, d); err != nil {
@@ -1035,7 +1063,7 @@ func (c *Core) SetGroup(ids []string, group string) (int, map[string]string, err
 		if !ok || d.Group == group {
 			continue
 		}
-		d.Group, d.Updated = group, now
+		d.Group, d.Updated, d.Rev = group, now, d.Rev+1
 		if err := c.St.Put(KindDevice, id, d); err != nil {
 			return n, nil, err
 		}
@@ -1118,6 +1146,7 @@ func (c *Core) ImportDevice(d model.Device) error {
 		d.Thresholds = []model.Threshold{}
 	}
 	d = d.Clone() // the caller keeps its pointers
+	d.Rev = max(d.Rev, 1)
 	c.mu.Lock()
 	if err := c.St.Put(KindDevice, d.ID, d); err != nil {
 		c.mu.Unlock()

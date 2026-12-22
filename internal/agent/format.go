@@ -11,9 +11,9 @@ func deNum(v float64, decimals int) string {
 	return strings.Replace(fmt.Sprintf("%.*f", decimals, v), ".", ",", 1)
 }
 
-// humanBytes formats a byte count, e.g. "12,3 GB" (binary units, common labels).
+// humanBytes formats a byte count, e.g. "12,3 GiB" (base 1024).
 func humanBytes(b float64) string {
-	units := []string{"B", "KB", "MB", "GB", "TB", "PB"}
+	units := []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB"}
 	i := 0
 	for math.Abs(b) >= 1024 && i < len(units)-1 {
 		b /= 1024
@@ -25,7 +25,7 @@ func humanBytes(b float64) string {
 	return deNum(b, 1) + " " + units[i]
 }
 
-// humanRate formats bytes per second, e.g. "1,2 MB/s".
+// humanRate formats bytes per second, e.g. "1,2 MiB/s".
 func humanRate(b float64) string { return humanBytes(b) + "/s" }
 
 // humanDuration formats seconds as "3 Tage 4 Std.", "5 Std. 12 Min." or "7 Min.".

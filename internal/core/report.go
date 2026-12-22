@@ -16,7 +16,10 @@ import (
 // disk: model.Alert.CritThreshold) and checks that are not business-critical are notes: they
 // do not lower it. Virtual machines and containers (model.GuestCheck) are rows of their own:
 // a business-critical guest is down while its check is critical (stopped, failed), and the
-// host does not count it. Maintenance raises no alerts, so it counts as available. An alert
+// host does not count it. A problem that begins during a maintenance raises no alert, so it
+// counts as available; an alert open when the maintenance starts goes on and keeps counting.
+// Devices that are switched off or raise no alerts (model.Device.NoAlerts) are left out: nothing
+// says whether they were available, and as 100 % they would raise the total. An alert
 // counts as critical from the first to the last time it was (model.Alert.CritSpan).
 
 // MaxReportDays is the longest period a report covers (the default alert retention).
@@ -83,6 +86,9 @@ type Report struct {
 	Impairments  int      `json:"impairments"`
 	Notes        int      `json:"notes"`
 	Alerts       int      `json:"alerts"`
+	// LeftOut counts the devices of the period that are not in the report: switched off now or
+	// without alerts.
+	LeftOut int `json:"left_out"`
 }
 
 // ErrReportPeriod is returned for an empty or too long period.
@@ -109,7 +115,7 @@ func unionLen(list []span) int64 {
 	return total + cur.to - cur.from
 }
 
-// Report computes the availability of every device in [from, to); to is capped at now.
+// Report computes the availability of every device that can alert in [from, to); to is capped at now.
 func (c *Core) Report(ctx context.Context, from, to int64) (Report, error) {
 	now := c.Now().Unix()
 	to = min(to, now)
@@ -153,6 +159,10 @@ func (c *Core) Report(ctx context.Context, from, to int64) (Report, error) {
 		start := max(from, d.Created)
 		if start >= to {
 			continue // created after the period
+		}
+		if !d.Enabled || d.NoAlerts {
+			rep.LeftOut++
+			continue
 		}
 		// the guests: those the device has now and those with alerts in the period
 		guests := map[string][]model.Alert{}

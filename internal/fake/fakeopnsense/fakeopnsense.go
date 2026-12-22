@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"pk95monitoring/internal/fake/fakehook"
 	"pk95monitoring/internal/model"
 )
 
@@ -27,6 +28,8 @@ const (
 
 // Server is a running fake firewall. All methods are safe for concurrent use.
 type Server struct {
+	fakehook.Hook // tests break single requests with it
+
 	srv   *httptest.Server
 	start time.Time
 
@@ -115,6 +118,9 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
+	if s.Intercept(w, r) {
+		return
+	}
 	if k, sec, ok := r.BasicAuth(); !ok || k != Key || sec != Secret {
 		w.WriteHeader(http.StatusUnauthorized)
 		writeJSON(w, map[string]string{"status": "401", "message": "Authentication Failed"})

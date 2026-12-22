@@ -101,6 +101,13 @@ haben im Bericht eigene Zeilen. Ist eine betriebskritische VM gestoppt oder ein 
 Ausfall – der Host bzw. die Konsole bleibt davon unberührt. Testsysteme stellt man auf der Seite
 der VM auf „Nicht betriebskritisch“; dann steht ihr Stillstand nur noch als Hinweis im Bericht.
 
+**Nicht im Bericht** stehen Geräte, die deaktiviert sind oder „Keine Alarme“ eingestellt haben: Für sie ist nicht
+bekannt, ob sie verfügbar waren, und mit 100 % würden sie das Gesamtergebnis schönen. Das gilt für den ganzen Zeitraum,
+auch wenn das Gerät erst zuletzt abgeschaltet wurde; der Monatsbericht nennt ihre Anzahl.
+
+**Wartung:** Was während einer Wartung ausfällt, löst keinen Alarm aus und zählt als verfügbar. Ein Ausfall, der schon
+vor der Wartung begann, zählt weiter, bis er behoben ist.
+
 ## Schwellwerte und Alarme
 
 Jeder Check hat einen Zustand: OK, Warnung, Kritisch oder Unbekannt. Gemessene Werte werden mit Schwellwerten
@@ -141,7 +148,11 @@ Alles dazu steht im Menü **Schwellwerte**:
 - **Hysterese:** Ein Schwellwert schlägt erst nach der angegebenen Zahl schlechter Werte in Folge an; zurück auf
   OK geht es sofort. Zustände der Geräte selbst (Dienst gestoppt, VM aus, Port down) gelten sofort.
 - **Erreichbarkeit:** Schlägt die Abfrage zweimal in Folge fehl, ist das Gerät kritisch. Ein Agent gilt als
-  ausgefallen, wenn er sich `max(3 × Intervall, 180 s)` nicht meldet.
+  ausgefallen, wenn er sich `max(3 × Intervall, 180 s)` nicht meldet. Kommt der Server mit den Abfragen nicht nach und
+  fragt ein Gerät länger als `max(10 × Intervall, 15 min)` nicht ab, wird es ebenfalls kritisch.
+- **Unvollständige Abfragen:** Antwortet ein Gerät, liefert aber einen Teil nicht (z. B. die Sicherungen), stehen die
+  Checks dieses Teils auf „Unbekannt“ mit dem Grund. Offene Alarme dazu bleiben offen. Ab der dritten unvollständigen
+  Abfrage in Folge warnt der Check „Abfrage“.
 - **Alarme:** Wird ein Check Warnung oder Kritisch, öffnet sich ein Alarm mit Benachrichtigung; steigt er auf
   Kritisch, kommt eine weitere. Zurück auf OK schließt den Alarm („Wieder OK“). Offene, nicht quittierte Alarme
   können alle N Stunden erneut melden (Menü Schwellwerte → Benachrichtigung). Quittieren geht in der Übersicht, unter
@@ -165,7 +176,8 @@ Alles dazu steht im Menü **Schwellwerte**:
 Unter **Einstellungen → Benachrichtigungen**, mit „Melden ab“ (alles inkl. „Wieder OK“, Warnungen oder nur
 kritische Alarme) und „Testnachricht senden“:
 
-- **E-Mail** über SMTP (STARTTLS, TLS oder unverschlüsselt).
+- **E-Mail** über SMTP (STARTTLS, TLS oder unverschlüsselt). Lehnt der Mailserver einzelne Empfänger ab, bekommen die
+  übrigen die Nachricht trotzdem; die abgelehnten Adressen nennt die Fehlermeldung.
 - **Telegram:** Bot bei @BotFather anlegen (`/newbot`), dem Bot schreiben oder ihn in die Gruppe aufnehmen, dann
   „Chat-ID ermitteln“.
 - **ntfy**, **Gotify** oder **Webhook (JSON)** mit URL und optionalem Token (bei Gotify im Header
@@ -174,6 +186,11 @@ kritische Alarme) und „Testnachricht senden“:
 Gespeicherte Passwörter und Tokens bleiben beim Speichern oder Testen nur erhalten, solange Server und Port (bei
 E-Mail) bzw. die Adresse (Webhook, Zentrale) gleich bleiben. Wer die Adresse ändert, gibt das Passwort neu ein – so
 gehen gespeicherte Zugangsdaten nie an einen anderen Server.
+
+**Wenn ein Weg gerade nicht geht** (Internet oder Mailserver weg), versucht der Server es nach 1, 5 und 15 Minuten und
+dann stündlich wieder, bis zu 24 Stunden lang und auch nach einem Neustart. Die Nachricht trägt dann den Hinweis, dass sie
+verspätet ist. Ist der Alarm inzwischen vorbei, kommt nur noch das „Wieder OK“. Lässt sich die Datenbank nicht
+beschreiben (z. B. Platte voll), gehen Alarme trotzdem raus, dazu die Meldung „Datenbank nicht beschreibbar“.
 
 **Erst nach einer Wartezeit benachrichtigen** (Menü **Schwellwerte** → „Benachrichtigen erst nach (Min.)“): Ein
 Alarm erscheint sofort auf der Übersicht und unter Alarme, die Nachricht geht aber erst raus, wenn er nach dieser
@@ -188,10 +205,12 @@ entscheiden nur sie – je Regel:
   Systemprotokolle) und ab Warnung oder nur kritisch.
 - **Wohin:** E-Mail (eigene Empfänger oder die oben), Telegram, Push; Erinnerung alle N Minuten, solange
   niemand quittiert.
-- **Eskalation:** nach N Minuten ohne Quittung einmal zusätzlich an andere Empfänger (z. B. den Chef).
+- **Eskalation:** N Minuten nach der ersten Nachricht ohne Quittung einmal zusätzlich an andere Empfänger (z. B. den
+  Chef). Sie bekommen dann auch das „Wieder OK“.
 - **Ruhezeit:** z. B. 22–7 Uhr an Werktagen. Meldungen werden zurückgehalten; am Ende kommt eine Zusammenfassung
   mit allen Alarmen der Nacht, dem Grund und ob sie schon wieder behoben sind. Behobene Alarme stehen darin mit ihrer
-  schlimmsten Stufe. Kritische Alarme auf Wunsch trotzdem sofort.
+  schlimmsten Stufe. Auch ältere Alarme stehen darin, wenn sie in der Ruhezeit schlimmer wurden oder endeten. Ohne
+  Zusammenfassung kommen die zurückgehaltenen Meldungen einzeln. Kritische Alarme auf Wunsch trotzdem sofort.
   Alarme, die innerhalb der Benachrichtigungs-Verzögerung wieder weg waren, fehlen auch in der Zusammenfassung.
 
 **Diagramm in der Mail:** Geht es um einen Messwert (CPU, Arbeitsspeicher, Netzwerk, IO-Wartezeit, Festplatte …),
@@ -200,7 +219,7 @@ Zusammenfassung der Ruhezeit. Telegram bekommt das Diagramm als Bild.
 
 Wer über mehrere Regeln dran ist, bekommt jede Meldung nur einmal. Systemmeldungen gehen immer an alle Wege.
 
-**Viele Meldungen auf einmal:** Je Gerät gehen höchstens 30 Nachrichten in 10 Minuten raus, und eine Abfrage öffnet
+**Viele Meldungen auf einmal:** Je Gerät gehen höchstens 30 Nachrichten in 10 Minuten raus (kritische zählen getrennt), und eine Abfrage öffnet
 höchstens 50 neue Alarme. Was darüber hinausgeht, fasst eine Nachricht „Gerät: viele Meldungen auf einmal“
 zusammen; die Alarme selbst stehen trotzdem unter **Alarme**. So kann ein Gerät mit sehr vielen Checks (oder ein
 manipulierter Agent) die Benachrichtigungswege nicht fluten.
@@ -320,7 +339,8 @@ Seite aktualisiert sich jede Minute.
   ein kritischer Check);
   fehlen nur einige Geräte (oder ausgewählte Checks), heißt es „Teilweise gestört“ – im Verlauf gelb, nur ein
   vollständiger Ausfall ist rot und zählt gegen die Verfügbarkeit. „Alle Probleme“ – jeder kritische Alarm ist eine
-  Störung, jede Warnung eine Einschränkung (auch ein gestoppter Dienst oder eine gestörte AD-Replikation). Als Störung
+  Störung, jede Warnung eine Einschränkung (auch ein gestoppter Dienst oder eine gestörte AD-Replikation). Kommt
+  später ein Gerät zum Dienst dazu, bleiben frühere Ausfälle der anderen vollständige Ausfälle. Als Störung
   zählt nur die Zeit, in der ein Alarm kritisch war; war er davor oder danach eine Warnung, zählt das als Warnung.
 - **Wartung:** Ein Gerät in Wartung zeigt „Wartungsarbeiten“. Wartungsfenster mit „Auf der Statusseite ankündigen“
   stehen dort ab 14 Tage vorher mit Name, Notiz, Zeit und den betroffenen Diensten.
@@ -373,9 +393,9 @@ Proxmox-Backup-Server-Datastore berechnet der Server
 stündlich aus dem Verlauf der letzten 14 Tage, wie schnell der Speicher wächst, und daraus, **in wie vielen Tagen er
 voll ist** (Messwert `forecast.days`). Unter 30 Tagen gibt es eine Warnung, unter 7 Tagen einen kritischen Alarm –
 lange bevor die 85-%-Grenze greift. Eine einmalige Bereinigung (Belegung fällt um mehr als 3 Prozentpunkte) startet den
-Trend neu; gebraucht werden mindestens zwei Tage Verlauf danach. Wird regelmäßig aufgeräumt (mindestens zweimal in
-28 Tagen, z. B. Garbage Collection und Prune eines Backup-Datastores: die Belegung steigt und fällt im Sägezahn), zählt
-nicht der letzte Anstieg, sondern ob der Stand vor jedem Aufräumen steigt. Jeder Tag zählt gleich viel, auch wenn ein
+Trend neu; gebraucht werden mindestens zwei Tage Verlauf danach. Wird mehrmals in 28 Tagen aufgeräumt (z. B. Garbage Collection und Prune eines Backup-Datastores: die Belegung steigt und fällt im Sägezahn), zählt
+nicht der letzte Anstieg, sondern ob der Stand vor jedem Aufräumen steigt. Dafür braucht es mindestens drei Bereinigungen
+über mindestens sieben Tage; vorher gibt es keine Prognose, damit kurz abgelegte große Dateien nicht als Wachstum zählen. Jeder Tag zählt gleich viel, auch wenn ein
 Wechseldatenträger an manchen Tagen nur einmal Werte liefert. Stabiler oder schrumpfender Speicher und Prognosen über
 ein Jahr erscheinen nicht. Die Karte zeigt „voll in N Tagen“, die Fakten „Voll voraussichtlich“ und „Zuwachs“, die
 Seite **Ablaufdaten** listet allen Speicher, der in den nächsten 90 Tagen voll ist. Auf der Seite des Checks setzt

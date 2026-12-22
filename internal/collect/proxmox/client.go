@@ -237,7 +237,7 @@ func apiMessage(resp *http.Response, raw []byte) string {
 	if msg == "" {
 		msg = strings.TrimSpace(string(raw))
 	}
-	return msg
+	return httpx.Clip(msg)
 }
 
 // friendly turns a failure of a basic call (version, resources) into a German message.
@@ -275,7 +275,7 @@ type num float64
 func (n *num) UnmarshalJSON(b []byte) error {
 	s := strings.Trim(string(b), `"`)
 	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-	if err != nil {
+	if err != nil || !httpx.Finite(f) {
 		f = 0 // "", null, "N/A"
 	}
 	*n = num(f)
@@ -291,6 +291,10 @@ type optNum struct {
 func (n *optNum) UnmarshalJSON(b []byte) error {
 	s := strings.Trim(string(b), `"`)
 	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-	*n = optNum{V: f, OK: err == nil}
+	if err == nil && httpx.Finite(f) {
+		*n = optNum{V: f, OK: true}
+	} else {
+		*n = optNum{}
+	}
 	return nil
 }

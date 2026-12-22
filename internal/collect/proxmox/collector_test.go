@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"pk95monitoring/internal/collect/partialtest"
 	"pk95monitoring/internal/fake/fakepve"
 	"pk95monitoring/internal/model"
 )
@@ -39,10 +40,14 @@ func setup(t *testing.T) (*fakepve.Server, *Collector, model.Device) {
 
 func collect(t *testing.T, c *Collector, d model.Device) map[string]model.Check {
 	t.Helper()
+	return collectPartial(t, c, d)
+}
+
+// collectPartial polls a device of which exactly the given areas cannot be read.
+func collectPartial(t *testing.T, c *Collector, d model.Device, prefixes ...string) map[string]model.Check {
+	t.Helper()
 	checks, err := c.Collect(context.Background(), d)
-	if err != nil {
-		t.Fatalf("Collect: %v", err)
-	}
+	partialtest.Want(t, err, prefixes...)
 	out := map[string]model.Check{}
 	for _, ch := range checks {
 		if _, dup := out[ch.Key]; dup {
@@ -257,7 +262,9 @@ func TestRatesCounterDecrease(t *testing.T) {
 func TestNodeOffline(t *testing.T) {
 	srv, c, d := setup(t)
 	srv.SetNodeOnline("pve3", false)
-	m := collect(t, c, d)
+	unread := []string{"pve:zfs:pve3:", "pve:disk:pve3:", "pve:repl:", "pve:cert:pve3", "pve:updates:pve3",
+		"pve:bak:105", "pve:bak:106", "pve:bak:202", "pve:bak:203"} // its own backup storage was never read
+	m := collectPartial(t, c, d, unread...)
 	if ch := want(t, m, "pve:node:pve3", model.StateCrit, "", ""); ch.Message != "Knoten offline" || len(ch.Metrics) != 0 {
 		t.Errorf("offline node %+v", ch)
 	}
@@ -276,7 +283,12 @@ func TestNodeOffline(t *testing.T) {
 	}
 
 	srv.SetNodeOnline("pve2", false)
-	m = collect(t, c, d)
+	for _, p := range unread {
+		if strings.Contains(p, "pve3") {
+			unread = append(unread, strings.Replace(p, "pve3", "pve2", 1))
+		}
+	}
+	m = collectPartial(t, c, d, unread...)
 	if ch := want(t, m, "pve:cluster", model.StateCrit, "", ""); !strings.Contains(ch.Message, "Kein Quorum") {
 		t.Errorf("cluster message %q", ch.Message)
 	}

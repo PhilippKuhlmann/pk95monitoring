@@ -180,7 +180,7 @@ func Checks(r Report, err error, now time.Time) []model.Check {
 	running := 0
 	var rest []model.Check
 	for _, v := range vms {
-		if v.State == "Running" {
+		if v.State == "Running" || v.State == "RunningCritical" {
 			running++
 		}
 		rest = append(rest, vmCheck(v, now))
@@ -223,6 +223,29 @@ func vmCheck(v VM, now time.Time) model.Check {
 		ch.Facts["Replikat"] = "ja"
 	}
 	ch.Facts["Prüfpunkte"] = strconv.Itoa(v.Checkpoints)
+	base, critical := strings.CutSuffix(v.State, "Critical")
+	switch {
+	case critical && base != "Paused":
+		// Hyper-V lost the configuration or the disks of the VM, whatever it did before
+		ch.State = model.StateCrit
+		ch.Message = "Dateien der VM nicht erreichbar – Speicher (Laufwerk, Freigabe, Cluster-Volume) prüfen (Status " + v.State + ")"
+	default:
+		stateCheck(&ch, v, inst)
+	}
+	if v.Status != "" && v.State != "Running" && v.State != "Off" {
+		ch.Facts["Status"] = v.Status
+	}
+	if v.Checkpoints > 0 && v.OldestCheckpoint > 0 {
+		days := max(0, now.Sub(time.Unix(v.OldestCheckpoint, 0)).Hours()/24)
+		ch.Metrics = append(ch.Metrics, model.Metric{Name: "checkpoint.age", Instance: inst, Value: round2(days), Unit: "d"})
+		ch.Facts["Ältester Prüfpunkt"] = time.Unix(v.OldestCheckpoint, 0).Local().Format("02.01.2006 15:04")
+		ch.Message += fmt.Sprintf(" · %d %s (ältester vor %s)", v.Checkpoints, plural(v.Checkpoints, "Prüfpunkt", "Prüfpunkte"), fmtDays(days))
+	}
+	return ch
+}
+
+// stateCheck judges the state of a VM whose files Hyper-V can reach.
+func stateCheck(ch *model.Check, v VM, inst string) {
 	switch v.State {
 	case "Running":
 		ch.Message = "läuft"
@@ -264,16 +287,6 @@ func vmCheck(v VM, now time.Time) model.Check {
 			ch.Message = what
 		}
 	}
-	if v.Status != "" && v.State != "Running" && v.State != "Off" {
-		ch.Facts["Status"] = v.Status
-	}
-	if v.Checkpoints > 0 && v.OldestCheckpoint > 0 {
-		days := max(0, now.Sub(time.Unix(v.OldestCheckpoint, 0)).Hours()/24)
-		ch.Metrics = append(ch.Metrics, model.Metric{Name: "checkpoint.age", Instance: inst, Value: round2(days), Unit: "d"})
-		ch.Facts["Ältester Prüfpunkt"] = time.Unix(v.OldestCheckpoint, 0).Local().Format("02.01.2006 15:04")
-		ch.Message += fmt.Sprintf(" · %d %s (ältester vor %s)", v.Checkpoints, plural(v.Checkpoints, "Prüfpunkt", "Prüfpunkte"), fmtDays(days))
-	}
-	return ch
 }
 
 var replModeText = map[string]string{"Primary": "Primär", "Replica": "Replikat", "ExtendedReplica": "Erweitertes Replikat", "TestReplica": "Testreplikat"}

@@ -42,11 +42,14 @@ type devState struct {
 	// acceptedFor is the agent version whose new keys were accepted (once per version).
 	acceptedFor string
 	evalAt      int64 // agents: server time of the last evaluated report
-	// notifyFrom and notifyN count the notifications of the device in the current window;
-	// overflowSent: the summary for that window went out (see syncAlerts).
+	// notifyFrom, notifyN and notifyCrit count the notifications of the device in the current
+	// window; overflowSent: the summary for that window went out (see syncAlerts).
 	notifyFrom   int64
 	notifyN      int
+	notifyCrit   int // critical ones: a flood of warnings must not use up their budget
 	overflowSent bool
+	// partial counts the polls in a row that could not read every area of the device.
+	partial int
 }
 
 // updateOffer remembers an update offered to an agent, so an agent that keeps reporting its
@@ -75,9 +78,9 @@ type thrDetail struct {
 type openAlert struct {
 	a        model.Alert
 	notified int64
-	reported int64                 // last report of the state or of rising error counters
-	peak     string                // worst state notified while open: gates the "Wieder OK" notification
-	rules    map[string]*ruleState // progress of each notification rule (by rule ID)
+	reported int64                          // last report of the state or of rising error counters
+	peak     string                         // worst state notified while open: gates the "Wieder OK" notification
+	rules    map[string]*model.RuleProgress // progress of each notification rule (by rule ID)
 }
 
 func alertKey(deviceID, checkKey string) string { return deviceID + "\x00" + checkKey }
@@ -95,6 +98,15 @@ func cloneStatus(s model.DeviceStatus) model.DeviceStatus {
 
 func reachCheck(state, msg string) model.Check {
 	return model.Check{Key: reachKey, Name: "Erreichbarkeit", Group: "Status", State: state, Message: msg}
+}
+
+// unreadStatus is staleStatus with the reason why this part of the device could not be read.
+func unreadStatus(cs model.CheckStatus, err error, now int64) model.CheckStatus {
+	cs = staleStatus(cs, now)
+	if err != nil {
+		cs.Message += ": " + model.ClipText(err.Error(), 300)
+	}
+	return cs
 }
 
 // staleStatus marks a check as without current data (poll failed, agent silent).
@@ -329,15 +341,20 @@ type alertOverflow struct {
 	keys  []string
 }
 
-// budget reports whether the device may send one more notification now and counts it.
-func (rt *devState) budget(now int64) bool {
-	if now-rt.notifyFrom >= notifyWindow {
-		rt.notifyFrom, rt.notifyN, rt.overflowSent = now, 0, false
+// budget reports whether the device may send one more notification of that state now and counts
+// it. Critical ones have a budget of their own.
+func (rt *devState) budget(now int64, state string) bool {
+	if now-rt.notifyFrom >= notifyWindow || rt.notifyFrom > now { // > now: the clock was set back
+		rt.notifyFrom, rt.notifyN, rt.notifyCrit, rt.overflowSent = now, 0, 0, false
 	}
-	if rt.notifyN >= notifyBudget {
+	n := &rt.notifyN
+	if state == model.StateCrit {
+		n = &rt.notifyCrit
+	}
+	if *n >= notifyBudget {
 		return false
 	}
-	rt.notifyN++
+	*n++
 	return true
 }
 
@@ -395,12 +412,9 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 					Started: now, Held: c.Settings().General.NotifyDelayMin > 0, Metrics: rt.detail[cs.Key].metrics}
 				a.SetState(cs.State, body, now)
 				a.NoteCritCause(false)
-				id, err := c.St.OpenAlert(a)
-				if err != nil {
-					log.Printf("open alert: %v", err)
-					continue
-				}
-				a.ID = id
+				// Without the database (disk full) the alert lives in memory and is notified all
+				// the same; the next evaluations try to store it again.
+				c.storeAlert(&a)
 				oa = &openAlert{a: a, notified: now, reported: now, peak: cs.State}
 				c.open[k] = oa
 				if err := c.noteCounters(oa, rt.errs[cs.Key]); err != nil {
@@ -409,10 +423,11 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 				det := c.alertDetails(d, rt, cs, "", a.Started)
 				c.Event(sevName(cs.State), name, title, body, det, false)
 				if !a.Held {
-					if rt.budget(now) {
+					if rt.budget(now, cs.State) {
 						c.notifyAlert(oa, d, c.message(sevName(cs.State), name, title, body, det), sevName(cs.State), false)
 					} else {
 						over.add(cs.Key, cs.State)
+						c.saveProgress(oa)
 					}
 				}
 				continue
@@ -436,14 +451,20 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 				}
 				escalate = true
 			}
+			if oa.a.ID == 0 {
+				c.storeAlert(&oa.a)
+			}
 			next := oa.a
 			wasCrit := next.CritFrom != 0
 			next.SetState(cs.State, body, now)
 			next.Metrics = rt.detail[cs.Key].metrics
 			next.NoteCritCause(wasCrit)
-			if err := c.St.UpdateAlert(next); err != nil {
-				log.Printf("update alert: %v", err)
-				continue
+			if next.ID != 0 {
+				err := c.St.UpdateAlert(next)
+				c.noteStore(err)
+				if err != nil {
+					log.Printf("update alert: %v", err)
+				}
 			}
 			oa.a = next
 			if escalate {
@@ -467,10 +488,11 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 				c.Event(sevName(cs.State), name, title, body, det, false)
 				if !oa.a.Held { // a held alert is notified with the state it has when the delay is over
 					oa.notified, oa.peak = now, model.Worst(oa.peak, cs.State)
-					if rt.budget(now) {
+					if rt.budget(now, cs.State) {
 						c.notifyAlert(oa, d, c.message(sevName(cs.State), name, title, body, det), sevName(cs.State), false)
 					} else {
 						over.add(cs.Key, cs.State)
+						c.saveProgress(oa)
 					}
 				}
 			} else {
@@ -487,10 +509,7 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 		if (muted == "" || maint) && exists && !quiet && (cs.State == model.StateWarn || cs.State == model.StateCrit || cs.State == model.StateUnknown) {
 			continue // still bad, or no current data: keep the alert as it is
 		}
-		if err := c.St.CloseAlert(oa.a.ID, now); err != nil {
-			log.Printf("close alert: %v", err)
-			continue
-		}
+		c.endAlert(oa, now)
 		delete(c.open, k)
 		if (muted == "" || maint) && exists && !quiet {
 			title := fmt.Sprintf("Wieder OK: %s – %s", name, oa.a.CheckName)
@@ -503,7 +522,7 @@ func (c *Core) syncAlerts(d model.Device, rt *devState, now int64) {
 			det := c.alertDetails(d, rt, cs, "ok", 0)
 			c.Event("info", name, title, body, det, false)
 			if muted == "" && !oa.a.Held { // fixed during maintenance or within the delay: logged, not notified
-				if rt.budget(now) {
+				if rt.budget(now, model.Worst(oa.peak, oa.a.Severity)) {
 					c.notifyAlert(oa, d, c.message("info", name, title, body, det), sevName(model.Worst(oa.peak, oa.a.Severity)), true)
 				} else {
 					over.add(oa.a.CheckKey, model.StateOK)
@@ -538,10 +557,34 @@ func (c *Core) closeDeviceAlerts(deviceID string, now int64) {
 		if oa.a.DeviceID != deviceID {
 			continue
 		}
-		if err := c.St.CloseAlert(oa.a.ID, now); err != nil {
-			log.Printf("close alert: %v", err)
-		}
+		c.endAlert(oa, now)
 		delete(c.open, k)
+	}
+}
+
+// storeAlert stores a new alert and sets its ID; without the database it stays 0. Caller holds
+// c.mu.
+func (c *Core) storeAlert(a *model.Alert) {
+	id, err := c.St.OpenAlert(*a)
+	c.noteStore(err)
+	if err != nil {
+		log.Printf("open alert: %v", err)
+		return
+	}
+	a.ID = id
+}
+
+// endAlert ends an alert in the store, later when the database cannot be written now. Caller
+// holds c.mu and removes it from c.open.
+func (c *Core) endAlert(oa *openAlert, now int64) {
+	if oa.a.ID == 0 {
+		return // never stored
+	}
+	err := c.St.CloseAlert(oa.a.ID, now)
+	c.noteStore(err)
+	if err != nil {
+		log.Printf("close alert: %v", err)
+		c.unclosed[oa.a.ID] = now
 	}
 }
 
@@ -558,13 +601,17 @@ func (c *Core) syncAllAlerts() {
 }
 
 // expireAcks ends acknowledgements whose period is over: the alert is open again, colours its
-// device and notifies (not while the device is muted, e.g. in maintenance).
+// device and notifies. While the device is muted (maintenance) the acknowledgement goes on.
 func (c *Core) expireAcks() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.Now().Unix()
 	for _, oa := range c.open {
 		if oa.a.AckedBy == "" || oa.a.AckUntil == 0 || now < oa.a.AckUntil {
+			continue
+		}
+		// During a maintenance nobody would be told: it ends with the maintenance.
+		if d, ok := c.devices[oa.a.DeviceID]; ok && muteReason(d, now) != "" {
 			continue
 		}
 		if err := c.St.UnackAlert(oa.a.ID); err != nil {
@@ -591,10 +638,8 @@ func (c *Core) expireAcks() {
 		sev := sevName(oa.a.Severity)
 		det := c.alertDetails(d, rt, cs, "", oa.a.Started)
 		c.Event(sev, name, title, body, det, false)
-		if muteReason(d, now) == "" {
-			oa.notified = now
-			c.notifyAlert(oa, d, c.message(sev, name, title, body, det), sev, false)
-		}
+		oa.notified = now
+		c.notifyAlert(oa, d, c.message(sev, name, title, body, det), sev, false)
 	}
 }
 
@@ -675,7 +720,8 @@ func (c *Core) renotify() {
 		title := fmt.Sprintf("Weiterhin %s: %s – %s", stateWord(oa.a.Severity), name, oa.a.CheckName)
 		m := c.message(sevName(oa.a.Severity), name, title, oa.a.Message, c.alertDetails(d, rt, cs, "", oa.a.Started))
 		m.Pictures = c.alertPictures(oa.a)
-		c.send(m, sevName(oa.a.Severity))
+		c.send(m, sevName(oa.a.Severity), alertRef{Alert: oa.a.ID})
+		c.saveProgress(oa)
 	}
 }
 
@@ -687,18 +733,34 @@ func (c *Core) checkSilence() {
 	// The check runs every 30 s. A much larger gap means this server was suspended or
 	// paused (VM/container freeze): no report could arrive meanwhile, so restart the grace
 	// period instead of declaring every agent silent at once.
-	if last := c.silenceTick.Swap(now); last > 0 && now-last > 120 {
+	last := c.silenceTick.Swap(now)
+	if last > 0 && now-last > 120 {
 		c.runStart.Store(now)
 		return
 	}
+	if last > now {
+		// The clock was set back: times from before lie in the future and would make every
+		// report look old and every silence short.
+		c.runStart.Store(now)
+		for _, rt := range c.rt {
+			rt.lastEval, rt.evalAt = 0, 0
+		}
+	}
 	for id, d := range c.devices {
-		if d.Type != model.TypeAgent || !d.Enabled {
+		rt := c.rt[id]
+		if d.Type != model.TypeAgent {
+			c.checkUnpolled(d, rt, now)
 			continue
 		}
-		rt := c.rt[id]
+		if !d.Enabled {
+			continue
+		}
 		ref := d.Created
 		if d.Agent != nil && d.Agent.LastSeen > 0 {
 			ref = d.Agent.LastSeen
+		}
+		if ref > now {
+			ref = c.runStart.Load() // seen before the clock was set back
 		}
 		limit := int64(max(3*d.PollInterval(), 180))
 		// While the server was down no report could arrive: give the agents the full
@@ -710,23 +772,50 @@ func (c *Core) checkSilence() {
 		if d.Agent == nil || d.Agent.LastSeen == 0 {
 			msg = "Agent hat sich noch nicht gemeldet (registriert " + c.fmtTime(ref) + ")"
 		}
-		prev := map[string]model.CheckStatus{}
-		for _, cs := range rt.st.Checks {
-			prev[cs.Key] = cs
-		}
-		if p, ok := prev[reachKey]; ok && p.State == model.StateCrit && p.Message == msg {
-			continue
-		}
-		checks := []model.CheckStatus{c.evaluate(d, rt, prev, reachCheck(model.StateCrit, msg), now, nil)}
-		for _, cs := range rt.st.Checks {
-			switch {
-			case cs.Key == reachKey:
-			case strings.HasPrefix(cs.Key, "net:"):
-				checks = append(checks, cs)
-			default:
-				checks = append(checks, staleStatus(cs, now))
-			}
-		}
-		c.finish(d, rt, checks, now)
+		c.markSilent(d, rt, msg, now)
 	}
+}
+
+// markSilent makes a device without current data critical: reach with msg, the other checks
+// unknown. Caller holds c.mu.
+func (c *Core) markSilent(d model.Device, rt *devState, msg string, now int64) {
+	prev := map[string]model.CheckStatus{}
+	for _, cs := range rt.st.Checks {
+		prev[cs.Key] = cs
+	}
+	if p, ok := prev[reachKey]; ok && p.State == model.StateCrit && p.Message == msg {
+		return
+	}
+	checks := []model.CheckStatus{c.evaluate(d, rt, prev, reachCheck(model.StateCrit, msg), now, nil)}
+	for _, cs := range rt.st.Checks {
+		switch {
+		case cs.Key == reachKey:
+		case strings.HasPrefix(cs.Key, "net:"):
+			checks = append(checks, cs)
+		default:
+			checks = append(checks, staleStatus(cs, now))
+		}
+	}
+	c.finish(d, rt, checks, now)
+}
+
+// checkUnpolled reports a device this server has not polled for many intervals: too many
+// unreachable devices hold every poll slot, or a poll hangs. Without it the last states would
+// stay as if they were current. Caller holds c.mu.
+func (c *Core) checkUnpolled(d model.Device, rt *devState, now int64) {
+	if d.Type == model.TypeNet || !pollable(d) || c.runStart.Load() == 0 {
+		return
+	}
+	last := rt.st.LastPoll
+	if last > now {
+		last = 0 // before the clock was set back
+	}
+	if now-max(last, c.runStart.Load(), d.Updated) <= int64(max(10*d.PollInterval(), 900)) {
+		return
+	}
+	msg := "Noch nicht abgefragt"
+	if last > 0 {
+		msg = "Seit " + c.fmtTime(last) + " nicht mehr abgefragt"
+	}
+	c.markSilent(d, rt, msg+" – der Monitoring-Server kommt mit den Abfragen nicht nach", now)
 }

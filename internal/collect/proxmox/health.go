@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"pk95monitoring/internal/collect/httpx"
 	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/smart"
 )
@@ -101,7 +102,7 @@ func (n *errNum) UnmarshalJSON(b []byte) error {
 		mult, s = 1e9, strings.TrimSuffix(s, "G")
 	}
 	f, err := strconv.ParseFloat(s, 64)
-	if err != nil {
+	if err != nil || !httpx.Finite(f*mult) {
 		f = 0
 	}
 	*n = errNum(f * mult)
@@ -236,7 +237,7 @@ func (c *Collector) smartFor(ctx context.Context, cl *client, devID, node, devPa
 	return e
 }
 
-// certsFor returns the certificates of a node, cached for certTTL.
+// certsFor returns the certificates of a node, cached for certTTL (also a missing permission).
 func (c *Collector) certsFor(ctx context.Context, cl *client, devID, node string, now time.Time) certEntry {
 	c.mu.Lock()
 	e, ok := c.dev(devID).certs[node]
@@ -245,13 +246,12 @@ func (c *Collector) certsFor(ctx context.Context, cl *client, devID, node string
 		return e
 	}
 	list, err := cl.certificates(ctx, node)
-	if ctx.Err() != nil {
-		return e
-	}
 	e = certEntry{list: list, err: err, at: now}
-	c.mu.Lock()
-	c.dev(devID).certs[node] = e
-	c.mu.Unlock()
+	if err == nil || lasting(err) {
+		c.mu.Lock()
+		c.dev(devID).certs[node] = e
+		c.mu.Unlock()
+	}
 	return e
 }
 

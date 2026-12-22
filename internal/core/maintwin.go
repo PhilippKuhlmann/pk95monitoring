@@ -382,15 +382,19 @@ func (c *Core) SaveWindow(w MaintWindow) (WindowView, map[string]string, error) 
 		return WindowView{}, nil, err
 	}
 	c.windows[w.ID] = w
-	c.releaseWindow(w.ID, now.Unix())
+	released := c.releaseWindow(w.ID, now.Unix())
 	delete(c.winActive, w.ID)
+	// The new schedule applies before the alerts are looked at: a window that goes on running
+	// must not let them out in between.
+	evs := c.startWindows()
+	c.syncReleased(released, now.Unix())
 	c.mu.Unlock()
 	title := "Wartungsfenster geändert"
 	if created {
 		title = "Wartungsfenster angelegt"
 	}
 	c.Event("info", "Wartungsfenster", title, w.Name+": "+w.Describe()+".", nil, false)
-	c.applyWindows()
+	c.logWindows(evs)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.windowView(c.windows[w.ID], c.Now().Local()), nil, nil
@@ -410,45 +414,92 @@ func (c *Core) DeleteWindow(id string) error {
 	}
 	delete(c.windows, id)
 	delete(c.winActive, id)
-	ended := c.releaseWindow(id, c.Now().Unix())
+	now := c.Now().Unix()
+	released := c.releaseWindow(id, now)
+	evs := c.startWindows() // another window may be running on these devices
+	c.syncReleased(released, now)
 	c.mu.Unlock()
+	ended := 0
+	for _, running := range released {
+		if running {
+			ended++
+		}
+	}
 	body := w.Name + "."
 	if ended > 0 {
 		body += fmt.Sprintf(" Die Wartung von %d %s ist beendet.", ended, plural1(ended, "Gerät", "Geräten"))
 	}
 	c.Event("info", "Wartungsfenster", "Wartungsfenster gelöscht", body, nil, false)
+	c.logWindows(evs)
 	return nil
 }
 
-// releaseWindow removes the maintenance window id set on devices and returns how many were
-// still in it. Caller holds c.mu.
-func (c *Core) releaseWindow(id string, now int64) int {
-	n := 0
+// releaseWindow removes the maintenance window id set on devices. It returns the devices and
+// whether they were still in it; the caller syncs their alerts (syncReleased). Caller holds c.mu.
+func (c *Core) releaseWindow(id string, now int64) map[string]bool {
+	released := map[string]bool{}
 	for did, d := range c.devices {
 		if d.Maintenance == nil || d.Maintenance.Window != id {
 			continue
 		}
-		if d.Maintenance.Until > now {
-			n++
-		}
+		running := d.Maintenance.Until > now
+		skipped := slices.DeleteFunc(slices.Clone(d.Maintenance.Skipped), func(r model.WindowRun) bool { return r.Window == id })
 		d.Maintenance, d.Updated = nil, now
+		if len(skipped) > 0 { // other windows stay ended by hand
+			d.Maintenance = &model.Maintenance{Until: now, Skipped: skipped}
+		}
 		if err := c.St.Put(KindDevice, did, d); err != nil {
 			continue
 		}
 		c.devices[did] = d.Clone()
-		if rt := c.rt[did]; rt != nil {
+		released[did] = running
+	}
+	return released
+}
+
+// syncReleased looks at the alerts of the devices releaseWindow changed. Caller holds c.mu.
+func (c *Core) syncReleased(released map[string]bool, now int64) {
+	for id := range released {
+		if d, rt := c.devices[id], c.rt[id]; rt != nil {
 			c.syncAlerts(d, rt, now)
 		}
 	}
-	return n
+}
+
+// windowEvent is a begin or end of a window for the event log.
+type windowEvent struct{ title, body string }
+
+func (c *Core) logWindows(evs []windowEvent) {
+	for _, e := range evs {
+		c.Event("info", "Wartungsfenster", e.title, e.body, nil, false)
+	}
+}
+
+// runningWindows lists the occurrences of the windows of device d that are running. Caller
+// holds c.mu.
+func (c *Core) runningWindows(d model.Device) []model.WindowRun {
+	var out []model.WindowRun
+	now := c.Now().Local()
+	for id, w := range c.windows {
+		if start, _, ok := w.occurrence(now); ok && w.Enabled && c.windowMatches(w, d) {
+			out = append(out, model.WindowRun{Window: id, Start: start.Unix()})
+		}
+	}
+	return out
 }
 
 // applyWindows starts the maintenance of the running window occurrences (called every
 // silence period and after a window changed) and logs when an occurrence begins or ends.
 func (c *Core) applyWindows() {
-	type ev struct{ title, body string }
-	var evs []ev
 	c.mu.Lock()
+	evs := c.startWindows()
+	c.mu.Unlock()
+	c.logWindows(evs)
+}
+
+// startWindows does the work of applyWindows and returns what to log. Caller holds c.mu.
+func (c *Core) startWindows() []windowEvent {
+	var evs []windowEvent
 	now := c.Now().Local()
 	ids := make([]string, 0, len(c.windows))
 	for id := range c.windows {
@@ -461,7 +512,7 @@ func (c *Core) applyWindows() {
 		if !w.Enabled || !ok {
 			if c.winActive[id] != 0 {
 				delete(c.winActive, id)
-				evs = append(evs, ev{"Wartungsfenster beendet", w.Name + ": Alarme sind wieder aktiv."})
+				evs = append(evs, windowEvent{"Wartungsfenster beendet", w.Name + ": Alarme sind wieder aktiv."})
 			}
 			continue
 		}
@@ -475,13 +526,17 @@ func (c *Core) applyWindows() {
 				continue
 			}
 			m := d.Maintenance
-			if m != nil && m.Window == id && m.Start == start.Unix() {
+			var skipped []model.WindowRun
+			if m != nil {
+				skipped = m.Skipped
+			}
+			if m != nil && m.Window == id && m.Start == start.Unix() || slices.Contains(skipped, model.WindowRun{Window: id, Start: start.Unix()}) {
 				continue // set already, or ended by hand for this occurrence
 			}
 			if m != nil && m.Until >= end.Unix() {
 				continue // a longer maintenance is running
 			}
-			d.Maintenance = &model.Maintenance{Until: end.Unix(), Note: note, Window: id, Start: start.Unix()}
+			d.Maintenance = &model.Maintenance{Until: end.Unix(), Note: note, Window: id, Start: start.Unix(), Skipped: skipped}
 			d.Updated = now.Unix()
 			if err := c.St.Put(KindDevice, did, d); err != nil {
 				continue
@@ -495,13 +550,10 @@ func (c *Core) applyWindows() {
 		if c.winActive[id] != start.Unix() {
 			c.winActive[id] = start.Unix()
 			if n > 0 {
-				evs = append(evs, ev{"Wartungsfenster begonnen", fmt.Sprintf("%s: %d %s bis %s in Wartung.", w.Name, n,
+				evs = append(evs, windowEvent{"Wartungsfenster begonnen", fmt.Sprintf("%s: %d %s bis %s in Wartung.", w.Name, n,
 					plural1(n, "Gerät", "Geräte"), c.fmtTime(end.Unix()))})
 			}
 		}
 	}
-	c.mu.Unlock()
-	for _, e := range evs {
-		c.Event("info", "Wartungsfenster", e.title, e.body, nil, false)
-	}
+	return evs
 }

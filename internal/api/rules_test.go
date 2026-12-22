@@ -63,6 +63,7 @@ func TestRulesRoundTrip(t *testing.T) {
 	var fe struct {
 		Fields map[string]string `json:"fields"`
 	}
+	created["rev"] = detail.Device.Rev
 	created["rules"] = []map[string]any{{"match": "reach", "mode": "off"}, {"match": "", "mode": "x"}}
 	if code := ui.do("PUT", "/api/devices/"+id, created, &fe); code != 422 ||
 		fe.Fields["rules.0.match"] == "" || fe.Fields["rules.1.match"] == "" || fe.Fields["rules.1.mode"] == "" {

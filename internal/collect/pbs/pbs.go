@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -37,6 +38,7 @@ const (
 	snapshotTTL    = 30 * time.Minute // snapshot lists can be long: read twice an hour
 	taskWindow     = 7 * 24 * time.Hour
 	maxNamespaces  = 20
+	maxTasks       = 1000 // tasks read per type
 )
 
 // Collector polls Proxmox Backup Servers; it caches the snapshot lists per device.
@@ -47,10 +49,16 @@ type Collector struct {
 }
 
 type devState struct {
-	sig    string
-	cl     *client
-	snaps  map[string][]snapshot // datastore -> snapshots of all namespaces
-	snapAt time.Time
+	sig   string
+	cl    *client
+	snaps map[string]storeSnaps // by datastore; only lists that were read completely
+}
+
+// storeSnaps are the snapshots of a datastore (all namespaces) read at a time.
+type storeSnaps struct {
+	at         time.Time
+	list       []snapshot
+	namespaces int // how many the datastore has; more than maxNamespaces are not all read
 }
 
 // New returns a Collector.
@@ -165,7 +173,7 @@ func (cl *client) get(ctx context.Context, path string, q url.Values, out any) e
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(body, &e)
-		return &apiError{status: resp.StatusCode, msg: strings.TrimSpace(e.Message)}
+		return &apiError{status: resp.StatusCode, msg: httpx.Clip(e.Message)}
 	}
 	var wrap struct {
 		Data json.RawMessage `json:"data"`
@@ -185,7 +193,7 @@ type num float64
 func (n *num) UnmarshalJSON(b []byte) error {
 	s := strings.Trim(string(b), `"`)
 	f, err := strconv.ParseFloat(s, 64)
-	if err != nil {
+	if err != nil || !httpx.Finite(f) {
 		*n = 0
 		return nil
 	}
@@ -235,7 +243,8 @@ type task struct {
 }
 
 // Collect polls one backup server. It returns an error when the server cannot be reached or
-// the token is rejected; datastores or tasks that cannot be read become check states.
+// the token is rejected. Snapshots or tasks that cannot be read are reported as a *model.Partial
+// along with the checks of the rest.
 func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check, error) {
 	if d.PBS == nil || strings.TrimSpace(d.PBS.TokenID) == "" {
 		return nil, errors.New("PBS-Zugang fehlt (Token-ID und Secret)")
@@ -249,31 +258,73 @@ func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check,
 		return nil, err
 	}
 	now := c.now()
-	checks := []model.Check{{Key: "pbs:server", Name: "Backup-Server", Group: "Server", State: model.StateOK,
-		Message: "Proxmox Backup Server " + ver.Version, Facts: map[string]string{"Version": ver.Version}}}
+	server := model.Check{Key: "pbs:server", Name: "Backup-Server", Group: "Server", State: model.StateOK,
+		Message: "Proxmox Backup Server " + ver.Version, Facts: map[string]string{"Version": ver.Version}}
 	var usage []dsUsage
 	if err := st.cl.get(ctx, "/status/datastore-usage", nil, &usage); err != nil {
 		return nil, err
 	}
 	slices.SortFunc(usage, func(a, b dsUsage) int { return strings.Compare(a.Store, b.Store) })
-	snaps := c.snapshots(ctx, d.ID, st, usage, now)
+	var part model.Partial
+	var checks []model.Check
 	for _, u := range usage {
-		list, ok := snaps[u.Store]
-		checks = append(checks, datastoreCheck(u, list))
+		sn, ok := c.snapshots(ctx, st, u, now, &part)
+		ds := datastoreCheck(u, sn.list)
+		if sn.namespaces > maxNamespaces {
+			ds.Facts["Hinweis"] = fmt.Sprintf("Nur %d von %d Namespaces ausgewertet", maxNamespaces, sn.namespaces)
+		}
+		checks = append(checks, ds)
 		if ok {
-			checks = append(checks, verifyCheck(u.Store, list))
-			checks = append(checks, groupChecks(u.Store, list, now)...)
+			checks = append(checks, verifyCheck(u.Store, sn.list))
+			checks = append(checks, groupChecks(u.Store, sn.list, now)...)
 		}
 	}
-	var tasks []task
-	q := url.Values{"since": {strconv.FormatInt(now.Add(-taskWindow).Unix(), 10)}, "limit": {"2000"}}
-	if err := st.cl.get(ctx, "/nodes/localhost/tasks", q, &tasks); err != nil {
-		checks = append(checks, model.Check{Key: "pbs:tasks", Name: "Aufgaben", Group: "Jobs", State: model.StateUnknown,
-			Message: "Aufgaben nicht lesbar: " + err.Error()})
-	} else {
-		checks = append(checks, taskChecks(tasks, now)...)
+	tasks, cut := c.tasks(ctx, st.cl, now, &part)
+	if len(cut) > 0 {
+		server.Facts["Hinweis"] = fmt.Sprintf("Mehr als %d Aufgaben in 7 Tagen, ältere nicht ausgewertet: %s", maxTasks, strings.Join(cut, ", "))
 	}
-	return checks, nil
+	return append(append([]model.Check{server}, checks...), tasks...), part.Err()
+}
+
+// unavailable reports whether err means that the token may not read something or the server
+// does not have it (older version): a lasting state, unlike a failed read.
+func unavailable(err error) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && (ae.status == http.StatusForbidden || ae.status == http.StatusNotFound || ae.status == http.StatusNotImplemented)
+}
+
+// tasks reads the tasks of every type in taskKinds on its own: backup tasks, of which a busy
+// server has thousands a week, would otherwise push them out of the list. Types that cannot be
+// read go to part, types with more than maxTasks tasks to cut.
+func (c *Collector) tasks(ctx context.Context, cl *client, now time.Time, part *model.Partial) (checks []model.Check, cut []string) {
+	var all []task
+	var last error
+	failed := 0
+	types := slices.Sorted(maps.Keys(taskKinds))
+	for _, typ := range types {
+		var list []task
+		q := url.Values{"since": {strconv.FormatInt(now.Add(-taskWindow).Unix(), 10)}, "limit": {strconv.Itoa(maxTasks)}, "typefilter": {typ}}
+		if err := cl.get(ctx, "/nodes/localhost/tasks", q, &list); err != nil {
+			failed, last = failed+1, err
+			if !unavailable(err) {
+				part.Add(fmt.Errorf("Aufgaben (%s): %w", taskKinds[typ], err), "pbs:task:"+typ+":")
+			}
+			continue
+		}
+		if len(list) >= maxTasks {
+			cut = append(cut, taskKinds[typ])
+		}
+		for _, t := range list { // the filter also matches parts of a type ("prune" in "prunejob")
+			if t.WorkerType == typ {
+				all = append(all, t)
+			}
+		}
+	}
+	if failed == len(types) {
+		return []model.Check{{Key: "pbs:tasks", Name: "Aufgaben", Group: "Jobs", State: model.StateUnknown,
+			Message: "Aufgaben nicht lesbar: " + last.Error()}}, nil
+	}
+	return taskChecks(all, now), cut
 }
 
 func (c *Collector) state(d model.Device) *devState {
@@ -291,60 +342,69 @@ func (c *Collector) state(d model.Device) *devState {
 	return st
 }
 
-// snapshots returns the snapshots of every datastore (all namespaces), cached for snapshotTTL.
-// A datastore that cannot be listed is missing from the result.
-func (c *Collector) snapshots(ctx context.Context, devID string, st *devState, usage []dsUsage, now time.Time) map[string][]snapshot {
-	c.mu.Lock()
-	cached, at := st.snaps, st.snapAt
-	c.mu.Unlock()
-	if cached != nil && now.Sub(at) < snapshotTTL {
-		return cached
-	}
-	out := map[string][]snapshot{}
-	for _, u := range usage {
-		if u.MountStatus == notMounted {
-			continue // its snapshots are on the disk that is not attached
-		}
-		path := "/admin/datastore/" + url.PathEscape(u.Store)
-		namespaces := []string{""}
-		var nsList []struct {
-			NS string `json:"ns"`
-		}
-		if err := st.cl.get(ctx, path+"/namespace", nil, &nsList); err == nil && len(nsList) > 0 {
-			namespaces = namespaces[:0]
-			for _, n := range nsList {
-				if len(namespaces) < maxNamespaces {
-					namespaces = append(namespaces, n.NS)
-				}
-			}
-		}
-		var all []snapshot
-		ok := true
-		for _, ns := range namespaces {
-			var list []snapshot
-			q := url.Values{}
-			if ns != "" {
-				q.Set("ns", ns)
-			}
-			if err := st.cl.get(ctx, path+"/snapshots", q, &list); err != nil {
-				ok = false
-				break
-			}
-			for i := range list {
-				list[i].NS = ns
-			}
-			all = append(all, list...)
-		}
-		if ok {
-			out[u.Store] = all
-		}
+// snapshots returns the snapshots of a datastore (all namespaces), cached for snapshotTTL. ok is
+// false when it has none to judge: not attached, no permission, or not readable (then its
+// checks go to part, and the next poll tries again).
+func (c *Collector) snapshots(ctx context.Context, st *devState, u dsUsage, now time.Time, part *model.Partial) (sn storeSnaps, ok bool) {
+	if u.MountStatus == notMounted {
+		return storeSnaps{}, false // its snapshots are on the disk that is not attached
 	}
 	c.mu.Lock()
-	if c.devs[devID] == st {
-		st.snaps, st.snapAt = out, now
-	}
+	sn, ok = st.snaps[u.Store]
 	c.mu.Unlock()
-	return out
+	if ok && now.Sub(sn.at) < snapshotTTL {
+		return sn, true
+	}
+	sn, err := readSnapshots(ctx, st.cl, u.Store)
+	if err != nil {
+		if !unavailable(err) {
+			part.Add(fmt.Errorf("Sicherungen in %s: %w", u.Store, err), "pbs:verify:"+u.Store, "pbs:group:"+u.Store+":")
+		}
+		return storeSnaps{}, false
+	}
+	sn.at = now
+	c.mu.Lock()
+	if st.snaps == nil {
+		st.snaps = map[string]storeSnaps{}
+	}
+	st.snaps[u.Store] = sn
+	c.mu.Unlock()
+	return sn, true
+}
+
+// readSnapshots lists the snapshots of a datastore. An incomplete list is an error: the backup
+// groups of a missing namespace would look deleted.
+func readSnapshots(ctx context.Context, cl *client, store string) (storeSnaps, error) {
+	path := "/admin/datastore/" + url.PathEscape(store)
+	var nsList []struct {
+		NS string `json:"ns"`
+	}
+	if err := cl.get(ctx, path+"/namespace", nil, &nsList); err != nil && !unavailable(err) {
+		return storeSnaps{}, err
+	}
+	namespaces := []string{""}
+	if len(nsList) > 0 {
+		namespaces = namespaces[:0]
+		for _, n := range nsList[:min(len(nsList), maxNamespaces)] {
+			namespaces = append(namespaces, n.NS)
+		}
+	}
+	sn := storeSnaps{list: []snapshot{}, namespaces: len(nsList)}
+	for _, ns := range namespaces {
+		var list []snapshot
+		q := url.Values{}
+		if ns != "" {
+			q.Set("ns", ns)
+		}
+		if err := cl.get(ctx, path+"/snapshots", q, &list); err != nil {
+			return storeSnaps{}, err
+		}
+		for i := range list {
+			list[i].NS = ns
+		}
+		sn.list = append(sn.list, list...)
+	}
+	return sn, nil
 }
 
 func fmtBytes(b float64) string {

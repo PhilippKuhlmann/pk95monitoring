@@ -145,10 +145,10 @@ func TestNotifyRulesRouting(t *testing.T) {
 	if l := s.take(); len(l) != 0 {
 		t.Fatalf("after ack: %+v", l)
 	}
-	// ok: to both rules that got it
+	// ok: to both rules that got it, and to who got the escalation
 	e.report(t, srv, svcState(model.StateOK))
 	e.wait()
-	if l := s.take(); len(l) != 1 || l[0].mail != "it@example.org" || !l[0].telegram || !strings.HasPrefix(l[0].title, "Wieder OK") {
+	if l := s.take(); len(l) != 1 || l[0].mail != "it@example.org, chef@example.org" || !l[0].telegram || !strings.HasPrefix(l[0].title, "Wieder OK") {
 		t.Fatalf("ok: %+v", l)
 	}
 	// the legacy reminder is off with rules

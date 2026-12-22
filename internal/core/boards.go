@@ -655,7 +655,7 @@ func (c *Core) tileData(t Tile, withOff bool) (TileData, error) {
 		if out.Total++; out.Total <= t.Limit {
 			out.Items = append(out.Items, e.item)
 		} else {
-			out.Rest += *e.item.Value
+			out.Rest = finite(out.Rest + *e.item.Value)
 		}
 	}
 	return out, nil
@@ -707,6 +707,10 @@ func sortEntries(entries []*tileEntry, by string) {
 	})
 }
 
+// finite limits an overflow to the largest number: JSON has no infinity, one absurd value would
+// cost the whole dashboard.
+func finite(v float64) float64 { return max(-math.MaxFloat64, min(v, math.MaxFloat64)) }
+
 // aggregate combines values: max, min, sum or else the average. vals is not empty.
 func aggregate(vals []float64, how string) float64 {
 	switch how {
@@ -720,9 +724,9 @@ func aggregate(vals []float64, how string) float64 {
 		sum += v
 	}
 	if how == "sum" {
-		return sum
+		return finite(sum)
 	}
-	return sum / float64(len(vals))
+	return finite(sum / float64(len(vals)))
 }
 
 // pointStat is the average, maximum or minimum of a history; false without a value.

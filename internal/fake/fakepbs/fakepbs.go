@@ -3,6 +3,7 @@
 package fakepbs
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,11 +11,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"pk95monitoring/internal/fake/fakehook"
 	"pk95monitoring/internal/model"
 )
 
@@ -53,6 +56,8 @@ type Task struct {
 
 // Server is the fake PBS API.
 type Server struct {
+	fakehook.Hook // tests break single requests with it
+
 	mu     sync.Mutex
 	srv    *httptest.Server
 	stores []Store
@@ -193,6 +198,36 @@ func (s *Server) SetTaskStatus(typ, id, status string) {
 	}
 }
 
+// AddTasks adds n finished backup tasks of the last hours, newer than all other tasks.
+func (s *Server) AddTasks(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range n {
+		s.tasks = append(s.tasks, Task{Type: "backup", ID: fmt.Sprintf("backup:vm/%d", 1000+i), Status: "OK", Ago: time.Minute})
+	}
+}
+
+// SetNamespaces replaces the namespaces of a datastore.
+func (s *Server) SetNamespaces(store string, ns []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.stores {
+		if s.stores[i].Name == store {
+			s.stores[i].Namespaces = ns
+		}
+	}
+}
+
+// byAge returns the indexes of the tasks, newest first (running ones before all others).
+func (s *Server) byAge() []int {
+	ix := make([]int, len(s.tasks))
+	for i := range ix {
+		ix[i] = i
+	}
+	slices.SortStableFunc(ix, func(a, b int) int { return cmp.Compare(s.tasks[a].Ago, s.tasks[b].Ago) })
+	return ix
+}
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -204,6 +239,9 @@ func data(w http.ResponseWriter, v any) { writeJSON(w, http.StatusOK, map[string
 const gib = 1 << 30
 
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
+	if s.Intercept(w, r) {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if r.Header.Get("Authorization") != "PBSAPIToken="+TokenID+":"+Secret {
@@ -238,8 +276,16 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		data(w, out)
 	case path == "/nodes/localhost/tasks":
 		since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
+		typ, limit := r.URL.Query().Get("typefilter"), 50
+		if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil {
+			limit = n
+		}
 		out := []map[string]any{}
-		for i, t := range s.tasks {
+		for _, i := range s.byAge() { // newest first
+			t := s.tasks[i]
+			if len(out) >= limit || !strings.Contains(t.Type, typ) {
+				continue
+			}
 			start := hour.Add(-t.Ago - 10*time.Minute)
 			if t.Running {
 				start = hour.Add(-5 * time.Minute)

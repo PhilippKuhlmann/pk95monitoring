@@ -156,25 +156,14 @@ func (c *Core) pollDevice(ctx context.Context, id string) {
 		collected []model.Check
 		cerr      error
 	)
-	switch d.Type {
-	case model.TypeProxmox:
-		wg.Go(func() { defer recoverPoll(d, &cerr); collected, cerr = c.Proxmox.Collect(pctx, d) })
-	case model.TypeSNMP:
-		wg.Go(func() { defer recoverPoll(d, &cerr); collected, cerr = c.SNMP.Collect(pctx, d) })
-	case model.TypeNUT:
-		wg.Go(func() { defer recoverPoll(d, &cerr); collected, cerr = c.NUT.Collect(pctx, d) })
-	case model.TypeVeeam:
-		wg.Go(func() { defer recoverPoll(d, &cerr); collected, cerr = c.Veeam.Collect(pctx, d) })
-	case model.TypePBS:
-		wg.Go(func() { defer recoverPoll(d, &cerr); collected, cerr = c.PBS.Collect(pctx, d) })
-	case model.TypeRedfish:
-		wg.Go(func() { defer recoverPoll(d, &cerr); collected, cerr = c.Redfish.Collect(pctx, d) })
-	case model.TypeM365:
-		wg.Go(func() { defer recoverPoll(d, &cerr); collected, cerr = c.M365.Collect(pctx, d) })
-	case model.TypeUniFi:
-		wg.Go(func() { defer recoverPoll(d, &cerr); collected, cerr = c.UniFi.Collect(pctx, d) })
-	case model.TypeOPNsense:
-		wg.Go(func() { defer recoverPoll(d, &cerr); collected, cerr = c.OPNsense.Collect(pctx, d) })
+	if collect := c.collector(d.Type); collect != nil {
+		wg.Go(func() {
+			defer recoverPoll(d, &cerr)
+			collected, cerr = collect(pctx, d)
+			if err := pctx.Err(); err != nil {
+				cerr = expired(cerr, err)
+			}
+		})
 	}
 	ncs := netChecksOf(d)
 	nets := make([]model.Check, len(ncs))
@@ -194,7 +183,7 @@ func (c *Core) pollDevice(ctx context.Context, id string) {
 	if ctx.Err() != nil {
 		return // shutdown or caller gone: the result says nothing about the device
 	}
-	if cerr != nil && errors.Is(pctx.Err(), context.DeadlineExceeded) {
+	if _, partial := model.FailedPart(cerr); cerr != nil && !partial && errors.Is(pctx.Err(), context.DeadlineExceeded) {
 		cerr = fmt.Errorf("Keine Antwort innerhalb von %d Sekunden", int(timeout.Seconds()))
 	}
 	now := c.Now().Unix()
@@ -203,6 +192,78 @@ func (c *Core) pollDevice(ctx context.Context, id string) {
 		return
 	}
 	c.writeMetrics(id, now, kept)
+}
+
+// collector returns the function that polls a type of device, nil for one without.
+func (c *Core) collector(typ string) func(context.Context, model.Device) ([]model.Check, error) {
+	switch typ {
+	case model.TypeProxmox:
+		return c.Proxmox.Collect
+	case model.TypeSNMP:
+		return c.SNMP.Collect
+	case model.TypeNUT:
+		return c.NUT.Collect
+	case model.TypeVeeam:
+		return c.Veeam.Collect
+	case model.TypePBS:
+		return c.PBS.Collect
+	case model.TypeRedfish:
+		return c.Redfish.Collect
+	case model.TypeM365:
+		return c.M365.Collect
+	case model.TypeUniFi:
+		return c.UniFi.Collect
+	case model.TypeOPNsense:
+		return c.OPNsense.Collect
+	}
+	return nil
+}
+
+// expired is the error of a poll that ran into its deadline. A collector that returns a result
+// all the same did not get everything: a complete looking one counts as failed, and of a partial
+// one every missing check may be due to the deadline.
+func expired(cerr, deadline error) error {
+	if cerr == nil {
+		return deadline
+	}
+	areas, ok := model.FailedPart(cerr)
+	if !ok {
+		return cerr
+	}
+	p := &model.Partial{}
+	for _, a := range areas {
+		if a.Known {
+			p.AddKnown(a.Err, a.Prefix)
+		} else {
+			p.Add(a.Err, a.Prefix)
+		}
+	}
+	p.Add(errors.New("Zeit für die Abfrage abgelaufen"), "")
+	return p.Err()
+}
+
+// The check "Abfrage" appears while a poll reads only parts of a device. The checks of the other
+// parts are unknown, which raises no alert: without it nobody would notice.
+const (
+	partialKey  = "partial"
+	partialWarn = 3 // incomplete polls in a row before it warns
+)
+
+func partialCheck(state, msg string) model.Check {
+	return model.Check{Key: partialKey, Name: "Abfrage", Group: "Status", State: state, Message: msg}
+}
+
+// unread returns the reason why the check key could not be read; false when its area was read.
+func unread(areas []model.FailedArea, key string) (error, bool) {
+	if key == "" || key == reachKey || key == partialKey || key == model.DiscoveryKey || strings.HasPrefix(key, "net:") {
+		return nil, false
+	}
+	for _, a := range areas {
+		if strings.HasPrefix(key, a.Prefix) {
+			return a.Err, true
+		}
+	}
+	return nil, false
 }
 
 // recoverPoll turns a panic in a collector (a bug hit by an odd answer of a device) into a
@@ -224,7 +285,9 @@ func (c *Core) writeMetrics(id string, ts int64, checks []model.Check) {
 	if !ok {
 		return // DeleteDevice already removed (or is about to remove) its data
 	}
-	if err := c.St.WriteMetrics(id, ts, checks); err != nil {
+	err := c.St.WriteMetrics(id, ts, checks)
+	c.noteStore(err)
+	if err != nil {
 		log.Printf("write metrics %s: %v", id, err)
 	}
 }
@@ -236,6 +299,12 @@ func (c *Core) applyPoll(id string, collected []model.Check, cerr error, nets []
 	// The same limits as for agent reports: a monitored system decides how many jobs,
 	// interfaces or guests it reports and how long their names are.
 	collected = model.LimitChecks(slices.Clone(collected))
+	areas, partial := model.FailedPart(cerr)
+	why := ""
+	if partial { // the device answered: what it told counts
+		why, cerr = model.ClipText(cerr.Error(), model.MaxCheckMessageLen), nil
+		partial = slices.ContainsFunc(areas, func(a model.FailedArea) bool { return !a.Known })
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	d, ok := c.devices[id]
@@ -251,7 +320,7 @@ func (c *Core) applyPoll(id string, collected []model.Check, cerr error, nets []
 		}
 	}
 	if cerr == nil && d.Type != model.TypeNet && d.Type != model.TypeAgent {
-		discover(d, rt, collected, now)
+		discover(d, rt, collected, areas, now)
 		collected = c.withAbsent(d, rt, collected)
 		if dc, ok := discoveryCheck(d, rt); ok {
 			collected = append(slices.Clip(collected), dc)
@@ -273,10 +342,34 @@ func (c *Core) applyPoll(id string, collected []model.Check, cerr error, nets []
 		if cerr == nil {
 			rt.fails, rt.st.Error, rt.st.LastOK = 0, "", now
 			out = append(out, eval(reachCheck(model.StateOK, "Erreichbar")))
-			rt.st.Hidden = replaceHidden(rt.st.Hidden, hidden, scopeOther)
+			rt.st.Hidden = replaceHidden(rt.st.Hidden, hidden, func(key string) bool {
+				_, miss := unread(areas, key)
+				return scopeOther(key) && !miss
+			})
+			if partial {
+				rt.partial++
+				state := model.StateOK
+				if rt.partial >= partialWarn {
+					state = model.StateWarn
+				}
+				out = append(out, eval(partialCheck(state, why)))
+			} else {
+				rt.partial = 0
+				if p, ok := prev[partialKey]; ok && p.State != model.StateOK {
+					out = append(out, eval(partialCheck(model.StateOK, "Alle Bereiche wieder lesbar"))) // ends its alert
+				}
+			}
+			have := map[string]bool{}
 			for _, ch := range collected {
-				if ch.Key != "" && ch.Key != reachKey && !strings.HasPrefix(ch.Key, "net:") {
+				if ch.Key != "" && ch.Key != reachKey && ch.Key != partialKey && !strings.HasPrefix(ch.Key, "net:") {
+					have[ch.Key] = true
 					out = append(out, eval(ch))
+				}
+			}
+			// What could not be read is not gone: its checks stay without data and keep their alerts.
+			for _, cs := range rt.st.Checks {
+				if err, miss := unread(areas, cs.Key); miss && !have[cs.Key] {
+					out = append(out, unreadStatus(cs, err, now))
 				}
 			}
 		} else {
@@ -285,8 +378,8 @@ func (c *Core) applyPoll(id string, collected []model.Check, cerr error, nets []
 			if rt.fails >= 2 {
 				state = model.StateCrit
 			}
-			rt.st.Error = cerr.Error()
-			out = append(out, eval(reachCheck(state, cerr.Error())))
+			rt.st.Error = model.ClipText(cerr.Error(), model.MaxCheckMessageLen)
+			out = append(out, eval(reachCheck(state, rt.st.Error)))
 			for _, cs := range rt.st.Checks {
 				if cs.Key != reachKey && !strings.HasPrefix(cs.Key, "net:") {
 					out = append(out, staleStatus(cs, now))

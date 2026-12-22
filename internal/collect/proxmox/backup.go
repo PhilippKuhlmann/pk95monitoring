@@ -25,16 +25,19 @@ const maxTaskLogs = 10
 func (c *Collector) backupCheck(ctx context.Context, cl *client, devID string, inv inventory, details map[string]*nodeDetail, now time.Time) model.Check {
 	ch := model.Check{Key: "pve:backup", Name: "Sicherungen", Group: "Sicherungen"}
 	var all []task
-	var badNodes []string
+	var badNodes, why []string // nodes whose tasks are unknown, and the reasons
 	var firstErr error
 	readable := 0
 	for _, n := range inv.nodes {
 		det := details[n.Node]
 		switch {
-		case det == nil: // offline
+		case det == nil:
+			badNodes = append(badNodes, n.Node)
+			why = append(why, "offline")
 		case det.tasksErr != nil:
 			badNodes = append(badNodes, n.Node)
 			firstErr = cmp.Or(firstErr, det.tasksErr)
+			why = append(why, permMessage(det.tasksErr, "Sys.Audit auf /nodes"))
 		default:
 			readable++
 			all = append(all, det.tasks...)
@@ -65,12 +68,10 @@ func (c *Collector) backupCheck(ctx context.Context, cl *client, devID string, i
 	if lastOK > 0 {
 		ch.Facts["Letzte Sicherung"] = fmtTime(lastOK)
 	}
+	// What the readable nodes report counts; without a problem there the state is unknown.
 	if len(badNodes) > 0 {
-		ch.Facts["Hinweis"] = "Aufgaben von " + strings.Join(badNodes, ", ") + " nicht lesbar: " + permMessage(firstErr, "Sys.Audit auf /nodes")
-	}
-	if len(ts) == 0 {
-		ch.State, ch.Message = model.StateOK, "Keine Sicherung in den letzten 24 h"
-		return ch
+		slices.Sort(why)
+		ch.Facts["Hinweis"] = "Aufgaben von " + strings.Join(badNodes, ", ") + " nicht lesbar: " + strings.Join(slices.Compact(why), "; ")
 	}
 
 	failed, warned := evalBackups(ts, c.taskInfoFunc(ctx, cl, devID, ts), inv.names)
@@ -82,6 +83,10 @@ func (c *Collector) backupCheck(ctx context.Context, cl *client, devID string, i
 		}
 	case len(warned) > 0:
 		ch.State, ch.Message = model.StateWarn, "Sicherung mit Warnungen: "+strings.Join(warned, ", ")
+	case len(badNodes) > 0:
+		ch.State, ch.Message = model.StateUnknown, ch.Facts["Hinweis"]
+	case len(ts) == 0:
+		ch.State, ch.Message = model.StateOK, "Keine Sicherung in den letzten 24 h"
 	default:
 		ch.State, ch.Message = model.StateOK, "Alle Sicherungen erfolgreich"
 		if lastOK > 0 {

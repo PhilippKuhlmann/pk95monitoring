@@ -2,6 +2,7 @@ package eventrules
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -54,23 +55,39 @@ func linuxDefaults() []model.EventRule {
 	}
 }
 
+// RootSource reports whether name is a journal source of the built-in rules (smartd, systemd,
+// sshd). These services run as root: an entry of another user under such a name is not theirs.
+func RootSource(name string) bool {
+	return slices.ContainsFunc(rootSources, func(s string) bool { return strings.EqualFold(s, name) })
+}
+
+var rootSources = func() []string {
+	var out []string
+	for _, r := range linuxDefaults() {
+		out = append(out, r.Sources...)
+	}
+	return out
+}()
+
 // unitSuffixes mark a source as a systemd unit (matched as _SYSTEMD_UNIT).
 var unitSuffixes = []string{".service", ".socket", ".timer", ".mount", ".scope", ".slice", ".path", ".target"}
 
 // JournalArgs are the journalctl arguments of a Linux rule (without --since and --grep):
 // newest first, at most n, narrowed to kernel messages, the priorities up to the lowest
-// wanted one and – without patterns – the sources (syslog identifier or unit).
+// wanted one and – without patterns – the sources (syslog identifier or unit). Kernel messages
+// are matched by their transport: "-k" would hide everything before the last boot, which is
+// often what followed the error.
 func JournalArgs(r model.EventRule, n int) []string {
 	args := []string{"-o", "json", "--no-pager", "-r", "-n", strconv.Itoa(n)}
 	kernel := len(r.Logs) > 0 && !strings.EqualFold(r.Logs[0], LogJournal)
 	if kernel {
-		args = append(args, "-k")
+		args = append(args, "_TRANSPORT=kernel")
 	}
 	if len(r.Levels) > 0 {
 		args = append(args, "-p", "0.."+strconv.Itoa(max(0, maxOf(r.Levels))))
 	}
 	if kernel || len(r.Sources) == 0 || strings.Contains(strings.Join(r.Sources, ""), "*") {
-		return args // matches with "+" would undo -k; patterns are checked by Match
+		return args // the text filters narrow kernel messages; patterns are checked by Match
 	}
 	for i, s := range r.Sources {
 		if i > 0 {
@@ -83,6 +100,9 @@ func JournalArgs(r model.EventRule, n int) []string {
 			}
 		}
 		args = append(args, field+s)
+		if RootSource(s) { // entries of other users cannot crowd out the real ones
+			args = append(args, "_UID=0")
+		}
 	}
 	return args
 }

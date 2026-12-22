@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +45,8 @@ type Updater struct {
 
 	mu     sync.Mutex
 	failed map[string]time.Time
+
+	refused string // older version already logged
 }
 
 // NewUpdater prepares updates of the running executable and removes the binary a previous
@@ -67,10 +71,19 @@ func (u *Updater) now() time.Time {
 }
 
 // Apply installs the offered version. It returns ErrRestart when the binary was replaced,
-// nil when there is nothing to do (same version, or a recent failure of that version) and
+// nil when there is nothing to do (same or older version, or a recent failure of that version) and
 // another error when the update failed (the running binary is untouched then).
 func (u *Updater) Apply(ctx context.Context, upd model.AgentUpdate) error {
 	if upd.Version == "" || upd.Version == u.Version || upd.URL == "" {
+		return nil
+	}
+	// A server restored from a backup must not take its agents back to versions with fixed
+	// security holes; going back on purpose is a new installation.
+	if olderVersion(upd.Version, u.Version) {
+		if u.refused != upd.Version {
+			u.refused = upd.Version
+			u.log().Warn("server offers an older version, not installing it", "running", u.Version, "offered", upd.Version)
+		}
 		return nil
 	}
 	backoff := u.Backoff
@@ -136,6 +149,9 @@ func (u *Updater) install(ctx context.Context, upd model.AgentUpdate) error {
 	dctx, cancel := context.WithTimeout(ctx, downloadTimeout)
 	defer cancel()
 	_, err = u.Client.Download(dctx, upd.URL, io.MultiWriter(f, h), maxBinarySize)
+	if err == nil { // on disk before it replaces the running binary
+		err = syncFile(f)
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -167,11 +183,36 @@ func (u *Updater) install(ctx context.Context, upd model.AgentUpdate) error {
 func runVersion(path, version string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, path, "version").CombinedOutput()
+	out, _, err := runCapped(exec.CommandContext(ctx, path, "version"), maxCommandStderr)
 	if err != nil {
 		return fmt.Errorf("neues Programm startet nicht: %w", err)
 	}
-	return checkVersionOutput(string(out), version)
+	return checkVersionOutput(out, version)
+}
+
+// olderVersion reports whether version a is older than b. Versions that are not numbers with
+// dots (a development build) are never older.
+func olderVersion(a, b string) bool {
+	pa, okA := versionNumbers(a)
+	pb, okB := versionNumbers(b)
+	return okA && okB && slices.Compare(pa[:], pb[:]) < 0
+}
+
+// versionNumbers splits "v1.2.3-rc1" into 1, 2, 3.
+func versionNumbers(v string) (out [3]int, ok bool) {
+	v, _, _ = strings.Cut(strings.TrimPrefix(strings.TrimSpace(v), "v"), "-")
+	parts := strings.Split(v, ".")
+	if len(parts) < 2 || len(parts) > 3 {
+		return out, false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
 }
 
 // checkVersionOutput verifies the output of "pk95agent version" ("pk95agent <version>
