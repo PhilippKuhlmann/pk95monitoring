@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shirou/gopsutil/v4/disk"
+
 	"pk95monitoring/internal/addc"
 	"pk95monitoring/internal/hyperv"
 	"pk95monitoring/internal/model"
@@ -131,4 +133,41 @@ func TestUnreadDisks(t *testing.T) {
 	if known[smart.Device{Path: "/dev/sda"}].unread {
 		t.Error("cached value changed")
 	}
+}
+
+// TestUnreadableMountStays: a disk that is still mounted but does not answer any more is
+// reported as unreadable instead of being left out.
+func TestUnreadableMountStays(t *testing.T) {
+	part := func(mount string) disk.PartitionStat {
+		return disk.PartitionStat{Device: "/dev" + mount, Mountpoint: mount, Fstype: "xfs", Opts: []string{"rw"}}
+	}
+	dead := map[string]error{}
+	usage := func(mount string) (*disk.UsageStat, error) {
+		if err := dead[mount]; err != nil {
+			return nil, err
+		}
+		return &disk.UsageStat{Total: 100, Used: 98, Free: 2, UsedPercent: 98}, nil
+	}
+	var c Collector
+	dead["/cd"] = errors.New("no medium found")
+	parts := []disk.PartitionStat{part("/"), part("/cd"), part("/data")}
+	good := map[string]string{"disk:/": "ok", "disk:/data": "ok"}
+	wantStates(t, "good", c.mountChecks(parts, usage), good)
+	dead["/data"] = errors.New("input/output error")
+	for range 3 { // also when the last report had no values already
+		out := c.mountChecks(parts, usage)
+		wantStates(t, "dead", out, map[string]string{"disk:/": "ok", "disk:/data": "unknown"})
+		if ch := out[1]; !ch.Unreadable || len(ch.Metrics) != 0 || ch.Name != "Festplatte /data" || ch.Message != "Nicht lesbar: input/output error" {
+			t.Errorf("dead disk: %+v", ch)
+		}
+	}
+	delete(dead, "/data")
+	if out := c.mountChecks(parts, usage); out[1].Unreadable || len(out[1].Metrics) == 0 {
+		t.Errorf("back: %+v", out[1])
+	}
+	// Unmounted is not dead, and a medium that was taken out is not either.
+	wantStates(t, "unmounted", c.mountChecks(parts[:2], usage), map[string]string{"disk:/": "ok"})
+	c.disks.checks[0].Removable = true
+	dead["/"] = errors.New("no medium found")
+	wantStates(t, "removed", c.mountChecks(parts[:1], usage), nil)
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -244,6 +245,24 @@ func thresholdsOf(ch model.Check, lists ...[]model.Threshold) thrResult {
 	return r
 }
 
+// valuesGone reports whether the values a threshold judged before are missing from ch: it has
+// none at all, or with lost (see keepLost) not all of those at fault. A check that is fine
+// without values (a guest that was shut down) misses nothing.
+func valuesGone(ch model.Check, native string, lost bool, atFault []model.AlertMetric) bool {
+	if native == model.StateOK {
+		return false
+	}
+	has := func(name, inst string) bool {
+		return slices.ContainsFunc(ch.Metrics, func(m model.Metric) bool {
+			return !math.IsNaN(m.Value) && !math.IsInf(m.Value, 0) && (name == "" || m.Name == name && m.Instance == inst)
+		})
+	}
+	if !has("", "") {
+		return true
+	}
+	return lost && slices.ContainsFunc(atFault, func(m model.AlertMetric) bool { return !has(m.Name, m.Instance) })
+}
+
 // evaluate turns a fresh check into its effective status: thresholds with hysteresis
 // (Count consecutive bad values, back to ok immediately), then worst(native, thresholds),
 // then the check mode (a quiet check shows ok and keeps the bad state in Muted).
@@ -264,6 +283,11 @@ func (c *Core) evaluate(d model.Device, rt *devState, prev map[string]model.Chec
 		prevThr = model.StateOK
 	}
 	thr, pending := tr.state, 0
+	// No value is not a good one: the verdict waits for the next value.
+	held := model.Rank(tr.state) < model.Rank(prevThr) && valuesGone(ch, native, lost != 0, rt.detail[ch.Key].metrics)
+	if held {
+		thr = prevThr
+	}
 	if tr.state != model.StateOK && model.Rank(tr.state) > model.Rank(prevThr) {
 		pending = p.Pending + 1
 		if pending >= tr.count {
@@ -277,12 +301,17 @@ func (c *Core) evaluate(d model.Device, rt *devState, prev map[string]model.Chec
 	} else {
 		rt.thr[ch.Key] = thr
 	}
+	if held && lost == 0 {
+		thr = model.StateOK // meanwhile the check itself tells how it is (timeout, no data)
+	}
 
 	cs := model.CheckStatus{Check: ch, Native: native, Pending: pending, LostSince: lost}
 	cs.State = model.Worst(native, thr)
 	switch {
 	case thr != model.StateOK && model.Rank(thr) >= model.Rank(native):
-		if thr == tr.state {
+		if held {
+			cs.Reason = ch.Message // since when the values are missing
+		} else if thr == tr.state {
 			cs.Reason = tr.reason
 			rt.detail[ch.Key] = thrDetail{tr.value, tr.limit, tr.bad}
 		} else { // hysteresis keeps the previous verdict while the value got worse

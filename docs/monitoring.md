@@ -180,8 +180,9 @@ Alles dazu steht im Menü **Schwellwerte**:
 - **Steigende Fehlerzähler:** Medienfehler, neu zugewiesene, ausstehende und nicht korrigierbare Sektoren sowie
   ZFS-Fehler warnen ab dem ersten Fehler. Ist der Alarm quittiert und der Zähler steigt weiter, endet die
   Quittierung und der Alarm meldet sich erneut („Medienfehler von 1 auf 5 gestiegen“), höchstens einmal pro Stunde.
-- **Fehlende Werte:** Lassen sich die SMART-Werte einer Platte oder die Details eines ZFS-Pools nicht mehr lesen,
-  gelten zwei Stunden lang die letzten Werte; danach warnt der Check. Platten, die noch nie SMART-Werte geliefert
+- **Fehlende Werte:** Lassen sich die SMART-Werte oder die Belegung einer Platte oder die Details eines ZFS-Pools nicht
+  mehr lesen, gelten zwei Stunden lang die letzten Werte; danach warnt der Check. War er vorher kritisch, bleibt er es.
+  Antwortet z. B. eine langsame Webseite zwischendurch gar nicht, gilt das nicht als „Wieder OK“. Platten, die noch nie SMART-Werte geliefert
   haben (z. B. hinter einem RAID-Controller), stehen auf „Unbekannt“ mit
   einem Hinweis in den Details, ohne Alarm.
 - **Wartung:** Am Gerät „Wartung“ starten (Dauer oder bis Zeitpunkt, mit Notiz) – bis dahin keine neuen Alarme und

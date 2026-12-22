@@ -427,8 +427,11 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
    Hyper-V: `checkpoint.age` 7/30 days. Proxmox snapshots: `snapshot.age` 7/30 days. Docker: `docker.restarts` 1/5. Storage forecast: `forecast.days` below 30/7 days.
    Active Directory: `ad.repl_age` 12/24 h, `ad.time_offset` 60/240 s. Virus scanners: `av.signature_age` 3/7 days.
    Values that stop arriving (`Check.unreadable`, `core/losses.go`): for 2 h the check keeps the last metrics it
-   lacks, then it warns ("Werte seit … nicht mehr lesbar", `CheckStatus.lost_since`) until they are back. A check
-   that never had them stays as the collector reports it.
+   lacks, then it warns ("Werte seit … nicht mehr lesbar", `CheckStatus.lost_since`) until they are back; one that was
+   critical stays critical. A check that never had them stays as the collector reports it. The agent reports a file system
+   that is still mounted but cannot be read any more this way (`disk:<mount>`, only if it was read since the agent started).
+   A missing value is not a good one (`valuesGone`): when a check that is not ok comes without values (timeout, no data),
+   its own state shows, and the verdict of the threshold waits for the next value instead of going back to ok.
    Partial polls (`model.Partial`): a collector that reached the device but could not read some areas returns the
    checks it has together with a `*model.Partial` naming the key prefixes of the failed areas (`Add(err, prefix…)`,
    nil-safe `Err()`; prefix `""` = everything missing). The device counts as reachable; previous checks under these
