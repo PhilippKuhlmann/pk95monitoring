@@ -25,6 +25,9 @@ func clipText(s string, n int) string { return model.ClipText(s, n) }
 // limitReport applies the check limits (model.LimitChecks) to a report in place.
 func limitReport(rep *model.AgentReport) {
 	rep.Checks = model.LimitChecks(rep.Checks)
+	if f := rep.UpdateFailed; f != nil {
+		f.Version, f.Error = clipText(f.Version, 64), clipText(f.Error, 300)
+	}
 }
 
 func firstValue(h string) string {
@@ -114,7 +117,7 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enroll_key": key, "server_url": p.ServerURL, "fingerprint": s.Opt.Fingerprint, "version": s.C.Agents.Version(),
 		"auto_update": s.C.Settings().Agent.AutoUpdate, "linux_cmd": linux, "windows_cmd": windows,
-		"binaries": bins, "agents": list,
+		"binaries": bins, "agents": list, "rollout": s.C.AgentRollouts(),
 	})
 }
 

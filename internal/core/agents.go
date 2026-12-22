@@ -397,14 +397,24 @@ func (c *Core) IngestReport(deviceID string, rep model.AgentReport) (model.Agent
 		c.writeMetrics(d.ID, ts, checks)
 	}
 	reply := c.agentReply(d, rep)
-	if u := reply.Update; u != nil {
+	if rep.Buffered { // the agent acts on the reply to its live report only
+		reply.Update = nil
+	} else if ver := c.Agents.Version(); ver != "" {
+		u := reply.Update
 		c.mu.Lock()
-		if o := rt.offer; o.sha == u.SHA256 && o.from == rep.Version && now-o.at < updateRetry {
-			reply.Update = nil // offered already and the agent still runs the old version
-		} else {
+		// not when it was offered already and the agent still runs the old version
+		o := rt.offer
+		wants := u != nil && !(o.sha == u.SHA256 && o.from == rep.Version && now-o.at < updateRetry)
+		allowed, ev := c.rolloutReport(d, rep, ver, wants, now)
+		if allowed {
 			rt.offer = updateOffer{sha: u.SHA256, from: rep.Version, at: now}
+		} else {
+			reply.Update = nil
 		}
 		c.mu.Unlock()
+		if ev != nil {
+			c.Event(ev.severity, "Agents", ev.title, ev.body, nil, ev.notify)
+		}
 	}
 	return reply, nil
 }
@@ -438,6 +448,7 @@ func (c *Core) agentReply(d model.Device, rep model.AgentReport) model.AgentRepl
 	}
 	if bin, _, ok := c.Agents.Lookup(rep.OS, rep.Arch); ok {
 		r.Update = &model.AgentUpdate{Version: ver, URL: "/agent/download/" + rep.OS + "/" + rep.Arch, SHA256: bin.SHA256}
+		r.Update.Manifest, r.Update.Signature = c.Agents.Signed()
 	}
 	return r
 }

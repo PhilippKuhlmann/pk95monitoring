@@ -33,3 +33,35 @@ Agent-Dateien mit `SHA256SUMS` an das GitHub-Release.
 
 Vorabversion: Tag mit Zusatz pushen, z. B. `v1.0.0-rc.1`. Das GitHub-Release ist dann als „Pre-release“ gekennzeichnet, und
 das Image bekommt nur den Tag `1.0.0-rc.1`. Keine Installation bekommt sie angeboten, auch nicht mit automatischen Updates.
+
+## Agents signieren
+
+Der Release-Workflow baut die Agents einmal, signiert sie (Ed25519, `cmd/pk95release`) und übernimmt dieselben Dateien ins Image und
+ins GitHub-Release. Solange kein Schlüssel eingerichtet ist, erscheinen Releases wie bisher unsigniert, mit einer Warnung im
+Workflow, und die Agents prüfen nur die SHA-256-Prüfsumme des Servers.
+
+Einmalig einrichten:
+
+1. Schlüsselpaar erzeugen. Der private Schlüssel landet in der Datei, der öffentliche wird ausgegeben:
+
+   ```bash
+   go run ./cmd/pk95release keygen ~/.config/pk95monitoring/release.key
+   ```
+
+2. Den privaten Schlüssel als Secret des Repositorys hinterlegen:
+
+   ```bash
+   gh secret set AGENT_SIGNING_KEY < ~/.config/pk95monitoring/release.key
+   ```
+
+3. Den öffentlichen Schlüssel in `internal/release/release.go` bei `Keys` eintragen und committen.
+4. Die Schlüsseldatei an einem sicheren Ort außerhalb von GitHub aufbewahren, z. B. im Passwortmanager.
+
+Danach schlägt ein Release fehl, wenn das Secret fehlt oder nicht zu `Keys` passt. Agents ab dem ersten Release mit
+Schlüssel nehmen nur noch signierte Versionen an; ältere Agents aktualisieren sich darauf wie gewohnt.
+
+- **Schlüssel verloren:** Die Agents nehmen keine neue Version mehr an und müssen neu installiert werden.
+- **Schlüssel wechseln:** Zuerst ein Release mit beiden öffentlichen Schlüsseln (durch Komma getrennt), noch mit dem alten signiert.
+  Wenn alle Agents es haben, mit dem neuen signieren und den alten entfernen.
+- **Selbst gebaute Images** enthalten unsignierte Agents. Agents mit eingebautem Schlüssel aktualisieren sich von dort nicht. Baue
+  sie mit eigenem Schlüssel (`-ldflags "-X pk95monitoring/internal/release.Keys=…"`) oder ohne (`Keys` leer).

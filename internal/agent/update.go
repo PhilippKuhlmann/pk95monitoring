@@ -17,13 +17,14 @@ import (
 	"time"
 
 	"pk95monitoring/internal/model"
+	"pk95monitoring/internal/release"
 )
 
 // ErrRestart: a new binary is in place; the agent must stop and start it (RestartSelf).
 var ErrRestart = errors.New("Neustart nach Update")
 
 const (
-	maxBinarySize   = 256 << 20
+	maxBinarySize   = release.MaxFile
 	updateBackoff   = 6 * time.Hour
 	downloadTimeout = 10 * time.Minute
 )
@@ -34,6 +35,8 @@ type Updater struct {
 	Exe     string // path of the running binary
 	Version string // running version
 	Log     *slog.Logger
+	// State is the note about the update for the trial of the new version (UpdateStatePath).
+	State string
 	// Check runs the downloaded binary before it replaces the running one
 	// (default: "<new> version" must print the expected version).
 	Check func(path, version string) error
@@ -44,12 +47,13 @@ type Updater struct {
 	mu     sync.Mutex
 	failed map[string]time.Time
 
-	refused string // older version already logged
+	refused string                    // older version already logged
+	failure *model.AgentUpdateFailure // for the next report
 }
 
-// NewUpdater prepares updates of the running executable and removes the binary a previous
-// update left behind.
-func NewUpdater(c *Client, log *slog.Logger) (*Updater, error) {
+// NewUpdater prepares updates of the running executable and removes the binaries a previous
+// update left behind. state is the note about the last update (UpdateStatePath).
+func NewUpdater(c *Client, state string, log *slog.Logger) (*Updater, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -57,8 +61,35 @@ func NewUpdater(c *Client, log *slog.Logger) (*Updater, error) {
 	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = resolved
 	}
-	removeOldBinary(exe)
-	return &Updater{Client: c, Exe: exe, Version: Version, Log: log}, nil
+	u := &Updater{Client: c, Exe: exe, Version: Version, Log: log, State: state}
+	st, ok := loadUpdateState(state)
+	if !ok || st.Failed != "" { // a version on trial still needs the old binary
+		removeOldBinary(exe)
+	}
+	if ok && st.Failed != "" && !st.Reported && st.To != Version {
+		u.failure = &model.AgentUpdateFailure{Version: st.To, Error: st.Failed, RolledBack: true}
+	}
+	return u, nil
+}
+
+// reported marks the failure as known to the server.
+func (u *Updater) reported() {
+	if u.failure == nil {
+		return
+	}
+	u.failure = nil
+	if st, ok := loadUpdateState(u.State); ok && st.Failed != "" && !st.Reported {
+		st.Reported = true
+		if err := st.save(u.State); err != nil {
+			u.log().Error("cannot note the reported update failure", "err", err)
+		}
+	}
+}
+
+// takenBack reports whether version was taken back a short time ago (see Trial).
+func (u *Updater) takenBack(version string) bool {
+	st, ok := loadUpdateState(u.State)
+	return ok && st.Failed != "" && st.To == version && u.now().Sub(time.Unix(st.At, 0)) < rolledBackRetry
 }
 
 func (u *Updater) now() time.Time {
@@ -91,7 +122,7 @@ func (u *Updater) Apply(ctx context.Context, upd model.AgentUpdate) error {
 	u.mu.Lock()
 	at, failed := u.failed[upd.Version]
 	u.mu.Unlock()
-	if failed && u.now().Sub(at) < backoff {
+	if failed && u.now().Sub(at) < backoff || u.takenBack(upd.Version) {
 		return nil
 	}
 	u.log().Info("installing update", "from", u.Version, "to", upd.Version)
@@ -102,6 +133,9 @@ func (u *Updater) Apply(ctx context.Context, upd model.AgentUpdate) error {
 		}
 		u.failed[upd.Version] = u.now()
 		u.mu.Unlock()
+		if ctx.Err() == nil {
+			u.failure = &model.AgentUpdateFailure{Version: upd.Version, Error: truncate(err.Error(), 300)}
+		}
 		u.log().Error("update failed, old version keeps running", "version", upd.Version, "err", err)
 		return err
 	}
@@ -125,6 +159,17 @@ func (u *Updater) install(ctx context.Context, upd model.AgentUpdate) error {
 	want, err := NormalizeFingerprint(upd.SHA256) // same format: 64 hex characters
 	if err != nil || want == "" {
 		return errors.New("Update ohne gültige SHA-256-Prüfsumme")
+	}
+	// The server only passes the binary on. What it may be says the vendor's signature: version,
+	// platform and checksum.
+	if release.Enabled() {
+		signed, err := release.Agent([]byte(upd.Manifest), upd.Signature, upd.Version, runtime.GOOS, runtime.GOARCH)
+		if err != nil {
+			return err
+		}
+		if signed.SHA256 != want {
+			return errors.New("der Server bietet ein anderes Programm an als das signierte")
+		}
 	}
 	pattern := ".pk95agent-update-*"
 	if runtime.GOOS == "windows" {
@@ -169,7 +214,17 @@ func (u *Updater) install(ctx context.Context, upd model.AgentUpdate) error {
 	if err := check(tmp, upd.Version); err != nil {
 		return err
 	}
+	// Without the note nobody would bring the old version back if the new one fails.
+	if u.State != "" {
+		st := updateState{Exe: u.Exe, From: u.Version, To: upd.Version, At: u.now().Unix()}
+		if err := st.save(u.State); err != nil {
+			return fmt.Errorf("Update vormerken: %w", err)
+		}
+	}
 	if err := replaceBinary(tmp, u.Exe); err != nil {
+		if u.State != "" {
+			_ = os.Remove(u.State)
+		}
 		return err
 	}
 	ok = true

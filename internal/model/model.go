@@ -1112,6 +1112,16 @@ type AgentReport struct {
 	Time            int64    `json:"time"`   // unix seconds when collected
 	Buffered        bool     `json:"buffered,omitempty"`
 	Checks          []Check  `json:"checks"`
+	// UpdateFailed is set once after an update of the agent failed.
+	UpdateFailed *AgentUpdateFailure `json:"update_failed,omitempty"`
+}
+
+// AgentUpdateFailure tells the server that the agent still or again runs its old version.
+type AgentUpdateFailure struct {
+	Version string `json:"version"` // the version that was offered
+	Error   string `json:"error"`
+	// RolledBack: the new version ran but failed, the agent went back to the old one.
+	RolledBack bool `json:"rolled_back,omitempty"`
 }
 
 // AgentReply is the answer to a report: the configuration the agent should use next.
@@ -1137,6 +1147,10 @@ type AgentUpdate struct {
 	Version string `json:"version"`
 	URL     string `json:"url"` // path on the server, e.g. /agent/download/linux/amd64
 	SHA256  string `json:"sha256"`
+	// Manifest and Signature are the vendor's signed description of the release (package
+	// release), passed on unchanged; empty for agents built without a signature.
+	Manifest  string `json:"manifest,omitempty"`
+	Signature string `json:"signature,omitempty"`
 }
 
 // ---- external API (for a central instance) ----

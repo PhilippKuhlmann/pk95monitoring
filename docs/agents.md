@@ -68,6 +68,17 @@ Alle Befehle verstehen `--config PFAD` (Standard: die Konfigurationsdatei unten)
   durch die neuere Version des Servers (nie durch eine ältere) – nach Prüfung der SHA-256-Prüfsumme, nur vom Server selbst (keine Weiterleitung
   zu anderen Adressen) und nur über geprüftes HTTPS (CA-Zertifikat oder Fingerabdruck). Ein Agent mit `http://`
   oder `--insecure` aktualisiert sich nicht selbst: Ihn bitte von Hand neu installieren.
+  - **Signatur:** Ist in den Agent ein Hersteller-Schlüssel eingebaut, installiert er nur Versionen, die damit signiert sind.
+    Der Server reicht sie nur weiter und kann ihm kein anderes Programm unterschieben. Selbst gebaute Agents:
+    [Entwicklung](development.md#agents-signieren).
+  - **Zuerst wenige:** Je Betriebssystem bekommen zwei Agents die neue Version, die übrigen, sobald sie dort 30 Minuten
+    läuft. Meldet sich einer der beiden nicht mehr, genügt der andere nach einem Tag. Den Stand zeigt die Seite „Agents“.
+  - **Weg zurück:** Startet die neue Version dreimal hintereinander nicht richtig oder meldet sie sich 10 Minuten lang nicht
+    beim Server, kehrt der Agent zur bisherigen zurück. Bei einem der ersten beiden Agents – danach bei dreien – hält der
+    Server die Verteilung für dieses Betriebssystem an und benachrichtigt dich. Weiter geht es mit der nächsten Version
+    oder, wenn du „Agents automatisch aktualisieren“ aus- und wieder einschaltest.
+  - Der Weg zurück steckt im Agent, der das Update installiert: Beim Wechsel von Version 1.0.0-rc.1 oder älter gibt es ihn noch
+    nicht, erst bei den Updates danach.
 - **Server nicht erreichbar:** Der Agent hebt seine Meldungen auf (bis 1440 Stück und 32 MiB, die ältesten entfallen
   zuerst) und liefert sie nach.
 - **Abfrage schlägt fehl** (Hyper-V, SQL Server, SMART …): Nach drei verpassten Abfragen stehen die betroffenen Checks
