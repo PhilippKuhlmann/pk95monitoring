@@ -36,8 +36,11 @@ func countChecks(typ string, checks []model.CheckStatus) CheckCounts {
 		if !model.OwnCheck(typ, cs.Key) {
 			continue // counted on their own pages
 		}
-		if cs.Acked {
+		switch {
+		case cs.Acked:
 			n.Acked++
+		case cs.State == model.StateInfo:
+			n.Info++
 		}
 		switch devStateOf(cs) {
 		case model.StateOK:
@@ -221,8 +224,8 @@ func (c *Core) Overview(ctx context.Context) (Overview, error) {
 	if err != nil {
 		return Overview{}, err
 	}
-	t, offline, problems := c.dashboard(now, nil)
-	return Overview{Counts: n, Totals: t, Offline: offline, Problems: problems, Devices: rows, Alerts: alerts,
+	t, offline, problems, infos := c.dashboard(now, nil)
+	return Overview{Counts: n, Totals: t, Offline: offline, Problems: problems, Infos: infos, Devices: rows, Alerts: alerts,
 		Events: events, Recent: recent, Groups: c.Groups(), Outlook: c.outlook(nil), NotifyFailed: c.NotifyFailures()}, nil
 }
 

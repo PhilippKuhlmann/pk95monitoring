@@ -15,7 +15,7 @@ import (
 var tileShows = map[string][]string{
 	TileClock:    {"seconds", "date", "live"},
 	TileStatus:   {"online", "offline", "ok", "warn", "crit"},
-	TileProblems: {"offline", "crit", "warn", "acked"}, // acked: acknowledged ones too, at the end
+	TileProblems: {"offline", "crit", "warn", "acked"}, // warn: with the infos; acked: acknowledged ones too, at the end
 	TileOutlook:  {"backups", "storage", "expiry", "updates"},
 	TileEvents:   {"info"}, // without it only warnings and errors
 }
@@ -51,9 +51,9 @@ func (c *Core) infoTile(t Tile) (TileData, error) {
 	}
 	switch t.Kind {
 	case TileStatus, TileProblems:
-		n, offline, problems := c.dashboard(now, keep)
+		n, offline, problems, infos := c.dashboard(now, keep)
 		if t.Kind == TileProblems {
-			out.Problems = problemLines(offline, problems, shows)
+			out.Problems = problemLines(offline, problems, infos, shows)
 			out.Total = len(out.Problems)
 			out.Problems = out.Problems[:min(len(out.Problems), t.Limit)]
 			break
@@ -140,8 +140,8 @@ func (c *Core) infoTile(t Tile) (TileData, error) {
 }
 
 // problemLines are the chosen problems in the order of the overview: unreachable devices, critical,
-// warnings, then the acknowledged ones.
-func problemLines(offline, problems []DashCheck, shows func(string) bool) []DashCheck {
+// warnings with the infos after them, then the acknowledged ones.
+func problemLines(offline, problems, infos []DashCheck, shows func(string) bool) []DashCheck {
 	open, acked := []DashCheck{}, []DashCheck{}
 	add := func(p DashCheck, kind string) {
 		switch {
@@ -157,6 +157,9 @@ func problemLines(offline, problems []DashCheck, shows func(string) bool) []Dash
 	}
 	for _, p := range problems {
 		add(p, p.State) // warn or crit
+	}
+	for _, p := range infos {
+		add(p, model.StateWarn)
 	}
 	return append(open, acked...)
 }

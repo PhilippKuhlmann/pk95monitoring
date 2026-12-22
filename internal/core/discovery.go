@@ -27,8 +27,8 @@ const (
 // inventoryKey reports whether a check takes part in the inventory: not reach, not the
 // discovery check, not network checks (configured) and none of the checks with a page of
 // their own (model.SeparateCheck: updates, system log rules, the event log check of agents
-// before 0.16, backups). The device page does not list those, so a "new" one could not be
-// accepted there. Backup groups, jobs and their tasks also come and go with the backups, and
+// before 0.16, backups). They must alert from the start, and the device page does not list most
+// of them, so a "new" one could not be accepted there. Backup groups, jobs and their tasks also come and go with the backups, and
 // a new job must alert at once instead of waiting as "new" until somebody accepts it.
 func inventoryKey(k string) bool {
 	return k != "" && k != reachKey && k != partialKey && k != model.DiscoveryKey && !strings.HasPrefix(k, "net:") &&

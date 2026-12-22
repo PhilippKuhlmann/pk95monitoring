@@ -34,15 +34,10 @@ type UpdateRow struct {
 	Updated     int64    `json:"updated"` // last poll or report
 }
 
-// isUpdateCheck reports whether a check key is an update check.
-func isUpdateCheck(key string) bool {
-	return key == "updates" || strings.HasPrefix(key, "pve:updates:")
-}
-
 // updatesPending reports whether ch is an update check with updates to install. Security updates
-// warn on top of that by the threshold of updates.security.
+// warn on top of that by the threshold of updates.security, all of them with one of updates.pending.
 func updatesPending(ch model.Check) bool {
-	return isUpdateCheck(ch.Key) && slices.ContainsFunc(ch.Metrics, func(m model.Metric) bool {
+	return model.UpdateCheck(ch.Key) && slices.ContainsFunc(ch.Metrics, func(m model.Metric) bool {
 		return m.Name == "updates.pending" && m.Value > 0
 	})
 }
@@ -86,7 +81,7 @@ func (c *Core) Updates() []UpdateRow {
 			continue
 		}
 		for _, cs := range rt.st.Checks {
-			if !isUpdateCheck(cs.Key) {
+			if !model.UpdateCheck(cs.Key) {
 				continue
 			}
 			r := UpdateRow{DeviceID: id, Device: c.displayName(d), Name: cs.Name, CheckKey: cs.Key, Group: d.Group, Type: d.Type,

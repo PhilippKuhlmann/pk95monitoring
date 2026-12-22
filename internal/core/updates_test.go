@@ -101,6 +101,9 @@ func TestPendingUpdatesAreInfo(t *testing.T) {
 		t.Errorf("pending: %+v", cs)
 	}
 	quiet("pending", 0)
+	if r, _ := rowOf(e.c.Rows(), id); r.Checks.Info != 1 || r.Checks.OK != 4 || r.Checks.Warn != 0 { // disk, reach, inventory, updates
+		t.Errorf("counts %+v", r.Checks)
+	}
 	ov, err := e.c.Overview(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +135,78 @@ func TestPendingUpdatesAreInfo(t *testing.T) {
 	if _, fields, err := e.c.SaveDevice(d); err != nil || len(fields) > 0 {
 		t.Fatal(err, fields)
 	}
-	if cs := report(model.StateOK, 1, 0); cs.State != model.StateWarn {
+	if cs := report(model.StateOK, 1, 0); cs.State != model.StateWarn || e.c.Status(id).State != model.StateWarn {
 		t.Errorf("threshold: %+v", cs)
+	}
+}
+
+// Whether updates to install are an information or a warning is chosen for all devices and can
+// differ for one of them; security updates warn in either case.
+func TestPendingUpdatesWarnOrInfo(t *testing.T) {
+	e := newEnv(t, Options{})
+	a, b := e.agentDevice(t, "a", nil), e.agentDevice(t, "b", func(d *model.Device) {
+		d.Thresholds = []model.Threshold{{Metric: "updates.pending", Disabled: true}}
+	})
+	set := e.c.Settings()
+	set.Thresholds = []model.Threshold{{Metric: "updates.pending", Warn: ptr(1)}}
+	if errs, err := e.c.SaveSettings(set); err != nil || len(errs) > 0 {
+		t.Fatal(errs, err)
+	}
+	state := func(id string, security float64) string {
+		t.Helper()
+		e.clk.Add(time.Minute)
+		e.report(t, id, model.Check{Key: "updates", Name: "Updates", Group: "Updates", State: model.StateOK, Message: "Text",
+			Metrics: []model.Metric{{Name: "updates.pending", Value: 2}, {Name: "updates.security", Value: security}}})
+		return mustCheck(t, e.c.Status(id), "updates").State
+	}
+	if got := state(a, 0); got != model.StateWarn {
+		t.Errorf("warning for all: %s", got)
+	}
+	if got := state(b, 0); got != model.StateInfo {
+		t.Errorf("information for one device: %s", got)
+	}
+	if got := state(b, 1); got != model.StateWarn {
+		t.Errorf("security updates: %s", got)
+	}
+}
+
+// A status page never tells customers that a system lacks updates, neither now nor in its history.
+func TestStatusPageLeavesOutUpdates(t *testing.T) {
+	e := newEnv(t, Options{})
+	id := e.agentDevice(t, "srv", nil)
+	p, errs, err := e.c.SaveStatusPage(StatusPage{Name: "Kunde", Enabled: true,
+		Components: []StatusComponent{{Name: "Server", Mode: StatusAll, Devices: []string{id}}}})
+	if err != nil || len(errs) > 0 {
+		t.Fatal(errs, err)
+	}
+	upd := model.Check{Key: "updates", Name: "Updates", Group: "Updates", State: model.StateWarn, Message: "Neustart erforderlich"}
+	public := func(want string) PublicComponent {
+		t.Helper()
+		pub, err := e.c.PublicStatus(context.Background(), p.Token)
+		if err != nil || len(pub.Components) != 1 {
+			t.Fatalf("%v %+v", err, pub)
+		}
+		if pub.Components[0].State != want {
+			t.Errorf("state %s, want %s", pub.Components[0].State, want)
+		}
+		return pub.Components[0]
+	}
+	e.report(t, id, diskCheck(10), upd)
+	e.clk.Add(30 * time.Hour)
+	e.report(t, id, diskCheck(10), upd)
+	if st := e.c.Status(id).State; st != model.StateWarn {
+		t.Fatalf("device %s", st)
+	}
+	for _, b := range public(PubOK).History {
+		if b.State == PubWarn || b.State == PubCrit {
+			t.Errorf("history %+v", b)
+		}
+	}
+	// any other problem still shows, since it began itself
+	e.report(t, id, diskCheck(90), upd)
+	began := e.clk.Now().Unix()
+	e.clk.Add(time.Minute) // the page is cached for a moment
+	if pc := public(PubWarn); pc.Since != began {
+		t.Errorf("since %d, want %d", pc.Since, began)
 	}
 }

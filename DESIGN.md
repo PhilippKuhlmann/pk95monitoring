@@ -453,9 +453,11 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
    before 0.16, and the backup checks `pve:backup`, `pve:bak:<vmid>`, `veeam:*`, `pbs:*` – `model.BackupCheck`) have their
    own pages (Updates, Systemprotokolle, Sicherungen; alerts and mail links lead to the check page, updates and
    system log rules to their own page): they raise alerts and notifications like every check, but are left out
-   of the device state and message, the check counts (device list, overview, summary, the problem text of a
-   parent with attached agents), the inventory and the availability report. The device page and its charts do
-   not show them; their check pages stay (linked from the own pages and alerts). Exception (`model.OwnCheck`):
+   of the inventory and the availability report, and also of the device state and message, the check counts (device
+   list, overview, summary, the problem text of a parent with attached agents), the device page and its charts;
+   their check pages stay (linked from the own pages and alerts). Exceptions (`model.OwnCheck`): updates
+   (`model.UpdateCheck`) are a service of the device like any other – they colour it, count and show on its device
+   page and charts, but never on a status page (`customerState`: nothing to publish);
    the backup checks of a backup server (Veeam, PBS) are all it has – they colour it, count and show on its
    device page and charts (the inventory and the availability report still leave them out).
 5. Alerts: when an effective check state becomes warn/crit (and the device is enabled, not
@@ -893,7 +895,7 @@ Current state per service (members in maintenance or without status are left out
 Otherwise "Wartungsarbeiten" (any member in maintenance, with `until`), "Betriebsbereit" or "Keine aktuellen
 Daten". `since` = earliest start of the problem. History from the alerts in the bars of the page's range (`statusRanges`): 1h = 30 × 2 min, 24h = 48 × 30 min, 30d = 30 local days; the last bar is the running one. A unit fails during `reach` alerts of its
 member and crit alerts of its check (whole devices: crit alerts with `all` or without a reach check; checks
-that are not the device's own, `model.OwnCheck`, left out: the jobs of a backup server count); warn alerts are limitations with `all`. Of an alert only its critical time counts as critical, the rest as a warning (`alertSpans`). `outage`: all units failing at once (`intersectAll`) is a
+that are not the device's own, `model.OwnCheck`, and updates left out: the jobs of a backup server count); warn alerts are limitations with `all`. Of an alert only its critical time counts as critical, the rest as a warning (`alertSpans`). `outage`: all units failing at once (`intersectAll`) is a
 disruption, the rest of their failures a limitation – for this a unit also counts as failing before its device was created, so a
 device added later does not soften earlier outages; `all`: any failing unit is a disruption. Bars before the oldest
 member's creation are `none`. Availability = covered time without disruption. Public
@@ -1086,13 +1088,13 @@ Public:
   60 requests per minute and client, counted apart from the external API). `web/status.js` renders it and reloads every minute.
 
 Authenticated:
-- `GET /api/overview` → `{counts:{ok,warn,crit,unknown,maintenance,disabled}, totals:Totals, offline:[DashCheck], problems:[DashCheck], devices:[DeviceRow], alerts:[Alert active], events:[Event ×10], recent:[Event of the last 12 h, ≤300], groups:[string], outlook:Outlook, notify_failed:[{channel, error, since}]}`
+- `GET /api/overview` → `{counts:{ok,warn,crit,unknown,maintenance,disabled}, totals:Totals, offline:[DashCheck], problems:[DashCheck], infos:[DashCheck], devices:[DeviceRow], alerts:[Alert active], events:[Event ×10], recent:[Event of the last 12 h, ≤300], groups:[string], outlook:Outlook, notify_failed:[{channel, error, since}]}`
   (`core/dashboard.go`). `Totals` = `{devices, online, devices_offline, agents, disabled, checks, checks_ok, checks_warn, checks_crit, checks_unknown, offline, maintenance}`:
   devices as in the device list (enabled, attached agents belong to their device) = `online` + `devices_offline` +
   `maintenance` + those without data yet; `offline` also counts unreachable attached devices. Checks of all enabled
   devices without `reach` and `discovery` (quiet ones included); an offline device's checks are stale and not counted. `DashCheck` = `{device_id, device, device_type, folder?, key, name, group?, state, message, since, last_ok?, acked?}`:
   `offline` = devices whose `reach` is crit (open before acknowledged, longest outage first); `problems` = warn/crit checks in mode alert
-  (inventory included), open before acknowledged, crit before warn, newest first. Devices that are disabled or in
+  (inventory included), open before acknowledged, crit before warn, newest first; `infos` = checks with `info` in mode alert, by device. Devices that are disabled or in
   maintenance are counted but not listed; the checks of an offline device are left out (stale).
   The Übersicht page starts with two groups of status badges (`.sbadge`): devices (green "Online", red "Offline") and
   services (green "OK", yellow "Warnung", red "Kritisch"), each under its total. An offline device counts only as a
@@ -1106,13 +1108,13 @@ Authenticated:
   message failed (`internal/core/notifyhealth.go`, kept in memory per channel until a delivery, a successful test with the
   saved settings or a change of the channel); the page shows it as a red notice at the very top.
   Below, over the full width and with the same column widths: the table "Offene Probleme"
-  (always all of them, scrolling inside the table, under the headings offline, critical, warning; a refresh keeps the
+  (always all of them, scrolling inside the table, under the headings offline, critical, warning, info (`infos`; updates lead to `/updates#todo` or `#open`, the filter that lists them); a refresh keeps the
   scroll position) with "Quittieren" (via the open alert of device and
   check), and the table "Letzte 12 Stunden" (15 events, filter all / problems only; `dashEvent` splits alert titles
   "Warnung: web01 – Dienst" into the columns). Narrow screens show the lines as cards.
   Acknowledged lines do not count as warning or critical there: they are in the collapsed part "Quittiert n" with a
   green "Quittiert" pill, what it was (Offline/Kritisch/Warnung) and who acknowledged.
-- `DeviceRow` = `{id, name, type, host, group, enabled, no_alerts, maintenance_until, state, message, since, last_poll, os, platform, agent_version, checks:{ok,warn,crit,unknown}, cpu, mem, disk, parent_id?, parent_name?, attached, attached_types?}` (cpu/mem/disk: latest % or null; disk = max disk.usage; a parent without own values shows the highest of its agents; `attached` = number of attached agents, `attached_types` their device types)
+- `DeviceRow` = `{id, name, type, host, group, enabled, no_alerts, maintenance_until, state, message, since, last_poll, os, platform, agent_version, checks:{ok,warn,crit,unknown,acked?,info?}, cpu, mem, disk, parent_id?, parent_name?, attached, attached_types?}` (`ok` includes `acked` and `info`; cpu/mem/disk: latest % or null; disk = max disk.usage; a parent without own values shows the highest of its agents; `attached` = number of attached agents, `attached_types` their device types)
 - `GET /api/devices` → `{devices:[DeviceRow], groups:[string]}` (overview and list: top-level devices only, see "Attached agents")
 - `POST /api/folders/rename {from, to}` → `{devices, rules, windows, pages, boards}` (numbers of what changed) renames a
   folder with its subfolders in devices, notification rules, maintenance windows, status pages and dashboards (onto an
@@ -1163,7 +1165,7 @@ Authenticated:
   The grid has 24 columns and rows of 24 px; overlapping tiles are moved down when saved (`settleTiles`). A text has only
   `text` (≤ 4000), `size: s|m|l|xl` and `align: left|center|right`, a clock only `show: [seconds|date|live]`; neither is in
   the data. Tiles with a part of the overview (`core/infotile.go`) have `devices`, `folders` and `show` (422 without any):
-  `problems` `[offline|crit|warn|acked]` and `events` `[info]` (may be empty: only warnings and errors) also `limit` (≤ 100)
+  `problems` `[offline|crit|warn|acked]` (`warn` with the infos after the warnings) and `events` `[info]` (may be empty: only warnings and errors) also `limit` (≤ 100)
   and `size`,
   `status` `[online|offline|ok|warn|crit]`, `outlook` `[backups|storage|expiry|updates]`. Their TileData has `problems:
   [DashCheck]`, `events:[Event]` (last 12 h, only of devices, without details: sign-ins and settings are nothing for a TV),
@@ -1687,8 +1689,10 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   searchable folder/device pick list. The device page head shows the windows of the device.
 - Page `/updates` (nav "Updates"): stat tiles (security updates, reboot required, not patched for 35 days, failed
   updates) and the `GET /api/updates` table, filter "Handlungsbedarf" (not ok, reboot, security or failed; stored
-  in `pk95mon-upd-filter`) / "Alle"; rows open the check page. "Überwachung einstellen" switches Windows, Linux and
-  Proxmox nodes on or off (`settings.updates`).
+  in `pk95mon-upd-filter`) / "Offene Updates" / "Alle"; rows open the check page. "Überwachung einstellen" switches Windows, Linux and
+  Proxmox nodes on or off (`settings.updates`) and chooses whether pending updates are an information or a warning for all
+  devices; the check page has the same choice for one device ("Offene Updates"). Both are a threshold of `updates.pending`:
+  warn 1, or `disabled` for a mere information (`setPending`).
 - Page `/eventlog` (nav "Systemprotokolle", refreshes every 30 s unless an input has the focus; rules filterable by
   Windows / Linux, `pk95mon-ev-os`): stat tiles, the rules with an alert ("Auffällig"), the reported
   events (search field, "Ignorieren" opens the exception dialog prefilled with source and ID, scope the device or
@@ -1704,8 +1708,8 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   "Handlungsbedarf" (`pk95mon-bak-filter`) / "Alle", table of the other rows of `GET /api/backups` (Veeam and PBS job
   rows are in "Jobs") and the backup targets with
   their fill level and the backup servers (Veeam and PBS; add/edit open the device dialog of their type); refreshes every minute.
-  Nav "Sicherungen" after "Updates". Check pages of separate checks lead back to their page, and the nav marks that
-  page instead of "Geräte" (`navPath`).
+  Nav "Sicherungen" after "Updates". Check pages of separate checks except updates lead back to their page, and the nav
+  marks that page instead of "Geräte" (`navPath`).
 - Page `/expiry` (nav "Ablaufdaten"): stat tiles (expired, next 30 days, certificates and domains, storage running
   full) and the `GET /api/expiry` table (certificates of HTTP(S)/TLS checks and Proxmox nodes, domains, storage
   forecasts "voll in N Tagen"), soonest first. Cards and the storage table show "voll in N Tagen" under the fill level.

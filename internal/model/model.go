@@ -375,18 +375,22 @@ func (d Device) HasRule(key string) bool {
 // SeparateCheck reports whether a check has its own page instead of belonging to the device:
 // update checks ("updates", "pve:updates:<node>"), the system logs ("ev:<rule>"; "eventlog" of
 // agents before 0.16) and backups ("pve:backup", "pve:bak:<vmid>", "veeam:…", "pbs:…"). They raise
-// alerts and notifications, but neither show on the device page nor colour the device, its
-// folder or the overview, and the availability report leaves them out.
+// alerts and notifications, but the inventory and the availability report leave them out, and most
+// neither show on the device page nor colour the device, its folder or the overview (OwnCheck).
 func SeparateCheck(key string) bool {
-	return key == "updates" || key == "eventlog" || strings.HasPrefix(key, "pve:updates:") || strings.HasPrefix(key, "ev:") ||
-		BackupCheck(key)
+	return UpdateCheck(key) || key == "eventlog" || strings.HasPrefix(key, "ev:") || BackupCheck(key)
 }
 
 // OwnCheck reports whether a check belongs to a device of type typ: shown on its page, counted
-// and colouring it. Separate checks do not – except the backups of a backup server (Veeam, PBS),
-// which are all it has.
+// and colouring it. Separate checks do not – except updates, which are a service of the device like
+// any other, and the backups of a backup server (Veeam, PBS), which are all it has.
 func OwnCheck(typ, key string) bool {
-	return !SeparateCheck(key) || BackupServer(typ) && BackupCheck(key)
+	return !SeparateCheck(key) || UpdateCheck(key) || BackupServer(typ) && BackupCheck(key)
+}
+
+// UpdateCheck reports whether a check is about updates to install (page "Updates").
+func UpdateCheck(key string) bool {
+	return key == "updates" || strings.HasPrefix(key, "pve:updates:")
 }
 
 // BackupCheck reports whether a check is about backups (page "Sicherungen").

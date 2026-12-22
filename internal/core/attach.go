@@ -493,6 +493,7 @@ func (c *Core) combineChecks(d model.Device, kids []model.Device, now int64) com
 		}
 		n := countChecks(k.Type, rt.st.Checks)
 		out.checks.OK += n.OK
+		out.checks.Info += n.Info
 		out.checks.Warn += n.Warn
 		out.checks.Crit += n.Crit
 		out.checks.Unknown += n.Unknown
