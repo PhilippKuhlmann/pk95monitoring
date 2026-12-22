@@ -1165,6 +1165,22 @@ type Summary struct {
 	Counts   map[string]int  `json:"counts"` // ok, warn, crit, unknown, maintenance, disabled
 	Devices  []DeviceSummary `json:"devices"`
 	Alerts   []Alert         `json:"alerts"` // active alerts
+	// Central is what this installation does with the thresholds of the Zentrale (only in a push).
+	Central *CentralReport `json:"central,omitempty"`
+}
+
+// CentralReport tells the Zentrale which of its thresholds are in use here.
+type CentralReport struct {
+	Accept bool     `json:"accept"` // set to take them over (settings.central.thresholds)
+	Rev    string   `json:"rev"`    // CentralThresholds.Rev in use, "" = none yet
+	Local  []string `json:"local"`  // metrics of them that the global thresholds here override
+}
+
+// CentralThresholds is the part of the answer to a push that sets the thresholds of the
+// Zentrale. An empty list takes them back.
+type CentralThresholds struct {
+	Rev  string      `json:"rev"`
+	List []Threshold `json:"list"`
 }
 
 // DeviceSummary is one device in the external API.
@@ -1180,4 +1196,8 @@ type DeviceSummary struct {
 	Message     string         `json:"message"`
 	LastSeen    int64          `json:"last_seen"`
 	Checks      map[string]int `json:"checks"` // count per state
+	// Latest load in percent, missing without current values; Disk is the fullest one.
+	CPU  *float64 `json:"cpu,omitempty"`
+	Mem  *float64 `json:"mem,omitempty"`
+	Disk *float64 `json:"disk,omitempty"`
 }

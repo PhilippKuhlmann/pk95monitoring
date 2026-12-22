@@ -4100,6 +4100,8 @@ function thrText(t) {
   if (t.count > 1) parts.push(`nach ${t.count} Werten`);
   return parts.join(" · ") || "keine Grenze";
 }
+// belowGlobal are the thresholds that apply where none is set here: those of the Zentrale, then the defaults.
+const belowGlobal = (set) => [...(set.central_thresholds || []), ...(set.defaults || [])];
 function findThr(list, metric) {
   const [n] = splitMetric(metric);
   return (list || []).find((t) => t.metric === metric) || (list || []).find((t) => t.metric === n) || null;
@@ -4394,7 +4396,7 @@ async function deviceSettingsTab(box, dv, alive, reload, st = {}) {
   const evOS = dv.type === "agent" && (ag.os === "windows" || ag.os === "linux") ? ag.os : "";
   const [set, evl] = await Promise.all([GET("/api/settings"), evOS ? GET("/api/eventlog").catch(() => null) : null]);
   if (!alive()) return;
-  const global = set.thresholds || [], defs = set.defaults || [], profiles = set.threshold_profiles || [];
+  const global = set.thresholds || [], defs = belowGlobal(set), profiles = set.threshold_profiles || [];
   const evRules = ((evl && evl.rules) || []).filter((r) => ruleOS(r) === evOS), evOff = new Set(ag.event_off || []);
   let evOwn = (ag.event_rules || []).map((r) => ({ ...r }));
   const central = ((set.agent || {})[win ? "windows_services" : "linux_services"]) || [];
@@ -5020,10 +5022,10 @@ function checkCharts(series, c) {
 }
 // effThreshold returns the threshold that applies to a metric (see DESIGN.md "Evaluation"): device
 // with instance > device > profile with instance > profile > global with instance > global >
-// default; with its source. prof: the device's threshold profile (profileOf) or null.
-function effThreshold(dev, global, defs, n, inst, prof) {
+// thresholds of the Zentrale > default; with its source. prof: the device's threshold profile (profileOf) or null.
+function effThreshold(dev, settings, n, inst, prof) {
   const pick = (list) => (inst ? (list || []).find((t) => t.metric === `${n}:${inst}`) : null) || (list || []).find((t) => t.metric === n);
-  for (const [list, src] of [[dev, "Dieses Gerät"], [prof && prof.thresholds, prof ? `Profil „${prof.name}“` : ""], [global, "Alle Geräte"], [defs, "Standard"]]) { const t = pick(list); if (t) return { t, src }; }
+  for (const [list, src] of [[dev, "Dieses Gerät"], [prof && prof.thresholds, prof ? `Profil „${prof.name}“` : ""], [settings.thresholds, "Alle Geräte"], [settings.central_thresholds, "Zentrale"], [settings.defaults, "Standard"]]) { const t = pick(list); if (t) return { t, src }; }
   return null;
 }
 // profileOf returns the threshold profile of a device from the settings, or null.
@@ -5285,7 +5287,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     if (settings === undefined) return;
     const was = qs("details.exp-more", explBox);
     const open = was ? was.open : false;
-    const thr = (n, inst) => (settings ? (effThreshold(data.device.thresholds, settings.thresholds, settings.defaults, n, inst, profileOf(settings, data.device)) || {}).t || null : null);
+    const thr = (n, inst) => (settings ? (effThreshold(data.device.thresholds, settings, n, inst, profileOf(settings, data.device)) || {}).t || null : null);
     explBox.innerHTML = explainHTML(check().c, thr);
     const now = qs("details.exp-more", explBox);
     if (now && open) now.open = true;
@@ -5452,7 +5454,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
       const k = x.n + "|" + (x.i || "");
       if (seen.has(k)) continue;
       seen.add(k);
-      const e = effThreshold(data.device.thresholds, settings.thresholds, settings.defaults, x.n, x.i || "", profileOf(settings, data.device));
+      const e = effThreshold(data.device.thresholds, settings, x.n, x.i || "", profileOf(settings, data.device));
       if (e) rows.push([instLabel(x.n, x.i), e.t.disabled ? "aus" : thrText(e.t), e.src]);
     }
     thrBox.innerHTML = headH + (rows.length ? `<div class="table-wrap"><table class="ckd-thr"><thead><tr><th>Messwert</th><th>Grenze</th><th>Gilt aus</th></tr></thead><tbody>
@@ -8400,13 +8402,13 @@ async function updatePanel(box, alive) {
 PAGES["/thresholds"] = async (el, token) => {
   let [set, dl] = await Promise.all([GET("/api/settings"), GET("/api/thresholds/devices")]);
   if (token !== pageToken) return;
-  const g = set.general || {}, defs = set.defaults || [];
+  const g = set.general || {}, defs = set.defaults || [], central = set.central_thresholds || [];
   let profiles = set.threshold_profiles || [], devices = dl.devices || [];
   const open = new Set(), editors = new Map(); // open profile cards; their editors by profile ID
   const reloadDevices = async () => { devices = (await GET("/api/thresholds/devices")).devices || []; };
   const members = (p) => devices.filter((d) => d.threshold_profile === p.id);
   const devSub = (d) => [d.parent_id ? "Agent" : "", d.group].filter(Boolean).join(" · ");
-  el.innerHTML = pageHead("Schwellwerte", "Ab wann ein Wert auffällig ist und wann benachrichtigt wird. Es gilt der erste Treffer: eigene Schwellwerte des Geräts → sein Profil → alle Geräte → eingebauter Standard.") +
+  el.innerHTML = pageHead("Schwellwerte", `Ab wann ein Wert auffällig ist und wann benachrichtigt wird. Es gilt der erste Treffer: eigene Schwellwerte des Geräts → sein Profil → alle Geräte → ${central.length ? "Zentrale → " : ""}eingebauter Standard.`) +
     `<div class="panel"><div class="panel-head"><div class="panel-title">Benachrichtigung</div></div>
       <p class="panel-intro">Ein Alarm erscheint immer sofort – auf der Übersicht, unter Alarme und bei den Ereignissen. Hier legst du fest, wann daraus eine Benachrichtigung (E-Mail, Webhook, Telegram) wird.</p>
       <form class="form" data-alerting novalidate><div class="form-error" hidden></div><div class="form-grid">
@@ -8416,6 +8418,11 @@ PAGES["/thresholds"] = async (el, token) => {
     <div class="panel"><div class="panel-head"><div class="panel-title">Alle Geräte</div><div class="actions"><button class="btn gray sm" type="button" data-th-reset>${icon("restore")} Auf Standard zurücksetzen</button></div></div>
       <p class="panel-intro">Gelten für jedes Gerät, solange weder das Gerät noch sein Profil einen eigenen Wert hat. Ohne Eintrag gelten die eingebauten Standardwerte (unten). „Unterhalb“: schlecht, wenn der Wert kleiner ist. „Anzahl“: so viele Werte in Folge, bevor der Zustand wechselt.</p>
       <div data-th></div>
+      ${central.length ? `<details class="howto mt" open><summary>Von der Zentrale (${central.length})</summary>
+        <p class="muted small">Gelten, solange hier nichts anderes steht. Geändert werden sie in der Zentrale; abschalten kannst du sie unter <a href="/settings#api" data-go>Einstellungen → Schnittstellen</a>.</p>
+        <div class="table-wrap"><table class="resp"><thead><tr><th>Messwert</th><th>Grenzen</th></tr></thead><tbody>
+          ${central.map((t) => { const [n, i] = splitMetric(t.metric); return `<tr><td data-l="Messwert">${esc(metricLabel(n))}${i ? " " + esc(i) : ""} <span class="muted mono small">${esc(t.metric)}</span></td><td data-l="Grenzen" class="small">${t.disabled ? "aus" : esc(thrText(t))}</td></tr>`; }).join("")}
+        </tbody></table></div></details>` : ""}
       <details class="howto mt"><summary>Eingebaute Standardwerte</summary>
         <div class="table-wrap"><table class="resp"><thead><tr><th>Messwert</th><th>Grenzen</th></tr></thead><tbody>
           ${defs.map((t) => `<tr><td data-l="Messwert">${esc(metricLabel(splitMetric(t.metric)[0]))} <span class="muted mono small">${esc(t.metric)}</span></td><td data-l="Grenzen" class="small">${esc(thrText(t))}</td></tr>`).join("")}
@@ -8426,7 +8433,8 @@ PAGES["/thresholds"] = async (el, token) => {
     await PUT("/api/settings", { general: { notify_delay_min: v.notify_delay_min, renotify_hours: v.renotify_hours } });
     toast("Gespeichert.");
   }, "general");
-  const thr = thresholdEditor(qs("[data-th]", el), set.thresholds || [], (m) => findThr(defs, m), "Standard", {
+  const thr = thresholdEditor(qs("[data-th]", el), set.thresholds || [], (m) => findThr(central, m) || findThr(defs, m), central.length ? "Sonst gilt" : "Standard", {
+    ...(central.length ? { empty: "Keine eigenen Schwellwerte – es gelten die der Zentrale und die Standardwerte." } : {}),
     save: async (list) => { const r = await PUT("/api/settings", { thresholds: list }); set.thresholds = r.thresholds || []; return set.thresholds; },
   });
   qs("[data-th-reset]", el).onclick = async (e) => {
@@ -8511,7 +8519,7 @@ PAGES["/thresholds"] = async (el, token) => {
       const p = profiles.find((x) => x.id === det.dataset.pid);
       const init = () => {
         if (editors.has(p.id)) return;
-        const ed = thresholdEditor(qs("[data-th]", det), p.thresholds, (m) => findThr(set.thresholds, m) || findThr(defs, m), "Sonst gilt", {
+        const ed = thresholdEditor(qs("[data-th]", det), p.thresholds, (m) => findThr(set.thresholds, m) || findThr(central, m) || findThr(defs, m), "Sonst gilt", {
           profile: p.id, empty: "Noch keine Schwellwerte – es gelten die Werte für alle Geräte.",
           save: async (list) => {
             const cur = profiles.find((x) => x.id === p.id);
@@ -8866,6 +8874,7 @@ PAGES["/settings"] = async (el, token) => {
           ${field({ name: "url", label: "URL der Zentrale", value: cen.url, mono: true, wide: true, placeholder: "https://zentrale.example.org/api/push" })}
           ${field({ name: "token", label: "Token", type: "password", mono: true, placeholder: cen.has_token ? "unverändert (gleiche Adresse)" : "", hint: "Wird als Bearer-Token mitgeschickt." })}
           ${field({ name: "interval", label: "Alle (Minuten)", type: "number", min: 1, value: cen.interval || 5 })}
+          ${field({ name: "thresholds", label: "Schwellwerte der Zentrale übernehmen", type: "checkbox", value: cen.thresholds, wide: true, hint: "PK95 Zentrale kann Schwellwerte für alle Kunden vorgeben. Was hier im Monitoring eingestellt ist, geht immer vor." })}
         </div><div><button class="btn" type="submit">Speichern</button></div></form></div>
       <div class="panel"><div class="panel-head"><div class="panel-title">Lebenszeichen</div></div>
         <p class="panel-intro">Optional: Ruft regelmäßig eine Adresse außerhalb auf, z. B. bei PK95 Uptime, Uptime Kuma oder healthchecks.io. Fällt das Monitoring selbst aus, bleiben die Aufrufe aus, und der andere Dienst schlägt Alarm.</p>
@@ -8996,7 +9005,7 @@ PAGES["/settings"] = async (el, token) => {
 
   // Zentrale
   formSubmit(qs("[data-central]", el), async (v) => {
-    await PUT("/api/settings", { central: { enabled: v.enabled, url: v.url.trim(), token: v.token, interval: v.interval || 5 } });
+    await PUT("/api/settings", { central: { enabled: v.enabled, url: v.url.trim(), token: v.token, interval: v.interval || 5, thresholds: v.thresholds } });
     qs('[name="token"]', el).value = "";
     toast("Gespeichert.");
   }, "central");

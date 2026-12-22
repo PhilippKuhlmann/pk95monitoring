@@ -419,7 +419,7 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
 2. For each metric the matching threshold is chosen: device threshold with instance > device
    threshold by name > threshold profile of the device (`Device.ThresholdProfile`, settings
    `threshold_profiles`) with instance > profile by name > global (settings) with instance > global by name >
-   `model.DefaultThresholds()` (`Settings.SharedThresholds`, `findThreshold`).
+   thresholds of the central instance (`settings.central.thresholds`) > `model.DefaultThresholds()` (`Settings.SharedThresholds`, `findThreshold`).
    `Disabled` switches it off. `Below` inverts the comparison (value ≤ warn → warn).
    Proxmox health defaults: `cpu.iowait` 10/25 % (5×), `disk.temp` 60/70 °C (2×), `disk.wearout` 90/98 %,
    `disk.spare` below 20/10 %, `disk.pending` 1/10, `disk.reallocated`, `disk.uncorrectable`, `disk.media_errors`
@@ -1335,6 +1335,10 @@ Rate limit 60 requests per minute and client (429 with `Retry-After: 60`); 401 w
 
 Central push (settings.central): every `interval` minutes `POST <url>` with Summary JSON and
 `Authorization: Bearer <token>`; failures become a warning event (once, not every time; without the URL, whose query may hold a secret).
+The body also has `central: {accept, rev, local}` (`model.CentralReport`). A 2xx answer may hold
+`thresholds: {rev, list}` (`core/central.go` `takeCentral`): validated, stored under the setting key
+`central_thresholds` with the address, used by `Settings.SharedThresholds` only while the push is enabled, the option
+is on and the address has the same origin. A changed list triggers the next push at once, which reports the new `rev`.
 
 ## Agent
 

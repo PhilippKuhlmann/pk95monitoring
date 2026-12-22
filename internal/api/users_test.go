@@ -139,7 +139,7 @@ func TestViewerReads(t *testing.T) {
 	}
 	var set map[string]any
 	json.Unmarshal(e.as(sess, "GET", "/api/settings", "").Body.Bytes(), &set)
-	if len(set) != 4 || set["defaults"] == nil || set["updates"] == nil {
+	if len(set) != 5 || set["defaults"] == nil || set["updates"] == nil || set["central_thresholds"] == nil {
 		t.Errorf("settings for a viewer: %v", set)
 	}
 	if w := e.as(sess, "GET", "/api/session", ""); !strings.Contains(w.Body.String(), `"role":"viewer"`) {

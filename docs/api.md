@@ -32,7 +32,8 @@ curl -fsS -k -H "Authorization: Bearer pk95_…" https://monitor.example.de:8443
     {
       "id": "k3x9q2", "name": "srv-dc01", "type": "agent", "group": "Server", "host": "10.0.0.10",
       "enabled": true, "maintenance": false, "state": "warn", "message": "Festplatte C: 91 % ≥ 85 %",
-      "last_seen": 1762887590, "checks": { "ok": 14, "warn": 1, "crit": 0, "unknown": 0 }
+      "last_seen": 1762887590, "checks": { "ok": 14, "warn": 1, "crit": 0, "unknown": 0 },
+      "cpu": 12.5, "mem": 64.1, "disk": 91
     }
   ],
   "alerts": [
@@ -45,10 +46,19 @@ curl -fsS -k -H "Authorization: Bearer pk95_…" https://monitor.example.de:8443
 }
 ```
 
-Zeiten sind Unix-Sekunden. `severity` und `message` eines Alarms sind sein aktueller Stand, bei einem beendeten der
+Zeiten sind Unix-Sekunden. `cpu`, `mem` und `disk` (vollste Festplatte) sind Prozent und fehlen ohne aktuelle Werte. `severity` und `message` eines Alarms sind sein aktueller Stand, bei einem beendeten der
 letzte. War er kritisch, stehen in `crit_from`, `crit_to` (fehlt, solange oder falls er bis zum Ende kritisch war) und
 `crit_message` Zeitraum und Meldung dazu.
 
 **Push zur Zentrale** (Einstellungen → Zentrale), wenn die Zentrale den Container nicht
 erreicht: alle N Minuten (Standard 5) geht dieselbe Zusammenfassung per `POST` an die eingetragene URL, mit
 `Authorization: Bearer <Token>`. Schlägt das fehl, steht einmalig eine Warnung unter Ereignisse.
+
+**Schwellwerte der Zentrale:** PK95 Zentrale kann in der Antwort auf den Push Schwellwerte mitgeben, die für alle Kunden
+gelten sollen. Sie greifen nur dort, wo hier nichts eingestellt ist: Gerät → Profil → alle Geräte → **Zentrale** →
+eingebauter Standard. Zu sehen sind sie unter **Schwellwerte**, abschalten lassen sie sich mit „Schwellwerte der Zentrale
+übernehmen“ (Einstellungen → Schnittstellen, Standard: an). Der Push meldet unter `central` zurück, welcher Stand gilt.
+
+```json
+{ "ok": true, "thresholds": { "rev": "3f9a1c20b7de", "list": [ { "metric": "disk.usage", "warn": 80, "crit": 92 } ] } }
+```
