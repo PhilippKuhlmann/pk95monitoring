@@ -274,6 +274,39 @@ func (n *numStr) UnmarshalJSON(b []byte) error {
 	return nil // unknown formats are left out
 }
 
+// diskHealth is the health of a disk in Protect: true or false, in newer versions a word. An unknown
+// word stays as it is (diskState): one field must not cost every check of Protect.
+type diskHealth string
+
+func (h *diskHealth) UnmarshalJSON(b []byte) error {
+	var v any
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	switch v := v.(type) {
+	case bool:
+		*h = diskHealth(strconv.FormatBool(v))
+	case string:
+		*h = diskHealth(strings.TrimSpace(v))
+	}
+	return nil
+}
+
+// diskState judges the health of a disk. A word that is not known raises no alarm, but is shown.
+func diskState(h diskHealth) (state, text string) {
+	switch strings.ToLower(string(h)) {
+	case "true", "good", "healthy", "ok", "normal", "optimal":
+		return model.StateOK, "In Ordnung"
+	case "false", "bad", "unhealthy", "failed", "faulty", "critical":
+		return model.StateCrit, "Fehlerhaft – Festplatte tauschen"
+	case "warning", "at risk", "atrisk", "degraded":
+		return model.StateWarn, "Auffällig (laut Protect „" + httpx.Clip(string(h)) + "“)"
+	case "":
+		return model.StateUnknown, "Zustand unbekannt"
+	}
+	return model.StateUnknown, "Zustand unbekannt (laut Protect „" + httpx.Clip(string(h)) + "“)"
+}
+
 type site struct {
 	Name string `json:"name"`
 	Desc string `json:"desc"`
@@ -352,7 +385,7 @@ type camera struct {
 	IsConnected       bool   `json:"isConnected"`
 	IsRecording       bool   `json:"isRecording"`
 	IsAdopted         bool   `json:"isAdopted"`
-	LastSeen          int64  `json:"lastSeen"` // ms
+	LastSeen          numStr `json:"lastSeen"` // ms
 	FirmwareVersion   string `json:"firmwareVersion"`
 	Host              string `json:"host"`
 	RecordingSettings struct {
@@ -361,9 +394,9 @@ type camera struct {
 }
 
 type storageDevice struct {
-	Model   string  `json:"model"`
-	Size    float64 `json:"size"`
-	Healthy *bool   `json:"healthy"`
+	Model   string     `json:"model"`
+	Size    numStr     `json:"size"`
+	Healthy diskHealth `json:"healthy"`
 }
 
 type hardDrive struct {
@@ -383,11 +416,11 @@ type bootstrap struct {
 		} `json:"storageInfo"`
 		SystemInfo struct {
 			CPU struct {
-				Temperature *float64 `json:"temperature"`
+				Temperature numStr `json:"temperature"`
 			} `json:"cpu"`
 			Storage struct {
-				Size        float64         `json:"size"`
-				Used        float64         `json:"used"`
+				Size        numStr          `json:"size"`
+				Used        numStr          `json:"used"`
 				IsRecycling bool            `json:"isRecycling"`
 				Devices     []storageDevice `json:"devices"`
 			} `json:"storage"`
@@ -789,9 +822,9 @@ func protectChecks(bs bootstrap) []model.Check {
 		parts = append(parts, "Aufzeichnung für alle Kameras ausgeschaltet")
 	}
 	if st.Size > 0 {
-		pct := st.Used / st.Size * 100
+		pct := float64(st.Used/st.Size) * 100
 		ch.Metrics = append(ch.Metrics, model.Metric{Name: "unifi.storage_usage", Value: math.Round(pct*10) / 10, Unit: "%"})
-		parts = append(parts, fmt.Sprintf("Speicher %.0f %% von %s", pct, fmtBytes(st.Size)))
+		parts = append(parts, fmt.Sprintf("Speicher %.0f %% von %s", pct, fmtBytes(float64(st.Size))))
 		if st.IsRecycling {
 			ch.Facts["Speicher"] = "voll – älteste Aufnahmen werden überschrieben (normal)"
 		}
@@ -799,18 +832,19 @@ func protectChecks(bs bootstrap) []model.Check {
 		ch.State = model.StateCrit
 		parts = append(parts, "Kein Aufnahmespeicher")
 	}
-	if t := nvr.SystemInfo.CPU.Temperature; t != nil {
-		ch.Metrics = append(ch.Metrics, model.Metric{Name: "temp", Value: *t, Unit: "°C"})
+	if t := nvr.SystemInfo.CPU.Temperature; t != 0 {
+		ch.Metrics = append(ch.Metrics, model.Metric{Name: "temp", Value: float64(t), Unit: "°C"})
 	}
 	ch.Message = strings.Join(parts, " · ")
 	out = append(out, ch)
 
 	// disks: the storage devices with their health, details from storageInfo
 	for i, dev := range st.Devices {
+		state, word := diskState(dev.Healthy)
 		dc := model.Check{Key: fmt.Sprintf("unifi:disk:%d", i+1), Name: fmt.Sprintf("Festplatte %d", i+1), Group: groupProtect,
-			State: model.StateOK, Facts: map[string]string{"Modell": dev.Model}}
+			State: state, Facts: map[string]string{"Modell": dev.Model}}
 		if dev.Size > 0 {
-			dc.Facts["Größe"] = fmtBytes(dev.Size)
+			dc.Facts["Größe"] = fmtBytes(float64(dev.Size))
 		}
 		if i < len(nvr.StorageInfo.HardDrives) {
 			hd := nvr.StorageInfo.HardDrives[i]
@@ -820,13 +854,6 @@ func protectChecks(bs bootstrap) []model.Check {
 			if hd.Health != "" {
 				dc.Facts["Zustand laut Protect"] = hd.Health
 			}
-		}
-		word := "In Ordnung"
-		switch {
-		case dev.Healthy == nil:
-			dc.State, word = model.StateUnknown, "Zustand unbekannt"
-		case !*dev.Healthy:
-			dc.State, word = model.StateCrit, "Fehlerhaft – Festplatte tauschen"
 		}
 		dc.Message = strings.Join(slices.DeleteFunc([]string{word, dev.Model}, func(x string) bool { return x == "" }), " · ")
 		out = append(out, dc)
@@ -863,7 +890,7 @@ func protectChecks(bs bootstrap) []model.Check {
 		case cm.State == "DISCONNECTED":
 			cc.State = model.StateCrit
 			if cm.LastSeen > 0 {
-				parts[0] += " seit " + time.UnixMilli(cm.LastSeen).Local().Format("02.01. 15:04")
+				parts[0] += " seit " + time.UnixMilli(int64(cm.LastSeen)).Local().Format("02.01. 15:04")
 			}
 		case cm.State == "UPDATING" || cm.State == "PROVISIONING" || cm.State == "CONNECTING":
 		default:

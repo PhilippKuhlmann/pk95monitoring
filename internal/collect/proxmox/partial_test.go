@@ -204,9 +204,18 @@ func TestGuestBackupStorageFailure(t *testing.T) {
 	check("never read")
 	srv.SetHook(nil)
 	want(t, collect(t, c, d), "pve:bak:100", model.StateOK, "", "") // not cached
-	srv.Advance(guestBackupTTL + time.Second)
 	srv.SetHook(broken)
+	srv.Advance(guestBackupTTL + time.Second)
+	checks, _ := c.Collect(context.Background(), d)
+	for _, ch := range checks { // still fresh: a newer one changes nothing
+		if ch.Key == "pve:bak:100" && ch.State != model.StateOK {
+			t.Errorf("fresh: %+v", ch)
+		}
+	}
+	srv.Advance(48 * time.Hour)
 	check("read before")
+	srv.SetHook(nil)
+	collect(t, c, d)
 
 	// The list of guests without a job: the last one stays, an unknown one is no "in order".
 	srv.Advance(guestBackupTTL + time.Second)
@@ -220,6 +229,45 @@ func TestGuestBackupStorageFailure(t *testing.T) {
 	for _, ch := range checks {
 		if strings.HasPrefix(ch.Key, "pve:bak:") && ch.State != model.StateUnknown {
 			t.Errorf("unknown job list: %+v", ch)
+		}
+	}
+}
+
+// A storage that is switched off has a check of its own: no second alert, and guests with a fresh
+// backup on another storage stay in order.
+func TestGuestBackupStorageDown(t *testing.T) {
+	srv, c, d := setup(t)
+	srv.SetStorageDown("backup", true)
+	vol := func(vmid string, age time.Duration, verify string) string {
+		return `{"volid":"local:backup/` + vmid + `","vmid":` + vmid + `,"ctime":` + strconv.FormatInt(srv.Now().Add(-age).Unix(), 10) +
+			`,"verification":{"state":"` + verify + `"}}`
+	}
+	list := `{"data":[` + vol("100", 10*time.Hour, "ok") + `,` + vol("104", 72*time.Hour, "ok") + `,` + vol("200", 10*time.Hour, "failed") + `]}`
+	srv.SetHook(func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.Contains(r.URL.Path, "/pve1/storage/local/content") {
+			return false
+		}
+		_, _ = w.Write([]byte(list))
+		return true
+	})
+	checks, err := c.Collect(context.Background(), d)
+	m := map[string]model.Check{}
+	for _, ch := range checks {
+		m[ch.Key] = ch
+	}
+	want(t, m, "pve:storage:pve1:backup", model.StateCrit, "", "")
+	if ch := want(t, m, "pve:bak:100", model.StateOK, "", ""); !strings.HasSuffix(ch.Message, "auf local") {
+		t.Errorf("fresh backup elsewhere: %+v", ch)
+	}
+	want(t, m, "pve:bak:104", model.StateUnknown, "", "") // the newer one may be on the other storage
+	want(t, m, "pve:bak:200", model.StateUnknown, "", "") // so may a verified one
+	areas, _ := model.FailedPart(err)
+	if len(areas) == 0 {
+		t.Fatal("no unread areas")
+	}
+	for _, a := range areas {
+		if !a.Known || a.Prefix == "pve:bak:100" {
+			t.Errorf("area %+v", a)
 		}
 	}
 }

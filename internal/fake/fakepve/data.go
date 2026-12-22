@@ -47,6 +47,7 @@ type storage struct {
 	shared                   bool
 	total, pct               float64
 	fixed                    bool // set by SetStorageUsage: no wobble
+	down                     bool // SetStorageDown
 	phase                    float64
 }
 

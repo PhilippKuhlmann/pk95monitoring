@@ -19,6 +19,10 @@ import (
 
 const guestBackupTTL = 15 * time.Minute
 
+// freshBackup is the age (hours) up to which a known backup counts although another storage cannot
+// be read: a backup there could only be newer. It is the default warning threshold of backup.age.
+const freshBackup = 30
+
 // backupVol is a backup volume of a storage (/nodes/{node}/storage/{storage}/content).
 type backupVol struct {
 	Volid        string `json:"volid"`
@@ -59,6 +63,7 @@ type storeBackups struct {
 	at     time.Time             // zero: never read
 	denied bool                  // no permission (cached as well)
 	err    error                 // the last try failed; last is from before
+	down   bool                  // with err: the check of the storage or its node reports the cause
 }
 
 type guestBackups struct {
@@ -102,13 +107,14 @@ func (c *Collector) guestBackupsFor(ctx context.Context, cl *client, devID strin
 		if !ok {
 			keys = append(keys, key)
 		}
-		if !ok || !inv.online[src.node] {
+		// a node that reaches the storage is better than one that is only online
+		if !ok || !storageUp(inv, src.node, src.storage) && (storageUp(inv, s.Node, s.Storage) || !inv.online[src.node]) {
 			sources[key] = source{storage: s.Storage, node: s.Node, shared: s.Shared == 1}
 		}
 	}
 	for _, key := range keys {
 		sb, src := cached[key], sources[key]
-		sb.key, sb.err = key, nil
+		sb.key, sb.err, sb.down = key, nil, !storageUp(inv, src.node, src.storage)
 		if !src.shared {
 			sb.node = src.node
 		}
@@ -164,20 +170,23 @@ func newestBackups(vols []backupVol, storage string) map[string]lastBackup {
 // newest returns the newest known backup of a guest on node. The error tells that a storage
 // that cannot be read now may hold a newer one: it did before, or it was never read (one that
 // is not shared only matters to the guests of its node). Judging the guest by the other
-// storages would raise a false alarm.
-func (gb guestBackups) newest(id, node string) (lb lastBackup, ok bool, err error) {
+// storages would raise a false alarm, unless their backup is fresh. known: every such storage
+// has a check that reports the cause.
+func (gb guestBackups) newest(id, node string) (lb lastBackup, ok, known bool, err error) {
+	known = true
 	for _, s := range gb.stores {
 		cur, has := s.last[id]
 		if has && (!ok || cur.at > lb.at) {
-			lb, ok, err = cur, true, s.err
+			lb, ok, known, err = cur, true, s.down, s.err
 		}
 	}
 	for _, s := range gb.stores {
 		if s.err != nil && s.at.IsZero() && (s.node == "" || s.node == node) {
+			known = s.down && (err == nil || known)
 			err = s.err
 		}
 	}
-	return lb, ok, err
+	return lb, ok, known, err
 }
 
 // guestBackupChecks builds one check per guest (templates and ignored guests left out). Guests
@@ -202,12 +211,20 @@ func guestBackupChecks(inv inventory, gb guestBackups, ignore []string, now time
 		ch := model.Check{Key: "pve:bak:" + id, Name: strings.TrimSpace("Sicherung " + label + " " + id + " " + g.Name), Group: "Sicherungen",
 			State: model.StateOK, Facts: map[string]string{"Knoten": g.Node}}
 		noJob := gb.notInJob[id]
-		lb, ok, err := gb.newest(id, g.Node)
+		lb, ok, known, err := gb.newest(id, g.Node)
+		age := max(0, now.Sub(time.Unix(int64(lb.at), 0)).Hours())
+		if ok && age <= freshBackup && lb.verify != "failed" {
+			err = nil
+		}
 		if err == nil && gb.jobErr != nil && gb.jobAt.IsZero() {
-			err = gb.jobErr
+			err, known = gb.jobErr, false
 		}
 		if err != nil {
-			part.Add(err, ch.Key)
+			if known {
+				part.AddKnown(err, ch.Key)
+			} else {
+				part.Add(err, ch.Key)
+			}
 			// Unknown as well: there may be no earlier check.
 			ch.State, ch.Message = model.StateUnknown, "Sicherungen nicht lesbar: "+err.Error()
 			out = append(out, ch)
@@ -215,7 +232,6 @@ func guestBackupChecks(inv inventory, gb guestBackups, ignore []string, now time
 		}
 		switch {
 		case ok:
-			age := max(0, now.Sub(time.Unix(int64(lb.at), 0)).Hours())
 			ch.Metrics = []model.Metric{{Name: "backup.age", Instance: kind + "/" + id, Value: round2(age), Unit: "h"},
 				{Name: "backup.size", Instance: kind + "/" + id, Value: lb.size, Unit: "B"}}
 			ch.Facts["Letzte Sicherung"] = fmtTime(lb.at)
