@@ -91,8 +91,8 @@ func (s *Server) getDevice(w http.ResponseWriter, r *http.Request) {
 	for _, ck := range st.Checks {
 		critical[ck.Key] = d.DefaultCritical(ck.Key)
 	}
-	out := map[string]any{"device": view(d), "status": st, "alerts": alertList(alerts),
-		"windows": s.C.DeviceWindows(id), "critical_default": critical}
+	out := map[string]any{"device": view(d), "status": st, "alerts": alertList(s.C.ExplainAlerts(alerts)),
+		"windows": s.C.DeviceWindows(id), "critical_default": critical, "depends": s.C.Depends(id)}
 	if d.Type != model.TypeAgent {
 		list := []attachedOut{}
 		for _, a := range kids {
@@ -617,7 +617,7 @@ func (s *Server) alerts(w http.ResponseWriter, r *http.Request) {
 			fail(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, pageJSON("alerts", alertList(list), p, s.C.Settings().General.RetentionAlertDays))
+		writeJSON(w, http.StatusOK, pageJSON("alerts", alertList(s.C.ExplainAlerts(list)), p, s.C.Settings().General.RetentionAlertDays))
 		return
 	}
 	list, err := s.C.St.Alerts(r.Context(), aq)
@@ -629,7 +629,7 @@ func (s *Server) alerts(w http.ResponseWriter, r *http.Request) {
 	if more {
 		list = list[:limit]
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"alerts": alertList(list), "more": more})
+	writeJSON(w, http.StatusOK, map[string]any{"alerts": alertList(s.C.ExplainAlerts(list)), "more": more})
 }
 
 func (s *Server) ackAlert(w http.ResponseWriter, r *http.Request) {
@@ -719,6 +719,30 @@ func (s *Server) setGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n, errs, err := s.C.SetGroup(req.IDs, req.Group)
+	if fieldErrs(w, errs) {
+		return
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"changed": n})
+}
+
+// setDepends sets the device others depend on: {ids: [...], depends_on: "<id>" or ""}.
+func (s *Server) setDepends(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs       []string `json:"ids"`
+		DependsOn string   `json:"depends_on"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if len(req.IDs) > 10000 {
+		writeErr(w, http.StatusBadRequest, "Zu viele Geräte auf einmal.")
+		return
+	}
+	n, errs, err := s.C.SetDepends(req.IDs, req.DependsOn)
 	if fieldErrs(w, errs) {
 		return
 	}

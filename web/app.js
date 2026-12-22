@@ -960,7 +960,11 @@ function loginPage() {
       ${state.demo ? `<p class="demo-login" data-demo-login>Demo-Modus: Benutzer <b>${esc(state.demo.username)}</b>, Passwort <b>${esc(state.demo.password)}</b></p>` : ""}
       ${field({ name: "username", label: "Benutzername", autocomplete: "username" })}
       ${field({ name: "password", label: "Passwort", type: "password", autocomplete: "current-password" })}
-      <button class="btn block" type="submit">Anmelden</button>${passkeyLogin()}</form>`, "Überwachung für Proxmox VE, Linux- und Windows-Server, SNMP-Geräte und Netzwerkdienste.");
+      <button class="btn block" type="submit">Anmelden</button>${passkeyLogin()}
+      ${state.demo ? "" : `<details class="forgot"><summary>Passwort vergessen?</summary>
+        <p>Ein Administrator setzt dir unter <b>Einstellungen → Benutzer</b> ein neues.</p>
+        <p>Kommt kein Administrator mehr hinein, hilft dieser Befehl auf dem Docker-Host. Er zeigt ein neues Passwort an:</p>
+        <code class="mono">docker exec &lt;Container&gt; pk95monitoring reset-password &lt;Benutzername&gt;</code></details>`}</form>`, "Überwachung für Proxmox VE, Linux- und Windows-Server, SNMP-Geräte und Netzwerkdienste.");
   qs("[data-theme-icon]").onclick = setTheme;
   const form = qs("form");
   qs("input", form).focus();
@@ -1024,7 +1028,8 @@ function setupPage() {
       ${field({ name: "code", label: "Einrichtungscode", placeholder: "ABCD-EFGH", mono: true })}
       ${field({ name: "username", label: "Benutzername für dich", value: "admin", autocomplete: "username" })}
       ${field({ name: "password", label: "Passwort", type: "password", hint: "Mindestens 10 Zeichen.", autocomplete: "new-password" })}
-      <button class="btn block" type="submit">Konto anlegen und starten</button></form>`, "Danach fügst du Proxmox VE, SNMP-Geräte und Netzwerk-Checks hinzu und installierst den Agent auf deinen Servern.");
+      <button class="btn block" type="submit">Konto anlegen und starten</button>
+      <div class="sheet-or"><span>oder</span></div><button class="btn gray block" type="button" data-restore>${icon("refresh")} Sicherung wiederherstellen</button></form>`, "Danach fügst du Proxmox VE, SNMP-Geräte und Netzwerk-Checks hinzu und installierst den Agent auf deinen Servern.");
   qs("[data-theme-icon]").onclick = setTheme;
   const form = qs("form");
   qs("input", form).focus();
@@ -1033,6 +1038,29 @@ function setupPage() {
     const v = formValues(form);
     try { const r = await POST("/api/setup", v); state.setup = false; history.replaceState({}, "", "/"); signedIn(r, v.username); }
     catch (err) { showErrors(form, err); }
+  };
+  qs("[data-restore]", form).onclick = () => setupRestore(formValues(form).code);
+}
+
+// setupRestore puts a backup into a new installation, with its accounts and its certificate.
+function setupRestore(code) {
+  app.innerHTML = sheet("Sicherung wiederherstellen", `<form novalidate>
+      <p class="muted" style="font-size:14px">Spielt eine Sicherung samt Benutzern und Zertifikat in diese neue Installation ein. Danach meldest du dich mit deinem bisherigen Konto an.</p>
+      <div class="form-error" hidden></div>
+      ${field({ name: "code", label: "Einrichtungscode", placeholder: "ABCD-EFGH", mono: true, value: code })}
+      ${field({ name: "file", label: "Sicherungsdatei", type: "file" })}
+      ${field({ name: "file_password", label: "Passwort der Datei", type: "password", hint: "Leer lassen, wenn die Datei direkt aus dem Ordner backups stammt." })}
+      <button class="btn block" type="submit">Wiederherstellen</button>
+      <button class="btn gray block" type="button" data-back>Zurück</button></form>`);
+  qs("[data-theme-icon]").onclick = setTheme;
+  const form = qs("form");
+  qs("[data-back]", form).onclick = () => setupPage();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = qs('button[type="submit"]', form), v = formValues(form);
+    btn.disabled = true;
+    try { await restoreCall(() => uploadForm("/api/setup/restore", { code: v.code, file_password: v.file_password }, qs('[name="file"]', form).files[0])); }
+    catch (err) { btn.disabled = false; showErrors(form, err); }
   };
 }
 
@@ -1419,6 +1447,7 @@ PAGES["/devices"] = async (el, token) => {
       </tbody></table></div></div><p class="muted small" style="margin:0 12px">${list.length} von ${all.length} Geräten</p>
       <div class="sv-bulk" data-dbulk hidden><span class="sv-bulk-n" data-dbulk-n></span>
         <button class="btn sm" type="button" data-move>${icon("folder")} In Ordner verschieben …</button>
+        <button class="btn gray sm" type="button" data-depend>${icon("link")} Abhängigkeit setzen …</button>
         <button class="btn ghost sm" type="button" data-sel-clear>Auswahl aufheben</button></div>` :
       (all.length ? empty("Nichts gefunden", "Kein Gerät passt zu den Filtern.", `<button class="btn gray" type="button" data-reset>Filter zurücksetzen</button>`, "search") :
         empty("Noch keine Geräte", "Proxmox VE, SNMP-Geräte und Netzwerk-Checks fügst du hier hinzu, Linux- und Windows-Server mit dem Agent.", `<div class="flex" style="justify-content:center"><button class="btn need-admin" type="button" data-add2>${icon("plus")} Gerät hinzufügen</button><a class="btn gray" href="/agents" data-go>Agent installieren</a></div>`, "server"));
@@ -1479,6 +1508,22 @@ PAGES["/devices"] = async (el, token) => {
     if (allBox) allBox.onchange = () => { list.forEach((d) => (allBox.checked ? sel.add(d.id) : sel.delete(d.id))); syncDSel(); };
     const clear = qs("[data-sel-clear]", box);
     if (clear) clear.onclick = () => { sel.clear(); syncDSel(); };
+    const depend = qs("[data-depend]", box);
+    if (depend) depend.onclick = () => {
+      const ids = [...sel];
+      formDialog({
+        title: `Abhängigkeit für ${plural(ids.length, "Gerät", "Geräte")}`, ic: "link", cls: "", button: "Speichern",
+        text: "Wähle das Gerät, über das die ausgewählten erreicht werden, z. B. den Switch, die Firewall oder den Host. Ist es ausgefallen, meldet sich nur dieses eine Gerät.",
+        fields: [{ name: "depends_on", label: "Hängt ab von", type: "select", options: [["", "Keinem Gerät"]], wide: true }],
+        onMount: (dlg) => fillDepends(qs('[name="depends_on"]', dlg), ids),
+        submit: async (v) => {
+          const r = await POST("/api/devices/depends", { ids, depends_on: v.depends_on });
+          sel.clear();
+          toast(`Bei ${plural(r.changed || 0, "Gerät", "Geräten")} geändert.`);
+          await load();
+        },
+      });
+    };
     const move = qs("[data-move]", box);
     if (move) move.onclick = () => {
       const ids = [...sel], groups = data.groups || [];
@@ -1622,7 +1667,7 @@ function netChecksEditor(box, checks, hostValue) {
       tb.onclick = () => run(tb, async () => {
         sync();
         const out = qs(`.nc-row[data-i="${i}"] [data-nc-out]`, box);
-        out.innerHTML = `<span class="spinner"></span> prüft …`;
+        out.innerHTML = ""; // the button shows that it runs
         try {
           const r = await POST("/api/test/netcheck", { host: hostValue(), check: list[i] });
           out.innerHTML = `${statePill(r.state || "unknown")}<span>${esc(r.msg || "")}</span>${(r.metrics || []).map((m) => `<span class="mchip"><span class="muted">${esc(metricLabel(m.n))}</span> ${esc(fmtVal(m.v, mUnit(m)))}</span>`).join("")}`;
@@ -1698,6 +1743,16 @@ proxmox-backup-manager acl update / Audit --auth-id pk95mon@pbs
 proxmox-backup-manager acl update / Audit --auth-id 'pk95mon@pbs!monitoring'`;
 
 // deviceForm adds (dev = null; pre prefills fields, e.g. from the network scan) or edits a device.
+// fillDepends loads the devices another one can depend on into a select and keeps its choice.
+async function fillDepends(sel, without) {
+  try {
+    const list = ((await GET("/api/devices")).devices || []).filter((x) => !without.includes(x.id)).sort(byName);
+    const cur = sel.value;
+    sel.innerHTML = `<option value="">Keinem Gerät</option>` + list.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}${x.group ? ` (${esc(x.group)})` : ""}</option>`).join("");
+    if (cur && !list.some((x) => x.id === cur)) sel.insertAdjacentHTML("beforeend", `<option value="${esc(cur)}">Bisheriges Gerät</option>`);
+    sel.value = cur;
+  } catch (e) { toastErr(e); }
+}
 function deviceForm(dev, type, done, pre) {
   const edit = !!dev;
   const d0 = dev ? structuredClone(dev) : { type, enabled: true, checks: [], thresholds: [], rules: [], ...(pre || {}) };
@@ -1721,6 +1776,7 @@ function deviceForm(dev, type, done, pre) {
       hint: type === "agent" ? "Meldet der Agent selbst; nur für Ping-Checks und die Anzeige." : type === "net" ? "Standardziel für Ping-Checks ohne eigenes Ziel." : type === "nut" ? "Die USV selbst (z. B. UniFi) oder der Server, an dem sie per USB hängt." : "" },
     { name: "group", label: "Gruppe", value: d0.group, list: "dl-groups", placeholder: "z. B. Server, Netzwerk" },
     { name: "interval", label: type === "agent" ? "Meldeintervall (s)" : "Intervall (s)", type: "number", min: 0, value: d0.interval || "", placeholder: type === "m365" ? "300" : "60", hint: type === "m365" ? "Leer = 300 Sekunden. Lizenzen, Apps und Domains liest der Server nur alle 30 Minuten neu." : "Leer = 60 Sekunden." },
+    { name: "depends_on", label: "Hängt ab von", type: "select", value: d0.depends_on || "", options: [["", "Keinem Gerät"], ...(d0.depends_on ? [[d0.depends_on, "…"]] : [])], hint: "Der Switch, die Firewall oder der Host davor. Ist er ausgefallen, meldet sich nur er." },
     { name: "notes", label: "Notizen", type: "textarea", value: d0.notes, wide: true, rows: 2, placeholder: "z. B. Standort, Ansprechpartner, Besonderheiten" },
     { name: "enabled", label: "Aktiv", type: "checkbox", value: d0.enabled !== false, hint: "Ausgeschaltet wird nichts abgefragt." },
     { name: "no_alerts", label: "Keine Alarme", type: "checkbox", value: d0.no_alerts, hint: "Zustände werden angezeigt, aber es gibt keine Alarme und Benachrichtigungen." },
@@ -1904,6 +1960,7 @@ function deviceForm(dev, type, done, pre) {
       const host = () => ((qs('[name="host"]', d) || {}).value || "").trim();
       nc = netChecksEditor(qs("[data-checks]", d), d0.checks, host);
       qs("[data-add-check]", d).onclick = () => nc.add(type === "net" ? "ping" : "http");
+      fillDepends(qs('[name="depends_on"]', d), dev ? [dev.id] : []);
       if (type === "net" && !edit && !(d0.checks || []).length) { nc.add("ping"); qs('[name="name"]', d).focus(); }
       bindCopy(d);
       if (type === "proxmox") {
@@ -1919,7 +1976,7 @@ function deviceForm(dev, type, done, pre) {
         const tb = qs("[data-test-pve]", d), out = qs("[data-test-out]", d);
         tb.onclick = () => run(tb, async () => {
           showErrors(d, null);
-          out.innerHTML = `<span class="spinner"></span> verbinde …`;
+          out.innerHTML = ""; // the button shows that it runs
           try {
             const r = await POST("/api/test/proxmox", { id: dev ? dev.id : "", host: host(), proxmox: pxValues(formValues(form)) });
             const nodes = (r.nodes || []).map((n) => (typeof n === "string" ? n : n.node || n.name || ""));
@@ -1949,7 +2006,7 @@ function deviceForm(dev, type, done, pre) {
         const tb = qs("[data-test-snmp]", d), out = qs("[data-test-out]", d);
         tb.onclick = () => run(tb, async () => {
           showErrors(d, null);
-          out.innerHTML = `<span class="spinner"></span> frage ab …`;
+          out.innerHTML = ""; // the button shows that it runs
           try {
             const r = await POST("/api/test/snmp", { id: dev ? dev.id : "", host: host(), snmp: snValues(formValues(form)) });
             if (r.ok === false) { out.innerHTML = `${pill("Fehler", "rose")} <span class="bad">${esc(r.message || "Keine Antwort.")}</span>`; return; }
@@ -1973,7 +2030,7 @@ function deviceForm(dev, type, done, pre) {
         const tb = qs("[data-test-veeam]", d), out = qs("[data-test-out]", d);
         tb.onclick = () => run(tb, async () => {
           showErrors(d, null);
-          out.innerHTML = `<span class="spinner"></span> verbinde …`;
+          out.innerHTML = ""; // the button shows that it runs
           try {
             const r = await POST("/api/test/veeam", { id: dev ? dev.id : "", host: host(), veeam: vbValues(formValues(form)) });
             const jobs = r.jobs || [];
@@ -1995,7 +2052,7 @@ function deviceForm(dev, type, done, pre) {
         const tb = qs("[data-test-pbs]", d), out = qs("[data-test-out]", d);
         tb.onclick = () => run(tb, async () => {
           showErrors(d, null);
-          out.innerHTML = `<span class="spinner"></span> verbinde …`;
+          out.innerHTML = ""; // the button shows that it runs
           try {
             const r = await POST("/api/test/pbs", { id: dev ? dev.id : "", host: host(), pbs: pbValues(formValues(form)) });
             const ds = r.datastores || [];
@@ -2017,7 +2074,7 @@ function deviceForm(dev, type, done, pre) {
         const tb = qs("[data-test-redfish]", d), out = qs("[data-test-out]", d);
         tb.onclick = () => run(tb, async () => {
           showErrors(d, null);
-          out.innerHTML = `<span class="spinner"></span> verbinde …`;
+          out.innerHTML = ""; // the button shows that it runs
           try {
             const r = await POST("/api/test/redfish", { id: dev ? dev.id : "", host: host(), redfish: rfValues(formValues(form)) });
             const power = { On: "eingeschaltet", Off: "ausgeschaltet" }[r.power] || r.power || "";
@@ -2041,7 +2098,7 @@ function deviceForm(dev, type, done, pre) {
         const tb = qs("[data-test-unifi]", d), out = qs("[data-test-out]", d);
         tb.onclick = () => run(tb, async () => {
           showErrors(d, null);
-          out.innerHTML = `<span class="spinner"></span> melde an …`;
+          out.innerHTML = ""; // the button shows that it runs
           try {
             const r = await POST("/api/test/unifi", { id: dev ? dev.id : "", host: host(), unifi: ufValues(formValues(form)) });
             out.innerHTML = r.ok === false ? `${pill("Fehler", "rose")} <span class="bad">${esc(r.message || "Verbindung fehlgeschlagen.")}</span>` :
@@ -2064,7 +2121,7 @@ function deviceForm(dev, type, done, pre) {
         const tb = qs("[data-test-opnsense]", d), out = qs("[data-test-out]", d);
         tb.onclick = () => run(tb, async () => {
           showErrors(d, null);
-          out.innerHTML = `<span class="spinner"></span> frage ab …`;
+          out.innerHTML = ""; // the button shows that it runs
           try {
             const r = await POST("/api/test/opnsense", { id: dev ? dev.id : "", host: host(), opnsense: opValues(formValues(form)) });
             if (r.ok === false) { out.innerHTML = `${pill("Fehler", "rose")} <span class="bad">${esc(r.message || "Verbindung fehlgeschlagen.")}</span>`; return; }
@@ -2080,7 +2137,7 @@ function deviceForm(dev, type, done, pre) {
         const tb = qs("[data-test-m365]", d), out = qs("[data-test-out]", d);
         tb.onclick = () => run(tb, async () => {
           showErrors(d, null);
-          out.innerHTML = `<span class="spinner"></span> melde an …`;
+          out.innerHTML = ""; // the button shows that it runs
           try {
             const r = await POST("/api/test/m365", { id: dev ? dev.id : "", m365: msValues(formValues(form)) });
             if (r.ok === false) { out.innerHTML = `${pill("Fehler", "rose")} <span class="bad">${esc(r.message || "Anmeldung fehlgeschlagen.")}</span>`; return; }
@@ -2099,7 +2156,7 @@ function deviceForm(dev, type, done, pre) {
         upsInput.addEventListener("input", mark);
         tb.onclick = () => run(tb, async () => {
           showErrors(d, null);
-          out.innerHTML = `<span class="spinner"></span> verbinde …`;
+          out.innerHTML = ""; // the button shows that it runs
           box.innerHTML = "";
           try {
             const r = await POST("/api/test/nut", { id: dev ? dev.id : "", host: host(), nut: nuValues(formValues(form)) });
@@ -2131,6 +2188,7 @@ function deviceForm(dev, type, done, pre) {
       out.name = (v.name || "").trim();
       out.host = (v.host || "").trim();
       out.group = (v.group || "").trim();
+      out.depends_on = v.depends_on || "";
       out.notes = v.notes || "";
       out.interval = Number(v.interval) || 0;
       out.enabled = !!v.enabled;
@@ -2251,7 +2309,7 @@ PAGES["/devices/:id"] = async (el, token) => {
     // item wraps as a whole, never in the middle
     const mi = (ic, label, html, tip = label) => `<li title="${esc(tip)}">${icon(ic)}<span class="sr-only">${esc(label)}: </span><span>${html}</span></li>`;
     const os = dv.type === "agent" && ag.platform ? [ag.platform, ag.platform_version].filter(Boolean).join(" ") : "";
-    const wins = data.windows || [];
+    const wins = data.windows || [], dep = data.depends || {}, behind = dep.behind || [];
     const sub = `<ul class="dev-meta">${[
       mi(TYPE_ICONS[dv.type] || "box", "Typ", esc(TYPE_LABELS[dv.type] || dv.type)),
       dv.host ? mi("globe", "Adresse", `<span class="mono">${esc(dv.host)}</span>`) : "",
@@ -2260,9 +2318,12 @@ PAGES["/devices/:id"] = async (el, token) => {
       mi("clock", "Letzter Kontakt", st.last_poll ? `Kontakt ${esc(fmtAgo(st.last_poll))}` : "noch kein Kontakt", st.last_poll ? `Letzter Kontakt ${fmtTime(st.last_poll, true)}` : "Letzter Kontakt"),
       // attached devices: one device – the sources next to the name, each with a link to its settings
       ...att.map((a) => mi("link", "Angehängt", `${esc(SRC_LABELS[a.device.type] || TYPE_LABELS[a.device.type] || a.device.type)} <a href="/devices/${enc(a.device.id)}" data-go title="Details und Einstellungen">${esc(a.device.name)}</a>${a.device.agent && a.device.agent.version ? ` <span class="mono">${esc(a.device.agent.version)}</span>` : ""}`)),
+      dep.on ? mi("link", "Hängt ab von", `hängt ab von <a href="/devices/${enc(dep.on.id)}" data-go>${esc(dep.on.name)}</a>`, dep.inherited ? "Vom übergeordneten Gerät übernommen" : "Ist dieses Gerät ausgefallen, meldet sich nur dieses") : "",
+      behind.length ? mi("link", "Dahinter", `dahinter ${plural(behind.length, "Gerät", "Geräte")}`, "Diese Geräte hängen davon ab:\n" + behind.map((x) => x.name).join("\n")) : "",
       wins.length ? mi("wrench", "Wartungsfenster", `<a href="/maintenance" data-go>${wins.length === 1 ? esc(wins[0].name) : `${wins.length} Wartungsfenster`}</a>${wins[0].next ? ` <span class="dm-next">nächstes ${esc(fmtTime(wins[0].next))}</span>` : ""}`, wins.map((w) => w.name + ": " + w.schedule).join("\n")) : "",
     ].join("")}</ul>`;
     const mt = dv.maintenance && dv.maintenance.until > nowSec();
+    const cause = dep.cause || null;
     let notes = "";
     if (par) notes += callout("", `Gehört zu ${par.name}`, `${dv.type === "agent" ? "Dieser Agent" : "Dieses Gerät"} ergänzt <a href="/devices/${enc(par.id)}" data-go>${esc(par.name)}</a>${dv.node ? ` als Host <b>${esc(dv.node)}</b>` : ""}. Seine Checks stehen dort in der Liste wie die eigenen von ${esc(par.name)}; Werte, Schwellwerte und Regeln bleiben hier, Alarme heißen „${esc(attLabel(dv, par) ? `${par.name} / ${attLabel(dv, par)}` : par.name)}“.`,
       `<a class="btn gray sm" href="/devices/${enc(par.id)}" data-go>${icon("back")} Zu ${esc(par.name)}</a><button class="btn gray sm" type="button" data-detach>${icon("eject")} Lösen</button>`);
@@ -2274,7 +2335,8 @@ PAGES["/devices/:id"] = async (el, token) => {
     });
     if (mt) notes += callout("", `Wartung bis ${fmtTime(dv.maintenance.until, true)}`, (dv.maintenance.note ? esc(dv.maintenance.note) + " – " : "") + "Alarme und Benachrichtigungen sind bis dahin stumm, die Werte werden weiter aufgezeichnet.", `<button class="btn gray sm" type="button" data-maint-end>${icon("stop")} Wartung beenden</button>`);
     if (dv.enabled === false) notes += callout("yellow", "Deaktiviert", "Dieses Gerät wird nicht abgefragt." + (can("admin") ? " Unter „Bearbeiten“ schaltest du es wieder ein." : ""));
-    if (st.error && dv.enabled !== false) notes += callout("red", "Nicht erreichbar", esc(st.error) + (st.last_ok ? ` · zuletzt erreichbar ${esc(fmtAgo(st.last_ok))} (${esc(fmtTime(st.last_ok, true))})` : ""));
+    if (cause && dv.enabled !== false) notes += callout("red", `Nicht erreichbar wegen „${cause.name}“`, `<a href="/devices/${enc(cause.id)}" data-go>${esc(cause.name)}</a> ist ausgefallen, dieses Gerät hängt davon ab. Eine eigene Benachrichtigung kommt nur, wenn es danach weiter fehlt.${st.last_ok ? ` Zuletzt erreichbar ${esc(fmtAgo(st.last_ok))}.` : ""}`);
+    else if (st.error && dv.enabled !== false) notes += callout("red", "Nicht erreichbar", esc(st.error) + (st.last_ok ? ` · zuletzt erreichbar ${esc(fmtAgo(st.last_ok))} (${esc(fmtTime(st.last_ok, true))})` : ""));
     if (dv.no_alerts) notes += callout("", "Keine Alarme", "Für dieses Gerät gibt es keine Alarme und Benachrichtigungen – die Zustände werden nur angezeigt.");
     if (dv.test) notes += callout("", "Testsystem", "Ausfälle und Fehler dieses Geräts stehen im Bericht nur als Hinweis und senken die Verfügbarkeit nicht." + (can("admin") ? " Unter „Bearbeiten“ änderst du das." : ""));
     // problems that live on other pages (system logs, updates, backups) do not show below; the
@@ -8038,6 +8100,12 @@ async function notifyRulesPanel(box) {
   draw();
 }
 
+function heartbeatState(h) {
+  const s = h.status || {};
+  if (!h.enabled) return "";
+  if (s.error) return callout("yellow", "Das letzte Lebenszeichen kam nicht an", esc(s.error));
+  return `<p class="muted small" style="margin:0">${s.last_ok ? `Zuletzt angekommen: ${esc(fmtTime(s.last_ok))}` : "Noch keines gesendet, seit der Server läuft."}</p>`;
+}
 function formSubmit(form, fn, prefix) {
   form.onsubmit = async (e) => {
     e.preventDefault();
@@ -8047,6 +8115,137 @@ function formSubmit(form, fn, prefix) {
     catch (err) { showErrors(form, prefix ? stripErr(err, prefix) : err); }
     finally { if (btn) btn.disabled = false; }
   };
+}
+
+// ---------- backups of the server (settings → Sicherung) ----------
+const BKINDS = { auto: ["Täglich", ""], manual: ["Von Hand", "blue"], restore: ["Vor Wiederherstellung", "amber"] };
+
+// uploadForm sends a form with a file; the fields go first, the server checks them before it
+// reads the file.
+async function uploadForm(path, fields, file) {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(fields)) fd.append(k, v);
+  if (file) fd.append("file", file);
+  let res;
+  try { res = await fetch(path, { method: "POST", headers: { "X-PK95": "1" }, credentials: "same-origin", body: fd }); }
+  catch (e) { throw Object.assign(new Error("Die Verbindung zum Server ist abgebrochen. Steht ein Reverse Proxy davor, lässt er so große Dateien vielleicht nicht durch."), { network: true }); }
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 413 && !data.error) throw new Error("Der Reverse Proxy vor dem Server lässt so große Dateien nicht durch.");
+  if (!res.ok) throw Object.assign(new Error(data.error || `Fehler ${res.status}`), { fields: data.fields || null, status: res.status });
+  return data;
+}
+
+// restoring waits for the restart with the restored backup and opens the login page.
+function restoring() {
+  qsa("dialog[open]").forEach((d) => d.close());
+  state.user = null; pageToken++;
+  app.innerHTML = sheet("Wiederherstellung", `<p class="muted" style="font-size:14px"><span class="spinner"></span> Der Server startet mit der Sicherung neu. Danach meldest du dich mit dem Konto und Passwort aus der Sicherung an.</p>
+    <p class="hint" data-late hidden>Das dauert länger als üblich. Hat sich mit der Sicherung das Zertifikat geändert, muss der Browser ihm erst wieder vertrauen: <a href="/">Seite neu laden</a>.</p>`);
+  const ic = qs("[data-theme-icon]"); if (ic) ic.onclick = setTheme;
+  const began = Date.now();
+  const tick = async () => {
+    try { await GET("/api/session"); location.href = "/"; return; } catch (e) { /* restarting */ }
+    if (Date.now() - began > 20000) qs("[data-late]").hidden = false;
+    setTimeout(tick, 1500);
+  };
+  setTimeout(tick, 2500);
+}
+
+// restoreCall sends a restore and waits for the restart. After 502 and 504 the server goes on:
+// only the proxy in front of it gave up waiting.
+async function restoreCall(fn) {
+  try { await fn(); } catch (e) { if (e.status !== 502 && e.status !== 504) throw e; }
+  restoring();
+  return false;
+}
+
+async function backupPanel(box, alive) {
+  let info = await GET("/api/serverbackup"), timer = 0;
+  const pw = { name: "password", label: "Dein Passwort", type: "password", autocomplete: "current-password", hint: "Das Passwort, mit dem du dich anmeldest." };
+  const cert = { name: "cert", label: "Zertifikat aus der Sicherung übernehmen", type: "checkbox", value: true, wide: true, hint: "Installierte Agents vertrauen diesem Zertifikat. Nur abwählen, wenn du seitdem ein neueres eigenes Zertifikat hinterlegt hast." };
+  const warn = "Alle Daten und Einstellungen werden durch den Stand der Sicherung ersetzt, auch Benutzer und Passwörter. Der jetzige Stand wird vorher gesichert. Der Server startet neu, alle Anmeldungen enden.";
+  const draw = () => {
+    const i = info, files = i.files || [], sum = files.reduce((a, f) => a + f.size, 0);
+    box.innerHTML = `<div class="panel"><div class="panel-head"><div class="panel-title">Sicherung</div></div>
+      <p class="hint" style="margin:0 0 12px">Eine Sicherung enthält die ganze Datenbank (Geräte, Einstellungen, Verlauf, Benutzer) und das Zertifikat.</p>
+      <table class="kv">
+        <tr><td>Täglich</td><td>${i.enabled ? `${pill("ein", "green", true)} <span class="muted small">nächstes Mal ${esc(fmtTime(i.next, true))}, die letzten ${esc(i.keep)} bleiben</span>` : pill("aus", "amber")}</td></tr>
+        <tr><td>Letzte Sicherung</td><td>${i.last ? esc(fmtTime(i.last, true)) : '<span class="muted">noch keine</span>'}</td></tr>
+        <tr><td>Belegter Platz</td><td>${esc(fmtBytes(sum))}</td></tr>
+      </table>
+      ${i.error ? callout("red", "Die letzte tägliche Sicherung ist fehlgeschlagen", esc(i.error)) : ""}
+      <div class="flex mt">
+        <button class="btn" type="button" data-bk-now ${i.running ? "disabled" : ""}>${i.running ? '<span class="spinner"></span> Läuft …' : `${icon("archive")} Jetzt sichern`}</button>
+        <button class="btn gray" type="button" data-bk-plan>${icon("clock")} Zeitplan ändern</button>
+        <button class="btn gray" type="button" data-bk-upload>${icon("refresh")} Aus Datei wiederherstellen</button>
+      </div></div>
+      <div class="panel mt"><div class="panel-head"><div class="panel-title">Vorhandene Sicherungen</div></div>
+      ${files.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>Zeitpunkt</th><th>Art</th><th>Größe</th><th></th></tr></thead><tbody>
+        ${files.map((f) => { const when = fmtTime(f.created, true); return `<tr><td data-l="Zeitpunkt" class="t-main nowrap">${esc(when)}</td><td data-l="Art">${pill(...(BKINDS[f.kind] || [f.kind]))}</td><td data-l="Größe" class="nowrap">${esc(fmtBytes(f.size))}</td>
+          <td class="act"><button class="ib" type="button" title="Herunterladen" aria-label="Sicherung vom ${esc(when)} herunterladen" data-bk-get="${esc(f.name)}">${icon("download")}</button><button class="ib" type="button" title="Wiederherstellen" aria-label="Sicherung vom ${esc(when)} wiederherstellen" data-bk-restore="${esc(f.name)}">${icon("refresh")}</button><button class="ib red" type="button" title="Löschen" aria-label="Sicherung vom ${esc(when)} löschen" data-bk-del="${esc(f.name)}">${icon("trash")}</button></td></tr>`; }).join("")}
+        </tbody></table></div>` : '<p class="muted small">Noch keine Sicherung.</p>'}
+      ${callout("", "Sicherungen auch woanders aufbewahren", "Diese Dateien liegen im Ordner <code>backups</code> des Datenordners, also auf demselben Server. Fällt er aus, sind auch sie weg. Lade deshalb regelmäßig eine herunter, oder nimm den Ordner in die Sicherung des Docker-Hosts auf.")}
+      </div>`;
+    clearTimeout(timer);
+    if (i.running) timer = setTimeout(async () => { if (alive()) { info = await GET("/api/serverbackup").catch(() => info); if (alive()) draw(); } }, 3000);
+    const file = (b, k) => files.find((f) => f.name === b.dataset[k]);
+    qs("[data-bk-now]", box).onclick = (e) => run(e.currentTarget, async () => { info = await POST("/api/serverbackup/run"); setTimeout(draw); }, "Gesichert.");
+    qs("[data-bk-plan]", box).onclick = () => formDialog({
+      title: "Tägliche Sicherung", ic: "clock",
+      fields: [
+        { name: "enabled", label: "Jeden Tag sichern", type: "checkbox", value: i.enabled, wide: true },
+        { name: "time", label: "Uhrzeit", type: "time", value: i.time, hint: "War der Server zu der Zeit aus, holt er die Sicherung nach." },
+        { name: "keep", label: "Aufbewahren (Anzahl)", type: "number", min: 1, max: 90, value: i.keep, hint: "Ältere tägliche Sicherungen werden gelöscht. Von Hand erstellte bleiben." },
+      ],
+      submit: async (v) => { info = await PUT("/api/serverbackup", v); toast("Gespeichert."); draw(); },
+    });
+    qs("[data-bk-upload]", box).onclick = () => formDialog({
+      title: "Aus Datei wiederherstellen", ic: "refresh", tone: "red", button: "Wiederherstellen", text: warn,
+      fields: [
+        { name: "file", label: "Sicherungsdatei", type: "file", wide: true },
+        { name: "file_password", label: "Passwort der Datei", type: "password", autocomplete: "off", hint: "Beim Herunterladen vergeben. Leer lassen, wenn die Datei direkt aus dem Ordner backups stammt." },
+        pw, cert,
+      ],
+      submit: (v, dl) => restoreCall(() => uploadForm("/api/serverbackup/restore", { password: v.password, file_password: v.file_password, cert: v.cert ? "1" : "" }, qs('[name="file"]', dl).files[0])),
+    });
+    qsa("[data-bk-restore]", box).forEach((b) => b.onclick = () => formDialog({
+      title: `Sicherung vom ${fmtTime(file(b, "bkRestore").created, true)} wiederherstellen?`, ic: "refresh", tone: "red", button: "Wiederherstellen", text: warn,
+      fields: [pw, cert],
+      submit: (v) => restoreCall(() => POST(`/api/serverbackup/files/${enc(b.dataset.bkRestore)}/restore`, v)),
+    }));
+    qsa("[data-bk-get]", box).forEach((b) => b.onclick = () => formDialog({
+      title: "Sicherung herunterladen", ic: "download", button: "Herunterladen",
+      text: "Die Sicherung enthält alle Zugangsdaten des Monitorings und wird deshalb verschlüsselt. Ohne das Passwort der Datei lässt sie sich nicht wiederherstellen, also gut aufbewahren.",
+      fields: [
+        { name: "file_password", label: "Neues Passwort für die Datei", type: "password", autocomplete: "new-password", hint: "Mindestens 10 Zeichen." },
+        { name: "repeat", label: "Passwort wiederholen", type: "password", autocomplete: "new-password" },
+        pw,
+      ],
+      submit: async (v) => {
+        if (v.file_password !== v.repeat) throw Object.assign(new Error("Die Passwörter stimmen nicht überein."), { fields: { repeat: "Stimmt nicht überein." } });
+        await downloadBackup(b.dataset.bkGet, v);
+      },
+    }));
+    qsa("[data-bk-del]", box).forEach((b) => b.onclick = async () => {
+      if (await confirmDialog({ title: `Sicherung vom ${fmtTime(file(b, "bkDel").created, true)} löschen?`, text: "Sie lässt sich danach nicht mehr wiederherstellen." }))
+        run(b, async () => { info = await DEL(`/api/serverbackup/files/${enc(b.dataset.bkDel)}`); draw(); }, "Sicherung gelöscht.");
+    });
+  };
+  draw();
+}
+
+async function downloadBackup(name, v) {
+  let res;
+  try {
+    res = await fetch(`/api/serverbackup/files/${enc(name)}/download`, { method: "POST", headers: { "X-PK95": "1", "Content-Type": "application/json" }, credentials: "same-origin",
+      body: JSON.stringify({ password: v.password, file_password: v.file_password }) });
+    if (!res.ok) { const d = await res.json().catch(() => ({})); throw Object.assign(new Error(d.error || `Fehler ${res.status}`), { fields: d.fields || null, status: res.status }); }
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url; a.download = name.replace(/\.tar\.gz$/, "") + ".pk95backup";
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) { if (e.status) throw e; throw new Error("Der Download ist abgebrochen."); }
 }
 
 // ---------- server update (settings → Aktualisierung) ----------
@@ -8493,7 +8692,7 @@ async function usersPanel(box) {
 
 // Settings tabs: key (URL hash), label, icon.
 const STABS = [["general", "Allgemein", "cog"], ["notify", "Benachrichtigungen", "bell"],
-  ["agents", "Agents", "desktop"], ["api", "Schnittstellen", "link"], ["update", "Aktualisierung", "download"], ["users", "Benutzer", "users"], ["account", "Konto", "user"]];
+  ["agents", "Agents", "desktop"], ["api", "Schnittstellen", "link"], ["backup", "Sicherung", "archive"], ["update", "Aktualisierung", "download"], ["users", "Benutzer", "users"], ["account", "Konto", "user"]];
 
 PAGES["/settings"] = async (el, token) => {
   if (location.hash === "#thresholds") { history.replaceState({}, "", "/thresholds"); render(); return; } // moved to its own page
@@ -8506,7 +8705,7 @@ PAGES["/settings"] = async (el, token) => {
   }
   const [sys, set, tok, pks] = await Promise.all([GET("/api/system"), GET("/api/settings"), state.demo ? {} : GET("/api/tokens").catch(() => ({})), state.demo ? {} : GET("/api/passkeys").catch(() => ({}))]);
   if (token !== pageToken) return;
-  const g = set.general || {}, n = set.notify || {}, cen = set.central || {}, agc = set.agent || {}, rpt = set.report || {};
+  const g = set.general || {}, n = set.notify || {}, cen = set.central || {}, hbt = set.heartbeat || {}, agc = set.agent || {}, rpt = set.report || {};
   const sess = set.sessions;
   // the offered times (in units of `unit` minutes), "Nie" and a stored value that is not among them
   const times = (list, cur, unit) => [...[...new Set([...list, cur])].filter(Boolean).sort((a, b) => a - b).map((x) => [x, sessionTime(x * unit)]), [0, "Nie"]];
@@ -8605,6 +8804,7 @@ PAGES["/settings"] = async (el, token) => {
           <div class="flex"><button class="btn" type="submit">Speichern</button><a class="btn gray" href="/agents" data-go>Agents installieren und verwalten</a></div></form></div>
 
     </div>
+    <div class="set-pane" role="tabpanel" id="spane-backup" aria-labelledby="stab-backup" data-spane="backup" hidden><div data-srvbackup>${loadingPanel()}</div></div>
     <div class="set-pane" role="tabpanel" id="spane-update" aria-labelledby="stab-update" data-spane="update" hidden><div data-update>${loadingPanel()}</div></div>
     <div class="set-pane" role="tabpanel" id="spane-api" aria-labelledby="stab-api" data-spane="api" hidden><div class="grid">
       <div class="panel flush"><div class="panel-head"><div class="panel-title">API-Token</div><div class="actions"><button class="btn" type="button" data-tok-add>${icon("plus")} Token erstellen</button></div></div>
@@ -8620,6 +8820,13 @@ PAGES["/settings"] = async (el, token) => {
           ${field({ name: "token", label: "Token", type: "password", mono: true, placeholder: cen.has_token ? "unverändert (gleiche Adresse)" : "", hint: "Wird als Bearer-Token mitgeschickt." })}
           ${field({ name: "interval", label: "Alle (Minuten)", type: "number", min: 1, value: cen.interval || 5 })}
         </div><div><button class="btn" type="submit">Speichern</button></div></form></div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">Lebenszeichen</div></div>
+        <p class="panel-intro">Optional: Ruft regelmäßig eine Adresse außerhalb auf, z. B. bei PK95 Uptime, Uptime Kuma oder healthchecks.io. Fällt das Monitoring selbst aus, bleiben die Aufrufe aus, und der andere Dienst schlägt Alarm.</p>
+        <form class="form" data-heartbeat novalidate><div class="form-error" hidden></div><div class="form-grid">
+          ${field({ name: "enabled", label: "Lebenszeichen senden", type: "checkbox", value: hbt.enabled, wide: true })}
+          ${field({ name: "url", label: "Adresse", value: hbt.url, mono: true, wide: true, placeholder: "https://uptime.example.org/api/push/TOKEN", hint: "Wird mit GET aufgerufen, solange die Abfragen laufen und die Datenbank beschreibbar ist." })}
+          ${field({ name: "interval", label: "Alle (Minuten)", type: "number", min: 1, max: 60, value: hbt.interval || 1, hint: "Beim anderen Dienst mindestens das Doppelte als Wartezeit einstellen." })}
+        </div><div data-hb-state>${heartbeatState(hbt)}</div><div><button class="btn" type="submit">Speichern</button></div></form></div>
     </div></div>
     <div class="set-pane" role="tabpanel" id="spane-users" aria-labelledby="stab-users" data-spane="users" hidden>${loadingPanel()}</div>
     <div class="set-pane" role="tabpanel" id="spane-account" aria-labelledby="stab-account" data-spane="account" hidden>${accountPane(pks)}</div>`;
@@ -8669,6 +8876,9 @@ PAGES["/settings"] = async (el, token) => {
     try { await POST("/api/report/send", {}); toast("Monatsbericht verschickt."); }
     catch (err) { showErrors(rf, err); }
   });
+
+  // Sicherung
+  backupPanel(qs("[data-srvbackup]", el), () => token === pageToken).catch((e) => { qs("[data-srvbackup]", el).innerHTML = `<div class="panel">${esc(e.message)}</div>`; });
 
   // Aktualisierung
   updatePanel(qs("[data-update]", el), () => token === pageToken).catch((e) => { qs("[data-update]", el).innerHTML = `<div class="panel">${esc(e.message)}</div>`; });
@@ -8743,6 +8953,14 @@ PAGES["/settings"] = async (el, token) => {
     qs('[name="token"]', el).value = "";
     toast("Gespeichert.");
   }, "central");
+
+  // Lebenszeichen: the server calls within 30 seconds after a change
+  const hbForm = qs("[data-heartbeat]", el);
+  formSubmit(hbForm, async (v) => {
+    const r = await PUT("/api/settings", { heartbeat: { enabled: v.enabled, url: v.url.trim(), interval: v.interval || 1 } });
+    qs("[data-hb-state]", hbForm).innerHTML = heartbeatState(r.heartbeat || {});
+    toast(v.enabled ? "Gespeichert. Das erste Lebenszeichen geht in spätestens 30 Sekunden hinaus." : "Gespeichert.");
+  }, "heartbeat");
 
   // Agents
   formSubmit(qs("[data-agentset]", el), async (v) => {

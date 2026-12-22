@@ -56,6 +56,7 @@ var demoOpen = map[string]bool{
 	"GET /api/maintenance":          true,
 	"GET /api/eventlog":             true,
 	"GET /api/update":               true,
+	"GET /api/serverbackup":         true,
 	"GET /api/notify/rules":         true,
 	"GET /api/alerts":               true,
 	"GET /api/report":               true,

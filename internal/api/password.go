@@ -25,6 +25,12 @@ var hashIter = 600_000
 
 func hashPassword(pw string) (string, error) { return hashWith(pw, hashIter) }
 
+// HashPassword and CheckPassword are for the reset-password command (internal/app).
+func HashPassword(pw string) (string, error) { return hashPassword(pw) }
+
+// CheckPassword reports whether pw matches a hash made by HashPassword.
+func CheckPassword(hash, pw string) bool { return checkPassword(hash, pw) }
+
 func hashWith(pw string, iter int) (string, error) {
 	salt := make([]byte, hashSalt)
 	if _, err := rand.Read(salt); err != nil {

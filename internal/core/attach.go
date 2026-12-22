@@ -465,6 +465,14 @@ type combined struct {
 // is the worst known state, the message lists the problems (an agent's prefixed with its node
 // or name unless that is the parent's name, see labelIn), the check counts add up. Caller holds c.mu.
 func (c *Core) combine(d model.Device, kids []model.Device, now int64) combined {
+	out := c.combineChecks(d, kids, now)
+	if t := c.causeText(d); t != "" {
+		out.message = t
+	}
+	return out
+}
+
+func (c *Core) combineChecks(d model.Device, kids []model.Device, now int64) combined {
 	own := model.DeviceStatus{State: model.StateUnknown}
 	if rt := c.rt[d.ID]; rt != nil {
 		own = rt.st

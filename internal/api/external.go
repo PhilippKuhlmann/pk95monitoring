@@ -113,5 +113,5 @@ func (s *Server) v1Alerts(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"alerts": alertList(list)})
+	writeJSON(w, http.StatusOK, map[string]any{"alerts": alertList(s.C.ExplainAlerts(list))})
 }

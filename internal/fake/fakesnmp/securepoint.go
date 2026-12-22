@@ -20,6 +20,8 @@ type securepointState struct {
 	avFailed    bool
 	avUnused    bool // no Ikarus license: ikarus error(4), no pattern ever loaded
 	conntrack   int  // nf_conntrack_count
+	ovpn        []spOpenVPN
+	newVersion  string // comVerNew, "none" = no update
 }
 
 // spTime is the timestamp format of the UTM tables ("2026-11-15T15:15:48+0100").
@@ -28,6 +30,11 @@ const spTime = "2006-01-02T15:04:05-0700"
 type spTunnel struct {
 	name   string
 	status int // 0 unknown, 1 up, 2 down
+}
+
+type spOpenVPN struct {
+	name            string
+	status, clients int // 1 connecting, 4 connected, 5 reconnecting, 7 unknown
 }
 
 type spPeer struct {
@@ -47,7 +54,8 @@ func NewSecurepoint() *Device {
 			{"Notebook-Chef", "", "YW5vdGhlciBkZW1vIHdpcmVndWFyZCBrZXkgNDU2Nzg=", -1},
 		},
 		licenseDays: 120, syncState: "synchronized", clusterRole: "master",
-		appError: map[string]bool{}, conntrack: 3800,
+		appError: map[string]bool{}, conntrack: 3800, newVersion: "none",
+		ovpn: []spOpenVPN{{"Einwahl-Mitarbeiter", 4, 3}, {"Filiale-Nord", 4, 0}},
 	}
 	sys := sysDesc{
 		descr:    "Linux utm-lager 6.1.112-securepoint #1 SMP x86_64",
@@ -75,6 +83,20 @@ func (d *Device) SetSPTunnel(name string, status int) {
 		}
 	}
 }
+
+// SetSPOpenVPN sets the state of an OpenVPN connection: 1 connecting, 4 connected, 5 reconnecting.
+func (d *Device) SetSPOpenVPN(name string, status int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i := range d.sp.ovpn {
+		if d.sp.ovpn[i].name == name {
+			d.sp.ovpn[i].status = status
+		}
+	}
+}
+
+// SetSPNewVersion sets the firmware the UTM offers ("none" = no update).
+func (d *Device) SetSPNewVersion(v string) { d.mu.Lock(); d.sp.newVersion = v; d.mu.Unlock() }
 
 // SetSPSubnetDown takes subnet pair n (0-based) down.
 func (d *Device) SetSPSubnetDown(n int, down bool) {
@@ -131,7 +153,7 @@ func (d *Device) buildSecurepoint(t float64, m mib) {
 	m.str(com+"2.5", "(null)")
 	m.str(com+"2.6", "none")
 	m.str(com+"2.7", "14.1.9.3")
-	m.str(com+"2.8", "none")
+	m.str(com+"2.8", d.sp.newVersion)
 	lic := []any{"Muster GmbH", "it@example.com", "Software G4", 25, d.sp.licenseDays, uint(4294967295),
 		"update-001.v12.utm.spnoc.de", "v11.cloudbackup.securepoint.de", "v11.licensing.securepoint.de", "UTMv11"}
 	for i, v := range lic {
@@ -158,7 +180,7 @@ func (d *Device) buildSecurepoint(t float64, m mib) {
 	for i, app := range []struct {
 		name   string
 		status int
-	}{{"ikarus", 1}, {"ntpd", 1}, {"snmpd", 1}, {"http_proxy", 1}, {"openvpn", 2}, {"ipsec", 1},
+	}{{"ikarus", 1}, {"ntpd", 1}, {"snmpd", 1}, {"http_proxy", 1}, {"openvpn", 1}, {"ipsec", 1},
 		{"smtpd", 2}, {"named", 1}, {"dhcpd", 1}, {"webfilter", 1}, {"wap", 2}} {
 		idx := "." + strconv.Itoa(i)
 		st := app.status
@@ -185,6 +207,19 @@ func (d *Device) buildSecurepoint(t float64, m mib) {
 		m.int(utm+"2.2.1.1"+idx, i+1)
 		m.str(utm+"2.2.1.2"+idx, sn)
 		m.str(utm+"2.2.1.6"+idx, st)
+	}
+	for i, o := range d.sp.ovpn {
+		idx := "." + strconv.Itoa(i)
+		m.int(utm+"3.1.1.1"+idx, i)
+		m.str(utm+"3.1.1.2"+idx, o.name)
+		m.int(utm+"3.1.1.3"+idx, o.status)
+		m.int(utm+"3.1.1.4"+idx, o.clients)
+	}
+	for i, age := range []time.Duration{40 * 24 * time.Hour, 6 * 24 * time.Hour} {
+		idx := "." + strconv.Itoa(i)
+		m.int(utm+"6.1.1.1"+idx, i)
+		m.str(utm+"6.1.1.2"+idx, "autobackup-"+strconv.Itoa(i+1))
+		m.str(utm+"6.1.1.3"+idx, d.clock().Add(-age).Format(spTime))
 	}
 	now := float64(d.clock().Unix())
 	// avPatternStatusEntry (5.1.1): product, last update, last run (timestamps), state (fail = 2)

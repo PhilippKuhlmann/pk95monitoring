@@ -4,9 +4,11 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/base32"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -218,8 +220,12 @@ func (t *totpWaits) drop(id string) {
 
 // totpKey limits the codes of an account from every address: a stolen password with many
 // addresses must not try all million codes. It also locks the owner out for 15 minutes, who
-// still has the passkeys.
-func totpKey(acct string) string { return "totp:" + acct }
+// still has the passkeys. A new password (another administrator, reset-password) starts anew: the
+// stolen one is worth nothing any more.
+func totpKey(u store.User) string {
+	h := sha256.Sum256([]byte(u.Hash))
+	return "totp:" + strconv.FormatInt(u.ID, 10) + ":" + hex.EncodeToString(h[:8])
+}
 
 // secondFactor checks a code from the app or a recovery code of u and uses it up.
 func (s *Server) secondFactor(u store.User, input string) (ok, recovery bool, err error) {
@@ -261,7 +267,7 @@ func (s *Server) loginTOTP(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, totpExpired)
 		return
 	}
-	done := s.attempt(s.limitKey(r), totpKey(acctKey(u.Username)))
+	done := s.attempt(s.limitKey(r), totpKey(u))
 	if done == nil {
 		writeErr(w, http.StatusTooManyRequests, tooMany)
 		return
@@ -373,7 +379,7 @@ func (s *Server) enableTOTP(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, totpIsOn)
 		return
 	}
-	done := s.attempt(s.limitKey(r), totpKey(acctKey(u.Username)))
+	done := s.attempt(s.limitKey(r), totpKey(u))
 	if done == nil {
 		writeErr(w, http.StatusTooManyRequests, tooMany)
 		return

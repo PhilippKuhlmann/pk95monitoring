@@ -45,7 +45,7 @@ func TestSecurepointUTM(t *testing.T) {
 	if w := mustCheck(t, m, "snmp:wg:Notebook-Chef"); w.State != model.StateOK || w.Message != "noch nie verbunden" {
 		t.Errorf("wireguard never: %+v", w)
 	}
-	if s := mustCheck(t, m, "snmp:services"); s.State != model.StateOK || s.Message != "8 Dienste laufen" || s.Facts["ikarus"] != "läuft" || s.Facts["openvpn"] != "" {
+	if s := mustCheck(t, m, "snmp:services"); s.State != model.StateOK || s.Message != "9 Dienste laufen" || s.Facts["ikarus"] != "läuft" || s.Facts["smtpd"] != "" {
 		t.Errorf("services: %+v", s)
 	}
 	if a := mustCheck(t, m, "snmp:av"); a.State != model.StateOK || !strings.HasPrefix(a.Facts["ikarus"], "aktuell · Stand ") {
@@ -54,8 +54,22 @@ func TestSecurepointUTM(t *testing.T) {
 	if ct := mustCheck(t, m, "snmp:conntrack"); !strings.Contains(ct.Message, "von 65536 Verbindungen") {
 		t.Errorf("conntrack: %+v", ct)
 	}
+	if o := mustCheck(t, m, "snmp:ovpn:Einwahl-Mitarbeiter"); o.State != model.StateOK || o.Message != "aktiv · 3 Clients" {
+		t.Errorf("openvpn: %+v", o)
+	} else if mt, ok := metric(o, "vpn.clients"); !ok || mt.Value != 3 {
+		t.Errorf("openvpn clients: %+v", o)
+	}
+	if u := mustCheck(t, m, "updates"); u.State != model.StateOK || u.Message != "14.1.9.3 · Kein Update gemeldet" {
+		t.Errorf("firmware: %+v", u)
+	}
+	if want := clk.now().Add(-6 * 24 * time.Hour).Local().Format("02.01.2006 15:04"); sys.Facts["Letzte Konfigurationssicherung"] != want {
+		t.Errorf("backup %q, want %q", sys.Facts["Letzte Konfigurationssicherung"], want)
+	}
 
 	// problems
+	utm.SetSPOpenVPN("Filiale-Nord", 5)
+	utm.SetSPOpenVPN("Einwahl-Mitarbeiter", 7)
+	utm.SetSPNewVersion("14.2.2")
 	utm.SetSPTunnel("Zentrale-Lager", 2)
 	utm.SetSPSubnetDown(1, true)
 	utm.SetSPHandshakeAgo("Lager-Kasse", 3600)
@@ -66,7 +80,7 @@ func TestSecurepointUTM(t *testing.T) {
 	clk.advance(time.Minute)
 	m = collect(t, c, d)
 	want := map[string]string{"snmp:vpn:Zentrale-Lager": model.StateCrit, "snmp:ipsec-subnets": model.StateCrit, "snmp:wg:Lager-Kasse": model.StateWarn,
-		"snmp:cluster": model.StateCrit, "snmp:services": model.StateWarn, "snmp:av": model.StateWarn, "snmp:lic:UTM": model.StateCrit}
+		"snmp:cluster": model.StateCrit, "snmp:ovpn:Filiale-Nord": model.StateWarn, "snmp:ovpn:Einwahl-Mitarbeiter": model.StateUnknown, "updates": model.StateWarn, "snmp:services": model.StateWarn, "snmp:av": model.StateWarn, "snmp:lic:UTM": model.StateCrit}
 	for k, st := range want {
 		if ck := mustCheck(t, m, k); ck.State != st {
 			t.Errorf("%s: %s (%s), want %s", k, ck.State, ck.Message, st)
@@ -81,7 +95,7 @@ func TestSecurepointUTM(t *testing.T) {
 	utm.SetSPAVFailed(false)
 	utm.SetSPAVUnlicensed(true)
 	m = collect(t, c, d)
-	if s := m["snmp:services"]; s.State != model.StateOK || s.Facts["ikarus"] != "nicht lizenziert" || s.Message != "7 Dienste laufen" {
+	if s := m["snmp:services"]; s.State != model.StateOK || s.Facts["ikarus"] != "nicht lizenziert" || s.Message != "8 Dienste laufen" {
 		t.Errorf("unlicensed ikarus: %+v", s)
 	}
 	if a, ok := m["snmp:av"]; ok {

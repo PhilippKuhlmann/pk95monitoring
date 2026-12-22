@@ -47,6 +47,7 @@ the overview for them. Shared types: `internal/model/model.go` (read it first �
 | `internal/hyperv` | Hyper-V: PowerShell query, parser and checks of the VMs and their replication (pure Go; used by the Windows agent and the demo) |
 | `internal/agentdist` | server side of agent distribution: install scripts (embedded templates), binary catalog with SHA-256 |
 | `internal/core` | scheduler, threshold evaluation, hysteresis, alerts, notifications, agent ingestion, rollup/retention, central push, summary |
+| `internal/backup` | backups of the server itself: archive, encryption, checked restore at the next start (see "Backup and restore") |
 | `internal/api` | HTTP: session auth, JSON API for the UI, agent endpoints, external API v1 |
 | `internal/app` | wiring, TLS (self-signed or cert.pem/key.pem), setup code |
 | `internal/netguard` | the one way the server opens connections; locked in the public demo (only loopback and the simulators' routes) |
@@ -182,6 +183,13 @@ does by default), QR code from `rsc.io/qr` (pure Go) as a PNG data URL (`img-src
   sessions. An administrator resets it for another account (`DELETE /api/users/{id}/totp`), which ends its sessions.
 - The secret is stored like the other credentials (the database file is 0600, no encryption at rest).
 
+## Lost password
+
+`pk95monitoring reset-password [--reset-2fa] <user>` (`internal/app/resetpassword.go`, run with `docker exec`): writes a
+random password for an existing account, prints it once, ends its sessions and adds a warning event. Without a name it lists the
+accounts. It works beside the running server and asks for nothing: whoever may run it can read the database. The limit on
+codes is keyed with the password hash, so it starts afresh; the lock of an address (15 min) stays.
+
 ## Docker
 
 - Image: Alpine, `/usr/local/bin/pk95monitoring`, agents in `/opt/pk95monitoring/agents`, runs as
@@ -287,6 +295,8 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
 | snmp (securepoint) | `snmp:vpn:<name>`, `snmp:ipsec-subnets` | VPN <name>, IPsec-Subnetze | IPsec status 2 = crit, 0 = unknown; any subnet pair down = crit (listed) |
 | snmp (securepoint) | `snmp:wg:<peer>` | WireGuard <peer> | handshake older than 5 min = warn, none = ok "noch nie verbunden" |
 | snmp (securepoint) | `snmp:services`, `snmp:av`, `snmp:conntrack` | UTM-Dienste, Virenmuster, Verbindungstabelle | apps in error(4) = warn (unlicensed AV scanner and eNoService(9) skipped); AV pattern state fail = warn; `conntrack.usage` (80/95), `conntrack.count` |
+| snmp (securepoint) | `snmp:ovpn:<name>` | OpenVPN <name> | instance state 1/5 = warn, 2/3/4 = ok, else unknown; `vpn.clients` |
+| snmp (securepoint) | `updates` | Firmware-Updates | `comVersion` new ≠ installed = warn; `updates.pending` 0/1, facts Installiert, Neueste Version |
 | snmp (sophos) | `snmp:services` | Firewall-Dienste | Dienste: `sfosXGServiceStatus` dead/frozen = crit, core services (Apache, Database, Network, Garner) stopped/exiting = warn; `services.failed` |
 | m365 | `m365:tenant` | Mandant | Microsoft 365: name, default domain, verified domains; an unverified domain = warn |
 | m365 | `m365:sync` | Entra Connect Sync | Microsoft 365 (only with `onPremisesSyncEnabled`): `m365.sync_age`; never synced = warn |
@@ -384,6 +394,7 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
 | `power.watts` | W | – | redfish (power consumption) |
 | `gw.latency` | ms | gateway name | OPNsense gateway monitoring delay |
 | `gw.loss` | % | gateway name | OPNsense gateway monitoring packet loss |
+| `vpn.clients` | "" | OpenVPN instance | connected clients (Securepoint) |
 | `license.days` | d | module | Sophos subscription / Securepoint license days left (default threshold below 30/7) |
 | `conntrack.usage` | % | – | Securepoint connection tracking table in use (default threshold 80/95) |
 | `conntrack.count` | "" | – | Securepoint tracked connections |
@@ -581,6 +592,35 @@ rules; quiet times and escalation of the rules count from then on, escalation af
 acknowledged meanwhile is released without a notification, during a maintenance it waits. `renotify` and
 `notifyTick` skip held alerts. The flag survives a restart (store).
 
+## Dependencies (`core/depend.go`)
+
+`Device.DependsOn` is the device another one is reached through (switch, firewall, host), its upstream; not `ParentID`,
+which joins several sources of one device. An attached device without a value uses the one of its parent.
+
+- Only alerts about the connection (`reach`, `net:*`) are affected. While the upstream is down or its state is open, they
+  open `held` (as with the notification delay): shown, stored, not notified, no "Wieder OK" when they end meanwhile.
+- Down (`isDown`) = `reach` crit; without `reach` every `net:` check crit. The upstream counts as up only when it was
+  reached after the alert began (`seenUp`; for agents a report). Until then it is polled at once, and the alert waits at
+  most 240 s, for an agent as upstream its own silence limit + 60 s (at most 15 min). No news = notified.
+- After the upstream came back (`devState.downEnd`, memory only) the devices behind it have `max(3 × interval, 300 s)`;
+  those still away are notified, with a note that says so.
+- An upstream that would not alert itself is passed over, to the next one further up: disabled, "Keine Alarme", only quiet
+  network checks, deleted. One in maintenance still holds the alerts back (a planned outage). A loop counts as no
+  dependency; saving one is refused (422 on `depends_on`).
+- An alert already notified stays as it is. An acknowledged one is not notified. Notification rules for the folder of a
+  device do not hear of an outage whose cause is in another folder.
+- `causeOf` = the farthest upstream that is down without a gap. Its name replaces the message of the device in lists, the
+  overview (`offline[].cause`, causes first), the device page and open alerts ("Nicht erreichbar wegen „X“"). The alert of
+  the cause has the fact "Dahinter". Reports and status pages count the outage as before.
+- Deleting a device clears the dependency on it.
+
+## Heartbeat (`core/heartbeat.go`)
+
+Setting `heartbeat` `{enabled, url, interval}` (1–60 min, default 1): a GET to an outside service, which raises the alarm when
+the calls stop. Sent only while the scheduler runs (last round ≤ 5 min ago) and a test write to the database works.
+Through `netguard`; a failed call is repeated after a minute, the second in a row is an event, the recovery too. The URL is
+a secret of its own (token in the path): events and logs name only scheme and host. Off in the public demo.
+
 ## Delivery (`internal/notify`)
 
 `Send` serves the enabled channels in parallel, each with its own time limit (mail 3 min, webhook 20 s, Telegram 2 min;
@@ -750,8 +790,13 @@ the first two polls partial (prefix `snmp:`), then the guess counts: some device
   keys skipped); apps entry `…2.1.1.1.1` (2 name, 3 status: 1 running, 2 stopped, 4 error, 9 no service; only running
   and failed ones become facts); AV pattern entry `…2.1.5.1.1` (2 product, 3 last update, 4 last run, 5 state 2 = fail;
   a row without update and run is a scanner without license – no snmp:av row, and its app error(4) is "nicht
-  lizenziert", no warning); conntrack `…2.1.10.1` max, `.2` count.
+  lizenziert", no warning); conntrack `…2.1.10.1` max, `.2` count;
+  OpenVPN `…2.1.3.1.1` (2 name, 3 status, 4 clients; a dial-in server without clients has status 4); configuration backups `…2.1.6.1.1` (2 name, 3 date, newest first; only the fact "Letzte
+  Konfigurationssicherung", no alarm). The mail queue, fail2ban and alert tables are not read: the test UTM returned nothing.
 
+- Interfaces are named by ifName, a second one of the same name gets its index ("tun0 (7)"). Exception (`staleRows`): Linux
+  gives a tunnel or VLAN a new ifIndex when it is switched off and on, net-snmp keeps the old row as disabled. Of the rows
+  with the same ifName and ifDescr only those in use count, without any the newest.
 - `auto` detects from sysObjectID/sysDescr; `unifi` before the "more than 4 Ethernet ports → switch" rule:
   sysDescr `^(US|USW)[ -]`, `^UBNT US`, `^USW GigaBit`, `^USW-`; sysObjectID `1.3.6.1.4.1.4413` with
   agentInventoryMachineType starting `US`, `UBNT`, `EdgeSwitch` or `EdgePoint` (EdgeSwitch: same MIBs); exactly `1.3.6.1.4.1.41112.1` (US-8, not the APs);
@@ -1018,6 +1063,7 @@ Public:
   slow its sign-ins down by 2 s, so nobody can lock the owner out; clients are IPv4 addresses or IPv6 /64 networks,
   `X-Forwarded-For` only from a private or loopback peer and not on the TLS listener, or as `PK95_TRUSTED_PROXIES` says); `POST /api/logout` → `{ok}`;
   `POST /api/setup {code, username, password}` → `{user}`. All three need `X-PK95: 1` (login CSRF).
+  `POST /api/setup/restore` (multipart, see "Backup and restore") restores a backup instead of creating an account.
 - `POST /api/login/passkey/begin` → `{id, options}` (`options` = `PublicKeyCredentialRequestOptions`, binary values base64url;
   409 with the reason when passkeys cannot work on this address or none exists for it); `POST /api/login/passkey {id,
   credential}` → `{user}` (401 refused; same rate limit as the password). Both need `X-PK95: 1`.
@@ -1068,6 +1114,9 @@ Authenticated:
   a poll (422 on `group` when too long; unknown ids are skipped; event "Ordner geändert"). Folders are the device `group`:
   `/` separates levels ("Server/Standort Nord"), `core.NormalizeGroup` trims the parts and drops empty ones, at
   most 60 characters. Renaming a folder in the UI uses `POST /api/folders/rename`.
+- `POST /api/devices/depends {ids:[id], depends_on}` → `{changed}` sets the upstream (`""` = none, see "Dependencies"); 422 on
+  `depends_on` for an unknown device or a loop. `GET /api/devices/{id}` has `depends: {on?, inherited?, cause?, behind:[{id, name}]}`
+- `PUT /api/settings` takes `heartbeat`; `GET` adds its `status: {last_ok, error?}`
 - `GET /api/devices/{id}` → `{device: Device (redacted), status: DeviceStatus, alerts:[every open Alert + the last 20, newest first; with the attached devices' alerts]}` plus, for a
   non-agent device, `attached: [{device, status}]` (sorted by node, name; `[]` when none); for an attached agent
   `parent: {id, name, type}`; for an unattached agent `suggest: [{id, name, type, node}]`
@@ -1163,6 +1212,8 @@ Authenticated:
   `{device_id, device, group, check_key, name, kind: cert|domain|storage, days (null = unknown), until (storage:
   fact "Voll voraussichtlich"), detail (issuer / registrar / "<usage> belegt · Zuwachs <rate> % pro Tag"), state, level
   (ok|warn|crit: the threshold verdict on `days` alone, not the state of the whole check), acked, mode, message}`.
+- `/api/serverbackup` (administrators only): backups of the server, see "Backup and restore". Not to be confused with
+  `GET /api/backups`, the backups of the monitored systems.
 - `GET /api/update` → UpdateInfo `{current, latest, tag, available, notes, url, published, checked, error, auto_check,
   helper, helper_mode, helper_old?, auto:{enabled, weekdays (0 = Sunday), time, next?, note?}, phase (requested|running|done|failed), phase_tag, started, finished, log, can_install, reason,
   repo}`; `PUT /api/update {auto_check?, auto?:{enabled, weekdays, time}}` (422: enabled|weekdays|time); `POST /api/update/check` (502 with the reason when GitHub fails);
@@ -1401,6 +1452,36 @@ A container cannot replace itself, so installing goes through the host helper `d
   an update. A version is left to the user after 3 failed runs, at once when it did not start (code ≥ 3) or had no
   effect; the reason is `auto.note` and is sent once per version as a warning.
 - CI creates the GitHub release only after the image is on ghcr.io (`release` needs `image`).
+
+## Backup and restore
+
+Einstellungen → Sicherung (`core/serverbackup.go`, `internal/backup`, `api/serverbackup.go`).
+
+- **Files:** `<data>/backups/pk95mon-<YYYYMMDD-HHMMSS>-<auto|manual|restore>.tar.gz` (local time, mode 0600), found by name
+  only. `manifest.json` comes first (`{format, version, schema, instance, created}`), then `pk95monitoring.db` (`VACUUM INTO`,
+  so consistent while running) and `cert.pem`/`key.pem` if there are any. Before writing, 1.5 × the database (+ 64 MiB) must
+  be free: a full volume would stop the monitoring itself.
+- **Plan:** setting `server_backup` `{enabled, time, keep}` (default on, 03:00, 7; also for existing installations), state
+  `server_backup_run`, also kept in memory because the database may be what fails. `serverBackupTick` (30 s) runs it once
+  per planned time and makes up for a missed one; not before the setup and not in the public demo. A failure is notified
+  once per planned time and tried again after an hour. Only `auto` files are pruned to `keep`, `restore` files to 3.
+- **Encryption** (`crypt.go`, `.pk95backup`): `PK95BKP1`, PBKDF2-SHA256 iterations (uint32, 600 000), 16 bytes salt, then
+  chunks of 64 KiB sealed with AES-256-GCM. Nonce = chunk number + flag of the last chunk, the header is additional data:
+  reordered, changed or cut-off files fail. A backup leaves the server only this way.
+- **Restore:** `Stage` unpacks into `<data>/restore.tmp` and checks everything a start needs: known names only, not from
+  a newer version, `quick_check`, migration to the current schema, at least one administrator. It ends all sessions and
+  drops undelivered notifications. Then the current state is backed up (without that no restore), and `Commit` renames the
+  directory to `<data>/restore`. `api.Options.Restart` ends `app.run`, `app.Run` starts it again in the same process, and
+  `Apply` moves the files before the database is opened. The old `-wal`/`-shm` go too: they would be replayed into the
+  new database. Interrupted, it continues at the next start. The certificate is replaced as a pair or not at all, and
+  never by an expired one.
+- **API:** `GET /api/serverbackup` → `{enabled, time, keep, next, last, error, running, files:[{name, kind, created, size}]}`;
+  `PUT` the plan; `POST …/run`; `POST …/files/{name}/download {password, file_password}` (the encrypted file);
+  `POST …/files/{name}/restore {password, cert}`; `POST …/restore` multipart with `password`, `file_password`, `cert` = 1 **before**
+  `file`; `DELETE …/files/{name}`. `password` is the one of the signed-in account: a stolen session must not be enough for
+  all secrets. `POST /api/setup/restore` takes `code` instead, only while there is no account. Uploads are read from the
+  connection, not into memory; the timeouts of the server are raised to 2 h for these requests.
+- Downloads, deletions and restores are events with account and address.
 
 ## Demo mode
 

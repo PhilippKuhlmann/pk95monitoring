@@ -66,6 +66,7 @@ func DefaultSettings() Settings {
 		Notify:     notify.Defaults(),
 		Thresholds: []model.Threshold{},
 		Central:    CentralSettings{Interval: 5},
+		Heartbeat:  HeartbeatSettings{Interval: 1},
 		Agent:      AgentSettings{AutoUpdate: true},
 		Updates:    UpdateSettings{Windows: true, Linux: true, Proxmox: true},
 		Sessions:   SessionSettings{IdleMinutes: 60, MaxHours: 12},
@@ -249,7 +250,9 @@ func (c *Core) Run(ctx context.Context) {
 			c.notifyTick()
 			c.storeTick()
 			c.updateTick(ctx)
+			c.serverBackupTick(ctx)
 			c.forecastTick()
+			c.heartbeatTick(ctx)
 			if c.centralReset.Swap(false) {
 				c.centralNext = time.Time{}
 			}
@@ -470,6 +473,17 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 	if ce.Enabled && ce.Token == "" {
 		errs["central.token"] = "Token angeben."
 	}
+	hb := &s.Heartbeat
+	hb.URL = strings.TrimSpace(hb.URL)
+	if hb.Interval == 0 {
+		hb.Interval = 1
+	}
+	if hb.Interval < 1 || hb.Interval > maxHeartbeat {
+		errs["heartbeat.interval"] = fmt.Sprintf("Abstand zwischen 1 und %d Minuten.", maxHeartbeat)
+	}
+	if (hb.Enabled || hb.URL != "") && !validHTTPURL(hb.URL) {
+		errs["heartbeat.url"] = "Adresse mit http:// oder https:// angeben."
+	}
 	validateReport(&s, errs)
 
 	ag := &s.Agent
@@ -509,6 +523,12 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 	c.forgetFailures(old.Notify, s.Notify)
 	if s.Central != old.Central {
 		c.centralReset.Store(true) // push soon with the new settings, not after the old interval
+	}
+	if s.Heartbeat != old.Heartbeat {
+		c.nmu.Lock()
+		c.beat = heartbeat{}
+		c.nmu.Unlock()
+		c.beatReset.Store(true)
 	}
 	if !slices.Equal(s.Agent.WindowsServices, old.Agent.WindowsServices) || !slices.Equal(s.Agent.LinuxServices, old.Agent.LinuxServices) {
 		// The agents report the new selection with their next report: those services are

@@ -7,6 +7,8 @@ Checks auswählen, Schwellwerte, Alarme, Benachrichtigungen, eigene Dashboards, 
 - [Was wird überwacht? – Checks auswählen](#was-wird-überwacht--checks-auswählen)
 - [Schwellwerte und Alarme](#schwellwerte-und-alarme)
 - [Benachrichtigungen](#benachrichtigungen)
+- [Abhängigkeiten zwischen Geräten](#abhängigkeiten-zwischen-geräten)
+- [Lebenszeichen: wenn das Monitoring selbst ausfällt](#lebenszeichen-wenn-das-monitoring-selbst-ausfällt)
 - [Eigene Dashboards](#eigene-dashboards)
 - [Statusseiten](#statusseiten)
 - [Sicherungen (Übersicht)](#sicherungen-übersicht)
@@ -224,6 +226,37 @@ Wer über mehrere Regeln dran ist, bekommt jede Meldung nur einmal. Systemmeldun
 höchstens 50 neue Alarme. Was darüber hinausgeht, fasst eine Nachricht „Gerät: viele Meldungen auf einmal“
 zusammen; die Alarme selbst stehen trotzdem unter **Alarme**. So kann ein Gerät mit sehr vielen Checks (oder ein
 manipulierter Agent) die Benachrichtigungswege nicht fluten.
+
+## Abhängigkeiten zwischen Geräten
+
+Fällt ein Switch aus, sind alle Geräte dahinter nicht erreichbar. Damit dann nur eine Nachricht kommt, trägst du bei
+diesen Geräten unter **Bearbeiten → Hängt ab von** den Switch, die Firewall oder den Host ein. Für viele Geräte auf einmal:
+in der Geräteliste auswählen und **Abhängigkeit setzen**. Auch Ketten gehen, z. B. Kamera → Switch → Firewall.
+
+- **Nur die Ursache meldet sich,** mit einer Liste der Geräte dahinter. Diese zeigen „Nicht erreichbar wegen „Switch
+  Keller““. Ihre Alarme siehst du trotzdem, es geht nur keine Nachricht hinaus.
+- **Bleibt ein Gerät weg,** obwohl die Ursache wieder da ist, meldet es sich nach etwa fünf Minuten selbst.
+- **Ist nur das Gerät selbst ausgefallen,** kommt die Nachricht, sobald feststeht, dass das Gerät davor erreichbar ist. Das
+  dauert meist unter einer Minute, höchstens vier Minuten (bei einem Agent davor bis zu 15).
+- Es geht nur um die Erreichbarkeit samt Netzwerk-Checks. Eine volle Festplatte meldet sich wie immer.
+- Ist das Gerät davor deaktiviert oder auf „Keine Alarme“ gestellt, zählt es nicht als Ursache. In einer Wartung schon:
+  Während du den Switch tauschst, bleibt es auch dahinter still.
+- **Regeln für Ordner:** Wer nur Nachrichten für den Ordner „Kameras“ bekommt, erfährt vom Ausfall des Switches nichts, wenn
+  der in einem anderen Ordner liegt.
+- In Berichten und auf Statusseiten zählt der Ausfall der Geräte dahinter weiter mit.
+
+## Lebenszeichen: wenn das Monitoring selbst ausfällt
+
+Steht der Server oder ist das Internet beim Kunden weg, kann das Monitoring niemanden mehr benachrichtigen. Unter
+**Einstellungen → API → Lebenszeichen** ruft es deshalb regelmäßig (1 bis 60 Minuten) eine Adresse außerhalb auf. Bleiben die
+Aufrufe aus, schlägt der Dienst dort Alarm:
+
+- **PK95 Uptime:** einen Push-Monitor anlegen und dessen Adresse eintragen (`https://uptime.example.com/api/push/…`).
+- **Uptime Kuma** (Monitor-Typ „Push“) und **healthchecks.io** gehen genauso.
+
+Stelle dort eine etwas längere Wartezeit ein als das Intervall hier, z. B. 5 Minuten bei einem Aufruf je Minute. Das
+Lebenszeichen geht nur hinaus, wenn die Abfragen laufen und die Datenbank beschreibbar ist. Es bleibt also auch aus, wenn
+die Platte voll ist. Der Dienst sollte nicht auf demselben Host oder im selben Netz laufen.
 
 ## Eigene Dashboards
 

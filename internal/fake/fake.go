@@ -410,6 +410,10 @@ func createDevices(c *core.Core, pve *fakepve.Server, ups *fakenut.Server, vbr *
 	usw := snmpDev("demo-unifi", "UniFi-Switch Technik", hostUniFi, groupNet, snmp.ProfileAuto)
 	usw.SNMP.Interfaces = slices.Clone(demoUniFiLinkPorts)
 	usw.Notes = "Simulierter UniFi USW-Pro-24-PoE (Demo): PoE, LLDP-Nachbarn, Lüfter und Temperaturen."
+	add := func(d model.Device) error {
+		d.DependsOn = demoDepends[d.ID]
+		return importOrUpgrade(c, d, ts)
+	}
 	for _, d := range []model.Device{
 		sw,
 		usw,
@@ -421,7 +425,7 @@ func createDevices(c *core.Core, pve *fakepve.Server, ups *fakenut.Server, vbr *
 		withNotes(snmpDev("demo-securepoint", "Firewall Lager", hostUTM, groupNet, snmp.ProfileAuto),
 			"Simulierte Securepoint UTM 14 (Demo, SNMP): Cluster-Master, zwei IPsec-Tunnel mit drei Subnetzpaaren, WireGuard, Lizenz noch 120 Tage."),
 	} {
-		if err := importOrUpgrade(c, d, ts); err != nil {
+		if err := add(d); err != nil {
 			return err
 		}
 	}
@@ -518,11 +522,23 @@ func createDevices(c *core.Core, pve *fakepve.Server, ups *fakenut.Server, vbr *
 	}
 
 	for _, a := range agents {
-		if err := importOrUpgrade(c, a.device(created, ts), ts); err != nil {
+		if err := add(a.device(created, ts)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// demoDepends says which demo devices are reached through another one (model.Device.DependsOn).
+var demoDepends = map[string]string{
+	"demo-switch":  "demo-sophos",
+	"demo-unifi":   "demo-switch",
+	"demo-nas":     "demo-switch",
+	"demo-printer": "demo-unifi",
+	"demo-dc01":    "demo-switch",
+	"demo-fs01":    "demo-switch",
+	"demo-hv01":    "demo-switch",
+	"demo-sql01":   "demo-hv01",
 }
 
 // demoLinkPorts are the switch ports with "Alarm bei Link-Ausfall" (fakesnmp names; the

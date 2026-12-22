@@ -180,6 +180,11 @@ type centralOut struct {
 	Interval int    `json:"interval"`
 }
 
+type heartbeatOut struct {
+	core.HeartbeatSettings
+	Status core.HeartbeatStatus `json:"status"`
+}
+
 // settingsOut is GET /api/settings (and the answer of PUT).
 type settingsOut struct {
 	General    core.GeneralSettings    `json:"general"`
@@ -188,6 +193,7 @@ type settingsOut struct {
 	Profiles   []core.ThresholdProfile `json:"threshold_profiles"`
 	Defaults   []model.Threshold       `json:"defaults"`
 	Central    centralOut              `json:"central"`
+	Heartbeat  heartbeatOut            `json:"heartbeat"`
 	Agent      core.AgentSettings      `json:"agent"`
 	Report     core.ReportSettings     `json:"report"`
 	Updates    core.UpdateSettings     `json:"updates"`
@@ -206,6 +212,7 @@ func redactSettings(s core.Settings) settingsOut {
 		Profiles:   s.Profiles,
 		Defaults:   model.DefaultThresholds(),
 		Central:    centralOut{Enabled: s.Central.Enabled, URL: s.Central.URL, HasToken: s.Central.Token != "", Interval: s.Central.Interval},
+		Heartbeat:  heartbeatOut{HeartbeatSettings: s.Heartbeat},
 		Agent:      s.Agent,
 		Report:     s.Report,
 		Updates:    s.Updates,
@@ -259,6 +266,11 @@ func mergeSettings(cur core.Settings, body []byte) (core.Settings, error) {
 	if raw, ok := present("central"); ok {
 		if err := json.Unmarshal(raw, &cur.Central); err != nil {
 			return cur, fmt.Errorf("central: %w", err)
+		}
+	}
+	if raw, ok := present("heartbeat"); ok {
+		if err := json.Unmarshal(raw, &cur.Heartbeat); err != nil {
+			return cur, fmt.Errorf("heartbeat: %w", err)
 		}
 	}
 	if raw, ok := present("agent"); ok {
