@@ -374,6 +374,15 @@ Die Datenbank wird beim Start automatisch migriert. Vorher legt der Server eine 
 die Datenbank: Kommt die alte Version damit nicht zurecht, bei gestopptem Container `pk95monitoring.db-wal` und
 `pk95monitoring.db-shm` löschen und die Kopie als `pk95monitoring.db` einsetzen – was seit dem Update dazukam, fehlt dann. Die Agents ziehen mit automatischen Updates selbst nach.
 
+### Vorabversion testen
+
+Vorabversionen (z. B. `1.0.0-rc.1`) bietet der Server nie von selbst an. Zum Testen vorher sichern, in der
+`docker-compose.yml` das Image `ghcr.io/philippkuhlmann/pk95monitoring:1.0.0-rc.1` statt `:latest` eintragen und
+`docker compose pull && docker compose up -d` ausführen. Die Agents ziehen mit automatischen Updates nach.
+
+Die fertige Version zeigt der Server danach wie gewohnt an. Vor dem Installieren wieder `:latest` eintragen, denn mit der
+festen Versionsnummer bliebe das Update ohne Wirkung.
+
 ## Sicherheit
 
 - HTTPS mit selbst erzeugtem Zertifikat (`/data/cert.pem`, `key.pem` – durch eigene ersetzbar).
