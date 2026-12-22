@@ -203,6 +203,9 @@ func (s *Server) storageContent(n *node, name, content string, now time.Time) (a
 	if st == nil {
 		return nil, 500, "storage '" + name + "' does not exist"
 	}
+	if st.down {
+		return nil, 500, name + ": error fetching datastores - 500 Can't connect to 192.168.10.80:8007 (No route to host)"
+	}
 	out := []map[string]any{}
 	if name != "backup" || (content != "" && content != "backup") {
 		return out, 200, ""

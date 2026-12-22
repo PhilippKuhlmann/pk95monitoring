@@ -182,6 +182,17 @@ func (s *Server) SetStorageUsage(nodeName, name string, pct float64) {
 	}
 }
 
+// SetStorageDown makes a storage unreachable for its nodes, like a PBS that is switched off.
+func (s *Server) SetStorageDown(name string, down bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, st := range s.storages {
+		if st.name == name {
+			st.down = down
+		}
+	}
+}
+
 // SetZFSHealth sets the health (ONLINE, DEGRADED, FAULTED …) of a ZFS pool.
 func (s *Server) SetZFSHealth(nodeName, name, health string) {
 	s.mu.Lock()
@@ -482,7 +493,7 @@ func (s *Server) resources(now time.Time, typ string) []map[string]any {
 		}
 		r := map[string]any{"id": "storage/" + st.node + "/" + st.name, "type": "storage", "storage": st.name,
 			"node": st.node, "plugintype": st.typ, "content": st.content, "shared": b2i(st.shared), "status": "unknown"}
-		if online[st.node] {
+		if online[st.node] && !st.down {
 			r["status"], r["disk"], r["maxdisk"] = "available", int64(st.usedAt(now)), int64(st.total)
 		}
 		out = append(out, r)

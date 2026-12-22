@@ -263,7 +263,7 @@ func TestNodeOffline(t *testing.T) {
 	srv, c, d := setup(t)
 	srv.SetNodeOnline("pve3", false)
 	unread := []string{"pve:zfs:pve3:", "pve:disk:pve3:", "pve:repl:", "pve:cert:pve3", "pve:updates:pve3",
-		"pve:bak:105", "pve:bak:106", "pve:bak:202", "pve:bak:203"} // its own backup storage was never read
+		"pve:bak:106"} // its own backup storage was never read; the other guests have a fresh backup elsewhere
 	m := collectPartial(t, c, d, unread...)
 	if ch := want(t, m, "pve:node:pve3", model.StateCrit, "", ""); ch.Message != "Knoten offline" || len(ch.Metrics) != 0 {
 		t.Errorf("offline node %+v", ch)

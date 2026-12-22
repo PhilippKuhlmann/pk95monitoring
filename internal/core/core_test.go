@@ -87,6 +87,7 @@ func newEnv(t *testing.T, opt Options) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(c.notifyWG.Wait) // before the store closes: a late write would keep the directory from being removed
 	clk := &clock{t: time.Date(2026, 11, 11, 10, 0, 0, 0, time.Local)}
 	rec := &recorder{}
 	c.Now, c.Notify = clk.Now, rec.send

@@ -32,7 +32,7 @@ type Server struct {
 	srv         *httptest.Server
 	apOffline   bool // "AP Lager" lost its connection three hours ago
 	camOffline  bool // camera "Lager" is disconnected
-	diskHealthy bool
+	diskHealthy any  // bool, in newer versions of Protect a word
 	noProtect   bool
 	logins      int
 	sessions    map[string]bool // open sessions by token
@@ -74,7 +74,7 @@ func (s *Server) Config() model.UniFiConfig {
 }
 
 // SetDiskHealthy sets the health of the recording disk.
-func (s *Server) SetDiskHealthy(ok bool) { s.mu.Lock(); s.diskHealthy = ok; s.mu.Unlock() }
+func (s *Server) SetDiskHealthy(ok any) { s.mu.Lock(); s.diskHealthy = ok; s.mu.Unlock() }
 
 // SetProtect switches UniFi Protect on or off (off: the bootstrap answers 404).
 func (s *Server) SetProtect(on bool) { s.mu.Lock(); s.noProtect = !on; s.mu.Unlock() }
@@ -200,7 +200,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			"nvr": map[string]any{"name": "UDM Pro Serverraum", "marketName": "UDM Pro", "version": "5.2.46", "firmwareVersion": "4.1.13",
 				"isRecordingDisabled": false,
 				"storageInfo": map[string]any{"hardDrives": []any{map[string]any{"name": "HDD 1", "model": "WDC WD84PURZ-85A", "serial": "WD-CA0K3X1Y",
-					"size": 8001563222016, "status": "initialized", "health": map[bool]string{true: "good", false: "warning"}[diskHealthy]}}},
+					"size": 8001563222016, "status": "initialized", "health": map[bool]string{true: "good", false: "warning"}[diskHealthy != false]}}},
 				"systemInfo": map[string]any{"cpu": map[string]any{"averageLoad": 0.6, "temperature": 54},
 					"memory": map[string]any{"available": 1.9e6, "total": 4.0e6},
 					"storage": map[string]any{"size": 7.8e12, "used": 6.95e12, "available": 0.85e12, "isRecycling": true, "type": "hdd",

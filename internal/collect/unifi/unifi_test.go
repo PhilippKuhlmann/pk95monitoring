@@ -2,6 +2,7 @@ package unifi
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -89,6 +90,51 @@ func TestCollect(t *testing.T) {
 	m = byKey(mustCollect(t, c, d))
 	if _, ok := m["unifi:nvr"]; ok || m["unifi:console"].Message != "Dream Machine Pro · Network 9.0.114" {
 		t.Errorf("without protect %+v", m["unifi:console"])
+	}
+}
+
+// Newer versions of Protect send the health of a disk as a word. It must not cost the cameras.
+func TestDiskHealthWords(t *testing.T) {
+	c, srv, d := setup(t)
+	for _, tc := range []struct {
+		healthy     any
+		state, text string
+	}{
+		{true, model.StateOK, "In Ordnung"},
+		{"good", model.StateOK, "In Ordnung"},
+		{"Healthy", model.StateOK, "In Ordnung"},
+		{"false", model.StateCrit, "Festplatte tauschen"},
+		{"bad", model.StateCrit, "Festplatte tauschen"},
+		{"warning", model.StateWarn, "„warning“"},
+		{"surprising", model.StateUnknown, "„surprising“"},
+		{"", model.StateUnknown, "Zustand unbekannt"},
+		{nil, model.StateUnknown, "Zustand unbekannt"},
+		{map[string]any{"state": "x"}, model.StateUnknown, "Zustand unbekannt"},
+	} {
+		srv.SetDiskHealthy(tc.healthy)
+		m := byKey(mustCollect(t, c, d))
+		if dk := m["unifi:disk:1"]; dk.State != tc.state || !strings.Contains(dk.Message, tc.text) {
+			t.Errorf("%v: %+v", tc.healthy, dk)
+		}
+		if m["unifi:nvr"].State != model.StateOK || m["unifi:cam:cam0000000000000000000001"].State != model.StateOK {
+			t.Errorf("%v: Protect is not read", tc.healthy)
+		}
+	}
+}
+
+// Numbers of Protect may come as strings, like those of UniFi Network.
+func TestProtectNumbersAsStrings(t *testing.T) {
+	var bs bootstrap
+	if err := json.Unmarshal([]byte(`{"nvr":{"systemInfo":{"cpu":{"temperature":"54.5"},"storage":{"size":"1000","used":"250",
+		"devices":[{"model":"x","size":"1000","healthy":"good"}]}}},"cameras":[{"id":"a","isAdopted":true,"state":"DISCONNECTED","lastSeen":"1766390400000"}]}`), &bs); err != nil {
+		t.Fatal(err)
+	}
+	m := byKey(protectChecks(bs))
+	if n := m["unifi:nvr"]; n.Message != "Speicher 25 % von 1,0 KB" || len(n.Metrics) != 2 || n.Metrics[1].Value != 54.5 {
+		t.Errorf("nvr %+v", n)
+	}
+	if cm := m["unifi:cam:a"]; !strings.HasPrefix(cm.Message, "Getrennt seit ") {
+		t.Errorf("camera %+v", cm)
 	}
 }
 

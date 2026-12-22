@@ -267,7 +267,7 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
 | unifi | `unifi:wan:<site>` | Internet [(<site>)] | UniFi: health `wan` error = crit, warning = warn; `www` error = crit "Kein Internet"; `unifi.latency`; gateway `wan2` down = warn |
 | unifi | `unifi:dev:<mac>` | device name | UniFi-Geräte: adopted devices; state 0 crit, 1 ok, 4/5/10 ok (update, provisioning), others warn; `uptime`, `unifi.clients`, `cpu.usage`, `mem.usage`, `temp`; firmware update as fact |
 | unifi | `unifi:nvr` | Protect-Aufzeichnung | UniFi Protect: `unifi.storage_usage`, no storage = crit, recording disabled = warn |
-| unifi | `unifi:disk:<n>` | Festplatte <n> | UniFi Protect: systemInfo.storage.devices[].healthy false = crit |
+| unifi | `unifi:disk:<n>` | Festplatte <n> | UniFi Protect: systemInfo.storage.devices[].healthy (bool or, in newer versions, a word): false/bad = crit, warning = warn, a word that is not known = unknown |
 | unifi | `unifi:cam:<id>` | camera name | Kameras: adopted cameras; DISCONNECTED crit, connected without recording although mode ≠ never = warn |
 | unifi | `unifi:protect` | UniFi Protect | only on errors: no rights = warn, other errors unknown |
 | opnsense | `opn:system` | System | `system_information` versions (Version, Kernel, OpenSSL), `system_time` uptime text → `uptime` (s), loadavg → `cpu.load1`; unknown while `system_time` fails |
@@ -722,7 +722,8 @@ snmp per table or group (`p.partial`, `p.optional`). NUT asks one server for eve
 (it is not known that they are gone), `pve:backup` is unknown unless a readable node has a failure. Node status or snapshot
 list failed: `unreadable`, so load, swap, IO delay and `snapshot.age` keep their last values. `pve:bak:<vmid>` is unknown when a
 storage that cannot be read held the newest backup or was never read (one that is not shared only counts for the guests of
-its node) – an older backup elsewhere would raise a false alarm – and until the list of guests without a job was read once.
+its node) – an older backup elsewhere would raise a false alarm, one up to 30 h old counts (`freshBackup`) – and until the list of guests without a job was read once.
+A storage that is not available is reported by `pve:storage:…` alone (`AddKnown`).
 
 **SNMP.** `partial`: a request of the standard MIBs of the profile failed. `optional`: a vendor MIB – only no answer (timeout,
 refused) or a table that is too large counts, other errors mean that the MIB is missing. An empty vendor MIB counts when the
