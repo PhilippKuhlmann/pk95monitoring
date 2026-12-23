@@ -1710,6 +1710,10 @@ tr.row-link, .toner.row-link { cursor: pointer; }
 .nm-guest { gap: 8px; padding-right: 8px; font-size: 12px; text-decoration: none; background: var(--panel); }
 .nm-guest .nm-ic, .nm-gh .nm-ic { width: 16px; }
 .nm-guest .nm-t { display: block; flex: 1; }
+/* a VM that is also a device of its own */
+div.nm-guest { padding-right: 0; }
+.nm-guest .nm-own { display: inline-flex; flex: none; color: var(--muted); } .nm-own .icon { width: 14px; height: 14px; }
+.nm-guest .nm-btns { margin-right: 1px; } .nm-guest .nm-btns .ib { width: 24px; height: 24px; }
 /* the VMs of a device: a head with their number, which folds them */
 .nm-group { border: 1px solid var(--line); border-radius: var(--r-xl); background: color-mix(in srgb, var(--panel-2) 60%, transparent); }
 .nm-gh { display: flex; align-items: center; gap: 8px; width: 100%; height: 26px; padding: 0 8px 0 0; border: 0; background: none; color: var(--ink-2); font: 500 12px var(--font); text-align: left; }

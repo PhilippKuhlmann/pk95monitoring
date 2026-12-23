@@ -46,6 +46,30 @@ type MapLayout struct {
 	Order  []string          `json:"order"`
 	Places map[string]string `json:"places"` // device id → Place…
 	Sides  map[string]string `json:"sides"`  // device id → Side…
+	Guests map[string]string `json:"guests"` // device id → check key of the VM or container it is, or GuestNone
+}
+
+// GuestNone says that a device is none of the VMs, although one has its name.
+const GuestNone = "none"
+
+// mapCalm says why a problem is not drawn as one: State is then ok or info, Was the state behind it.
+type mapCalm struct {
+	Was string `json:"was,omitempty"`
+	Why string `json:"why,omitempty"` // "acked" or "test"
+}
+
+// calm returns the state to draw. An acknowledged problem counts as ok like everywhere else, one of
+// a test system is worth no more than an information.
+func calm(state string, acked, test bool) (string, mapCalm) {
+	switch {
+	case state != model.StateWarn && state != model.StateCrit:
+		return state, mapCalm{}
+	case acked:
+		return model.StateOK, mapCalm{state, "acked"}
+	case test:
+		return model.StateInfo, mapCalm{state, "test"}
+	}
+	return state, mapCalm{}
 }
 
 // MapGuest is a VM or container of a device on the map.
@@ -55,6 +79,8 @@ type MapGuest struct {
 	Name     string `json:"name"`
 	State    string `json:"state"`
 	Monitor  bool   `json:"monitor,omitempty"` // the monitoring runs in it
+	mapCalm
+	test bool // not business-critical
 }
 
 // MapNode is a device on the map (attached ones are part of their parent).
@@ -84,8 +110,14 @@ type MapNode struct {
 	Side    string `json:"side,omitempty"`    // MapLayout.Sides
 	Monitor bool   `json:"monitor,omitempty"` // the monitoring runs on it, or it is the VM with the monitoring
 	// Guest is the name of the VM or container of the neighbour on the map that this device is.
-	Guest  string     `json:"guest,omitempty"`
-	Guests []MapGuest `json:"guests"`
+	Guest string `json:"guest,omitempty"`
+	// GuestOf is the host in whose list the device is drawn, because it is that VM and nothing is
+	// behind it; GuestCheck is the check of the VM there.
+	GuestOf    string     `json:"guest_of,omitempty"`
+	GuestCheck *MapGuest  `json:"guest_check,omitempty"`
+	GuestSet   string     `json:"guest_set,omitempty"` // MapLayout.Guests
+	Guests     []MapGuest `json:"guests"`
+	mapCalm
 	// On is the host of a VM with the same name, for a device that has no place yet.
 	On *DependRef `json:"on,omitempty"`
 }
@@ -127,7 +159,11 @@ func (c *Core) NetworkMap() NetworkMap {
 	for _, r := range rows {
 		if d, ok := c.devices[r.ID]; ok && !c.attached(d) {
 			byID[r.ID] = MapNode{ID: r.ID, Name: r.Name, Type: r.Type, IconSet: d.Icon, IconAuto: c.autoIcon(d, kids[d.ID]), Group: r.Group, State: r.State, Message: r.Message,
-				Enabled: r.Enabled, Maintenance: r.MaintenanceUntil > now, Guests: c.mapGuests(d, kids[d.ID]), Place: c.mapLayout.Places[r.ID], Side: c.mapLayout.Sides[r.ID]}
+				Enabled: r.Enabled, Maintenance: r.MaintenanceUntil > now, Guests: c.mapGuests(d, kids[d.ID]), Place: c.mapLayout.Places[r.ID], Side: c.mapLayout.Sides[r.ID],
+				GuestSet: c.mapLayout.Guests[r.ID]}
+			n := byID[r.ID]
+			n.State, n.mapCalm = calm(r.State, false, d.Test)
+			byID[r.ID] = n
 			order = append(order, r.ID)
 		}
 	}
@@ -322,6 +358,8 @@ type MapChange struct {
 	Places map[string]string `json:"places"`
 	// Sides by device id, "" = the way the map runs.
 	Sides map[string]string `json:"sides"`
+	// Guests by device id: the VM or container it is, "" = the one with its name, GuestNone = none.
+	Guests map[string]string `json:"guests"`
 }
 
 // ChangeMap saves a change of the map; errs has a message for an invalid one.
@@ -336,10 +374,15 @@ func (c *Core) ChangeMap(ch MapChange) (errs map[string]string, err error) {
 			return map[string]string{"side": "Diese Seite gibt es nicht."}, nil
 		}
 	}
+	for _, k := range ch.Guests {
+		if _, ok := guestHost(k, ""); k != "" && k != GuestNone && !ok {
+			return map[string]string{"guest": "Diese VM gibt es nicht."}, nil
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	known := func(id string) bool { _, ok := c.devices[id]; return ok }
-	next := MapLayout{Order: []string{}, Places: map[string]string{}, Sides: map[string]string{}}
+	next := MapLayout{Order: []string{}, Places: map[string]string{}, Sides: map[string]string{}, Guests: map[string]string{}}
 	seen := map[string]bool{}
 	add := func(ids []string) {
 		for _, id := range ids {
@@ -364,6 +407,7 @@ func (c *Core) ChangeMap(ch MapChange) (errs map[string]string, err error) {
 		}
 	}
 	merge(next.Places, c.mapLayout.Places, ch.Places)
+	merge(next.Guests, c.mapLayout.Guests, ch.Guests)
 	if !ch.Reset {
 		merge(next.Sides, c.mapLayout.Sides)
 	}
@@ -385,59 +429,97 @@ func (c *Core) mapGuests(d model.Device, kids []model.Device) []MapGuest {
 		}
 		for _, cs := range rt.st.Checks {
 			if _, ok := guestHost(cs.Key, cs.Name); ok {
-				out = append(out, MapGuest{DeviceID: x.ID, Key: cs.Key, Name: cs.Name, State: cs.State})
+				g := MapGuest{DeviceID: x.ID, Key: cs.Key, Name: cs.Name, test: !x.Critical(cs.Key)}
+				g.State, g.mapCalm = calm(cs.State, cs.Acked, g.test)
+				out = append(out, g)
 			}
 		}
 	}
 	return out
 }
 
-// matchGuests finds the devices that are a VM or container of another one, by host name. Next to
-// their host on the map they stand for the guest, which is left out of its list; without a place
-// they name the host as a suggestion. A name that two guests have matches nothing. Caller holds c.mu.
+// matchGuests finds the devices that are a VM or container of another one: as users said, otherwise
+// by host name. Such a device stands for the guest, which is left out of the list of its host. With
+// nothing behind it, it is drawn in that list itself, also when it depends on another device, e.g.
+// the switch; otherwise only next to its host. Without a place it names the host as a suggestion. A
+// name that several guests have matches the one on the host the device depends on, if any. Caller
+// holds c.mu.
 func (c *Core) matchGuests(m *NetworkMap) {
-	type at struct{ node, key, name string }
-	guests := map[string][]at{}
+	type at struct {
+		node string
+		g    MapGuest
+	}
+	guests := map[string][]at{} // by host name and by check key
 	all := slices.Concat(m.Nodes, m.Unplaced)
-	names, up := map[string]string{}, map[string]string{}
+	names, up, placed, leads := map[string]string{}, map[string]string{}, map[string]bool{}, map[string]bool{}
+	for _, n := range m.Nodes {
+		placed[n.ID], leads[n.Up] = true, true
+	}
 	for _, n := range all {
 		names[n.ID], up[n.ID] = n.Name, n.Up
 		for _, g := range n.Guests {
+			guests[g.Key] = append(guests[g.Key], at{n.ID, g})
 			if h, _ := guestHost(g.Key, g.Name); h != "" {
 				h = shortHost(h)
-				guests[h] = append(guests[h], at{n.ID, g.Key, g.Name})
+				guests[h] = append(guests[h], at{n.ID, g})
 			}
 		}
 	}
-	find := func(n MapNode) (at, bool) {
-		hosts := []string{shortHost(n.Name)}
-		if a := c.devices[n.ID].Agent; a != nil {
-			hosts = append(hosts, shortHost(a.Hostname))
+	one := func(n MapNode, id string) (at, bool) {
+		l := slices.DeleteFunc(slices.Clone(guests[id]), func(a at) bool { return a.node == n.ID })
+		if len(l) > 1 {
+			l = slices.DeleteFunc(l, func(a at) bool { return a.node != n.Up })
 		}
-		for _, h := range hosts {
-			if l := guests[h]; h != "" && len(l) == 1 && l[0].node != n.ID {
-				return l[0], true
+		if id == "" || len(l) != 1 {
+			return at{}, false
+		}
+		return l[0], true
+	}
+	find := func(n MapNode) (at, bool) {
+		if n.GuestSet == GuestNone {
+			return at{}, false
+		}
+		ids := []string{n.GuestSet, shortHost(n.Name)}
+		if a := c.devices[n.ID].Agent; a != nil {
+			ids = append(ids, shortHost(a.Hostname))
+		}
+		for _, id := range ids {
+			if a, ok := one(n, id); ok {
+				return a, true
 			}
 		}
 		return at{}, false
 	}
 	type guest struct{ node, key string }
-	shown := map[guest]bool{} // guests that have a node of their own
+	shown := map[guest]bool{} // guests that a device stands for
 	for i, n := range m.Nodes {
-		if g, ok := find(n); ok && (g.node == n.Up || up[g.node] == n.ID) {
-			m.Nodes[i].Guest = g.name
-			shown[guest{g.node, g.key}] = true
-			if g.key == m.Location.Guest && g.node == m.Location.Device {
-				m.Nodes[i].Monitor = true
+		a, ok := find(n)
+		if !ok {
+			continue
+		}
+		inList := placed[a.node] && !leads[n.ID] && len(n.Guests) == 0 && !n.Internet && !n.Router
+		if !inList && a.node != n.Up && up[a.node] != n.ID {
+			continue
+		}
+		m.Nodes[i].Guest = a.g.Name
+		shown[guest{a.node, a.g.Key}] = true
+		if a.g.Key == m.Location.Guest && a.node == m.Location.Device {
+			m.Nodes[i].Monitor = true
+		}
+		if inList {
+			// what was settled for the VM holds for the device in it, which e.g. cannot be reached then
+			if st, why := calm(n.State, a.g.Why == "acked", a.g.test); why.Why != "" {
+				m.Nodes[i].State, m.Nodes[i].mapCalm = st, why
 			}
+			m.Nodes[i].GuestOf, m.Nodes[i].GuestCheck = a.node, &a.g
 		}
 	}
 	for i, n := range m.Nodes {
 		m.Nodes[i].Guests = slices.DeleteFunc(n.Guests, func(g MapGuest) bool { return shown[guest{n.ID, g.Key}] })
 	}
 	for i, n := range m.Unplaced {
-		if g, ok := find(n); ok {
-			m.Unplaced[i].On = &DependRef{ID: g.node, Name: names[g.node]}
+		if a, ok := find(n); ok {
+			m.Unplaced[i].On = &DependRef{ID: a.node, Name: names[a.node]}
 		}
 	}
 }
