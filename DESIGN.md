@@ -639,11 +639,15 @@ which joins several sources of one device. An attached device without a value us
 - The lines are the dependencies: `up` = the device it depends on, `""` = directly at the internet. `unplaced`: devices without
   any line that are neither a router nor in the internet; attached devices are part of their parent.
 - `internet`: in the internet itself, drawn above it. `depends_on` stays the stored dependency, but is no line. Worked out for
-  Microsoft 365 and for network checks with only public addresses (names by their ending, no lookup). With a device behind it,
-  it stays on the way instead.
+  Microsoft 365 and for network checks with only public addresses (names by their ending, no lookup). With a device behind it
+  that is not in the internet itself, it stays on the way instead.
+- `NetworkMap.internet` (or null): the device that is the internet itself (place `line`), neither in `nodes` nor `unplaced`. Worked
+  out for network checks that only reach `lineHosts` (public DNS servers, test pages of the operating systems, e.g. of the
+  template "Internet"). There is one: the chosen one first, then an enabled one; the others are in the internet. What depends on
+  it hangs directly at the internet (`up` = `""`, not `loose`), its own dependency is no line.
 - `router`: OPNsense, SNMP with the profile Sophos or Securepoint, a UniFi console with an internet connection. `loose` (dashed):
   a start of the tree that is no router although there is one.
-- `core.MapLayout` (own key `network_map`, not part of `settings`): `places` {device id: `internet`|`router`|`network`} overrides
+- `core.MapLayout` (own key `network_map`, not part of `settings`): `places` {device id: `internet`|`router`|`line`|`network`} overrides
   what is worked out, `order` = device ids. Only the order among devices with the same line up counts; those not listed follow,
   the ones with something behind them first, then by folder and name. `ordered` = there is an own order or side.
   `sides` {device id: `right`|`below`}: where everything behind a device is drawn, its VMs too;
@@ -677,6 +681,10 @@ which joins several sources of one device. An attached device without a value us
   one is shown whose picture has the device closest to the pointer; with a finger only the handle moves, the arrow keys work
   on it. Dragged to the other side of the device they hang on, a device or the VMs take everything behind it along (`side`;
   also a button on the device). Administrators change dependency and place (`dependDialog`) and the location there.
+- "Verbinden" (`netMapWire`, administrators) sets `depends_on` on the map: a line drawn with the mouse, or two clicks, from a device
+  (`data-nm-id`, `""` = internet) to the one before it, also from "Noch ohne Platz". Meanwhile a click opens no device and
+  dragging changes no order. The place follows what was drawn: to the internet → `router` (a network check or Microsoft 365: `internet`) unless it is
+  there by itself, from the internet to a device → `network`. Loops are refused by the server (`checkDepends`).
 - The state of a node is the field on its left (`.nm-ic`, `--st`), warn and crit tint the whole box, also that of a VM and of a
   folded group.
 - Symbol: `icon_set` / `icon_auto`, see "Symbols of devices".
@@ -1195,7 +1203,7 @@ Authenticated:
   most 60 characters. Renaming a folder in the UI uses `POST /api/folders/rename`.
 - `POST /api/devices/depends {ids:[id], depends_on}` → `{changed}` sets the upstream (`""` = none, see "Dependencies"); 422 on
   `depends_on` for an unknown device or a loop. `GET /api/devices/{id}` has `depends: {on?, inherited?, cause?, behind:[{id, name}]}`
-- `GET /api/map` (viewer) → `{location, guest_name, nodes:[MapNode], unplaced:[MapNode]}`, see "Network map"; each node after its `up`
+- `GET /api/map` (viewer) → `{location, guest_name, internet:MapNode|null, nodes:[MapNode], unplaced:[MapNode]}`, see "Network map"; each node after its `up`
 - `POST /api/devices/icon {ids:[id], icon}` (admin) → `{changed}` sets the symbol (`""` = work it out), 422 on `icon` for an unknown one
 - `PUT /api/map {order?: [id], reset?, places?: {id: "internet"|"router"|"network"|""}}` (admin) → the new map; `order` = devices
   with the same line up, `reset` drops the own order, `""` = work the place out; unknown ids are skipped, 422 on `place`.

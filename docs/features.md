@@ -62,7 +62,8 @@
   Eskalation und Ruhezeit samt Zusammenfassung am Morgen.
 - **Abhängigkeiten:** Fällt ein Switch, eine Firewall oder ein Host aus, meldet sich nur dieses Gerät, nicht jedes dahinter
   ([Anleitung](monitoring.md#abhängigkeiten-zwischen-geräten)).
-- **Netzwerkkarte:** zeigt vom Internet über den Router bis zur VM, was hinter was hängt, mit Zustand und eigener Reihenfolge,
+- **Netzwerkkarte:** zeigt vom Internet über den Router bis zur VM, was hinter was hängt, mit Zustand und eigener Reihenfolge.
+  Abhängigkeiten ziehst du direkt auf der Karte. Sie steht
   senkrecht oder waagerecht, mit einklappbaren VMs, auch als Kachel auf dem Dashboard und dem Fernseher
   ([Anleitung](monitoring.md#netzwerkkarte)).
 - **Symbole:** Jedes Gerät bekommt automatisch ein passendes Symbol, z. B. Switch, Drucker oder NAS, oder du wählst selbst eines.
