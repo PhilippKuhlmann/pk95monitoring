@@ -344,6 +344,7 @@ func (c *Core) takeThresholds(cs CentralSettings, th model.CentralThresholds) {
 		}
 		return
 	}
+	before := c.Settings()
 	c.smu.Lock()
 	if cur := c.settings.Central; !cur.Enabled || !cur.Thresholds || !sameOrigin(cur.URL, cs.URL) {
 		c.smu.Unlock() // the settings changed while the push was under way
@@ -357,6 +358,7 @@ func (c *Core) takeThresholds(cs CentralSettings, th model.CentralThresholds) {
 	c.centralThr = got
 	c.smu.Unlock()
 	c.centralReset.Store(true) // tell the central instance now, not after the interval
+	c.rejudgeAll(before)
 	switch n := len(got.List); {
 	case n > 0:
 		c.Event("info", "Zentrale", "Schwellwerte der Zentrale übernommen", plural(n, "Schwellwert", "Schwellwerte")+".", nil, false)

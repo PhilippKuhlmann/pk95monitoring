@@ -441,7 +441,9 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
    A collection that ran into the deadline of the poll is never taken as complete (`expired` in `core/scheduler.go`).
    A polled device without a poll for max(10×interval, 15 min) becomes critical (`checkUnpolled`: no free poll slot).
 3. Threshold state needs `Count` consecutive bad values (`CheckStatus.Pending`), going back to ok
-   is immediate. Native states (service stopped …) are immediate.
+   is immediate. Changed thresholds (device, profile, all devices, Zentrale) apply at once: `rejudge` (`core/rejudge.go`)
+   evaluates the last values of the checks they concern again and syncs the alerts. The value counts once towards `Count`;
+   checks without current values and disabled devices wait for the next result. Native states (service stopped …) are immediate.
 4. States of a check, from good to bad: `ok`, `info`, `unknown`, `warn`, `crit`. `info` = fine, but worth knowing: updates
    to install (`updates`, `pve:updates:<node>` with `updates.pending` > 0; set in `evaluate` for all agent versions; security
    updates warn by the threshold of `updates.security`). It raises no alert and no message and counts as ok for the device, the

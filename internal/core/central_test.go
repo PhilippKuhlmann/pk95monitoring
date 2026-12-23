@@ -55,6 +55,7 @@ func TestCentralThresholds(t *testing.T) {
 		answer = a
 		mu.Unlock()
 		e.c.pushCentral(context.Background())
+		e.wait() // new thresholds may raise an alert, whose message reads the settings changed below
 		mu.Lock()
 		defer mu.Unlock()
 		return got.Central
@@ -83,9 +84,14 @@ func TestCentralThresholds(t *testing.T) {
 	if rep := push(`no json`); rep == nil || !rep.Accept || rep.Rev != "" || warn(disk) != 85 {
 		t.Fatalf("other receiver: %+v", rep)
 	}
+	id := e.agentDevice(t, "srv", nil)
+	e.report(t, id, diskCheck(75))
 	push(list)
 	if warn(disk) != 70 || warn(mem) != 60 || !e.c.centralReset.Load() {
 		t.Fatalf("not used: %v %v", warn(disk), warn(mem))
+	}
+	if cs := mustCheck(t, e.c.Status(id), "disk:/"); cs.State != model.StateWarn {
+		t.Errorf("not applied at once: %+v", cs)
 	}
 	fifty := 50.0
 	e.c.settings.Thresholds = []model.Threshold{{Metric: "mem.usage", Warn: &fifty}}
@@ -128,6 +134,9 @@ func TestCentralThresholds(t *testing.T) {
 	push(`{"thresholds":{"rev":"r0","list":[]}}`)
 	if warn(disk) != 85 || events("Schwellwerte der Zentrale entfernt") != 1 {
 		t.Fatalf("not taken back: %v", warn(disk))
+	}
+	if cs := mustCheck(t, e.c.Status(id), "disk:/"); cs.State != model.StateOK {
+		t.Errorf("not taken back at once: %+v", cs)
 	}
 	if b, _ := json.Marshal(e.c.Summary()); strings.Contains(string(b), `"central"`) {
 		t.Error("the read-only API must not carry the report")

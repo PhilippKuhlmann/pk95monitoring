@@ -146,7 +146,7 @@ func (c *Core) SaveDevice(d model.Device) (model.Device, map[string]string, erro
 	if d.Agent != nil {
 		rt.saved = d.Agent.LastSeen
 	}
-	// Drop the results of removed network checks; thresholds apply from the next poll.
+	// Drop the results of removed network checks.
 	valid := map[string]bool{}
 	for _, nc := range netChecksOf(d) {
 		valid[nc.Key()] = true
@@ -171,6 +171,9 @@ func (c *Core) SaveDevice(d model.Device) (model.Device, map[string]string, erro
 	rt.reindex(d) // removable media changed: vanished or absent
 	checks = reapplyRules(d, rt, checks, now)
 	checks = c.refreshDiscovery(d, rt, checks, now)
+	if old != nil {
+		checks, _ = c.rejudge(d, rt, checks, thresholdLists(*old, c.Settings()), now)
+	}
 	if old != nil && !old.Enabled && d.Enabled {
 		// Nobody looked at the device while it was off: what it had then raises no alert now.
 		// Agents went on reporting, only their network checks are old.

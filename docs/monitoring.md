@@ -468,7 +468,8 @@ hier ein:
   Das geht vor der Einstellung für alle Geräte.
 
 Gespeichert wird die Wahl als Schwellwert für „Ausstehende Updates“ und „Sicherheitsupdates“; unter *Schwellwerte* kannst du daraus auch z. B.
-„Warnung ab 5“ machen oder sie in einem Profil festlegen. Sie gilt ab der nächsten Abfrage.
+„Warnung ab 5“ machen oder sie in einem Profil festlegen. Sie gilt sofort, wie jeder geänderte Schwellwert: Der Server
+bewertet die letzten Werte neu.
 
 Nur einzelne Rechner ausnehmen: unter *Updates* den Rechner öffnen und oben „Überwachen“ auf „Ausblenden“ stellen.
 
