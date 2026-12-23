@@ -54,6 +54,7 @@ the overview for them. Shared types: `internal/model/model.go` (read it first �
 | `internal/netguard` | the one way the server opens connections; locked in the public demo (only loopback and the simulators' routes) |
 | `internal/fake` | demo modes (`PK95MON_DEMO=1`, `PK95_DEMO=1`): wires simulated PVE/SNMP/agents into core |
 | `internal/fake/fakehook` | embedded in the HTTP fakes: lets tests fail, cut or replace single answers and counts requests |
+| `internal/fake/fakeredirect` | simulated server that redirects a POST (other host, port or scheme), with the cases every client that posts secrets is tested with |
 | `internal/fake/fakepve` | simulated Proxmox VE API (httptest TLS server) – used by tests and demo |
 | `internal/fake/fakesnmp` | simulated SNMP devices (implements the snmp package's session interface), incl. a UniFi USW-Pro-24-PoE |
 | `internal/fake/fakenut` | simulated NUT server (upsd on 127.0.0.1) – used by tests and demo |
@@ -541,8 +542,11 @@ Stable keys, unique per device. Collectors and agent MUST use these patterns.
    - Alerts: one sync opens at most 50 alerts per device; at most 30 notifications per device in 10 minutes, the
      rest is summed up in one "<Gerät>: viele Meldungen auf einmal" per window (`notifyOverflow`).
    - SNMP walks stop after 50 000 PDUs or 16 MiB (`snmp.ErrWalkTooLarge`).
-   - Collectors with credentials follow redirects only to the same scheme, host and port (`httpx.SameOrigin`); the
-     network scan only on the scanned host. A panic in a collector or network check fails that poll
+   - Collectors with credentials follow redirects only to the same scheme, host and port (`httpx.SameOrigin`).
+     Clients that post secrets or data (agent registration and reports, central push, webhooks) follow only 307 and 308,
+     at most 3, to the same scheme, host and port or from http to https on the same host name (`httpx.KeepsPost`,
+     `httpx.PostOnly`); the error names scheme and host of the target. The network scan follows them only on the
+     scanned host. A panic in a collector or network check fails that poll
      (`recoverPoll`, logged with the stack) instead of ending the server; goroutines a collector or the network scan
      starts use `httpx.Recover` and lose only their part.
    - The SQLite file (and its `-wal`/`-shm`) is created or tightened to 0600.
@@ -1443,7 +1447,8 @@ is on and the address has the same origin. A changed list triggers the next push
 - Self-update when `AgentReply.Update` is set (setting `agent.auto_update`, default on): check the vendor's signature,
   download, verify SHA-256, replace binary, restart. Only over authenticated HTTPS (`Client.Authenticated`: CA or
   fingerprint, not `http://` or `--insecure`), never to an older version (a development build has no order), only from the server's own origin (absolute URLs elsewhere refused,
-  redirects only same-origin, at most 5).
+  redirects only same-origin, at most 5). So an agent that reaches a moved server only through a redirect does not get
+  a version that refuses this redirect for its reports (`TestMovedServer`).
 - Agent releases (`internal/release`, `cmd/pk95release`; same scheme as PK95 Patch): `agent-release.json` `{product, version,
   released, files:{<file name>:{sha256, size}}}` and `.sig` (base64 Ed25519 over `"pk95monitoring agent release v1\n"` + the exact
   bytes) lie next to the binaries; the server passes both on in `AgentUpdate.manifest` / `signature` and does not check them.

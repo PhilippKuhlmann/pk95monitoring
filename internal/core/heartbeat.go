@@ -7,9 +7,9 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
+	"pk95monitoring/internal/collect/httpx"
 	"pk95monitoring/internal/netguard"
 )
 
@@ -46,10 +46,7 @@ var heartbeatClient = &http.Client{Timeout: 20 * time.Second, Transport: netguar
 // address carries a token, which the client would hand to another one as the referrer, and the 200
 // of some other page is no sign that the heartbeat arrived.
 func heartbeatRedirect(req *http.Request, via []*http.Request) error {
-	from, to := via[len(via)-1].URL, req.URL
-	same := to.Scheme == from.Scheme && strings.EqualFold(to.Host, from.Host)
-	upgrade := from.Scheme == "http" && to.Scheme == "https" && strings.EqualFold(to.Hostname(), from.Hostname())
-	if (same || upgrade) && len(via) <= 3 {
+	if httpx.SameServer(via[len(via)-1].URL, req.URL) && len(via) <= 3 {
 		return nil
 	}
 	return http.ErrUseLastResponse

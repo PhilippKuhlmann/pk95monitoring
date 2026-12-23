@@ -79,6 +79,11 @@ Alle Befehle verstehen `--config PFAD` (Standard: die Konfigurationsdatei unten)
     oder, wenn du „Agents automatisch aktualisieren“ aus- und wieder einschaltest.
   - Der Weg zurück steckt im Agent, der das Update installiert: Beim Wechsel von Version 1.0.0-rc.1 oder älter gibt es ihn noch
     nicht, erst bei den Updates danach.
+- **Umzug des Servers:** Der Agent meldet sich nur bei der Adresse, mit der er installiert wurde. Einer Weiterleitung folgt er
+  nur mit HTTP 307 oder 308 auf demselben Server oder von `http://` zu `https://` auf demselben Hostnamen. Bekommt der
+  Server einen anderen Namen oder Port, führe den Installationsbefehl mit der neuen Adresse auf jedem Host noch einmal
+  aus: Über eine Weiterleitung von der alten Adresse kommen weder Meldungen noch Updates an, im Protokoll des Agents
+  steht dann „die Adresse leitet weiter auf …“.
 - **Server nicht erreichbar:** Der Agent hebt seine Meldungen auf (bis 1440 Stück und 32 MiB, die ältesten entfallen
   zuerst) und liefert sie nach.
 - **Abfrage schlägt fehl** (Hyper-V, SQL Server, SMART …): Nach drei verpassten Abfragen stehen die betroffenen Checks

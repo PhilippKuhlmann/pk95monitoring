@@ -53,6 +53,8 @@ letzte. War er kritisch, stehen in `crit_from`, `crit_to` (fehlt, solange oder f
 **Push zur Zentrale** (Einstellungen → Zentrale), wenn die Zentrale den Container nicht
 erreicht: alle N Minuten (Standard 5) geht dieselbe Zusammenfassung per `POST` an die eingetragene URL, mit
 `Authorization: Bearer <Token>`. Schlägt das fehl, steht einmalig eine Warnung unter Ereignisse.
+Weiterleitungen folgt der Server nur mit HTTP 307 oder 308 auf demselben Server oder von `http://` zu `https://` auf
+demselben Hostnamen. Sonst nennt die Warnung das Ziel – dann die endgültige Adresse eintragen.
 
 **Schwellwerte der Zentrale:** PK95 Zentrale kann in der Antwort auf den Push Schwellwerte mitgeben, die für alle Kunden
 gelten sollen. Sie greifen nur dort, wo hier nichts eingestellt ist: Gerät → Profil → alle Geräte → **Zentrale** →

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"pk95monitoring/internal/collect/httpx"
 	"pk95monitoring/internal/model"
 )
 
@@ -139,6 +140,8 @@ func NewClient(server, token, fingerprint string, insecure bool) (*Client, error
 	if err != nil {
 		return nil, err
 	}
+	// Key, token and reports stay on this server, and only its answers are used.
+	hc.CheckRedirect = httpx.PostOnly
 	srv := strings.TrimRight(server, "/")
 	dl := *hc
 	dl.Timeout = 0
@@ -178,6 +181,10 @@ func (c *Client) do(ctx context.Context, path string, body, out any) error {
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		var re *httpx.RedirectError
+		if errors.As(err, &re) {
+			return re // without the address http.Client puts in front
+		}
 		return err
 	}
 	defer resp.Body.Close()
@@ -261,6 +268,10 @@ func RegisterDevice(ctx context.Context, server, key, fingerprint string, insecu
 	if err != nil {
 		return model.AgentRegistered{}, err
 	}
+	return c.register(ctx, key, deviceID, node, token)
+}
+
+func (c *Client) register(ctx context.Context, key, deviceID, node, token string) (model.AgentRegistered, error) {
 	h := HostFacts(ctx)
 	req := model.AgentRegister{
 		Key: key, Token: token, AgentID: MachineID(), Hostname: h.Hostname, OS: h.OS, Platform: h.Platform,
