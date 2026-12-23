@@ -642,7 +642,7 @@ which joins several sources of one device. An attached device without a value us
 - `guests` are the VMs and containers from the checks of a node. A neighbour on the map that has the same host name as one of
   them is that VM (`guest`), which is then not listed twice. For an unplaced device `on` proposes the host.
 - UI `/map` "Netzwerkkarte" (`netMapLayout`): the way with the most devices behind it runs down the middle, the other
-  neighbours branch off left and right; boxes get narrower until the map fits, then it scrolls. Below 760 px an indented list.
+  neighbours branch off left and right; boxes get narrower until the map fits, then it scrolls. Below 620 px an indented list.
   Administrators change a dependency (`dependDialog`, shared with the device list) and the location there.
 
 ## Heartbeat (`core/heartbeat.go`)

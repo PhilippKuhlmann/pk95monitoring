@@ -1589,7 +1589,7 @@ PAGES["/devices"] = async (el, token) => {
 // page the way through the network runs down the middle: from every node on to the neighbour with
 // the most behind it; the other neighbours branch off to the left and right. A narrow page shows
 // the same tree as an indented list.
-const NM = { w: 212, min: 150, h: 46, gh: 28, gapX: 44, gapY: 10, row: 34, narrow: 760 }; // px; gh = height of a VM, min = narrowest box
+const NM = { w: 212, min: 150, h: 46, gh: 28, gapX: 44, gapY: 10, row: 34, narrow: 620 }; // px; gh = height of a VM, min = narrowest box
 const NM_GUESTS_KEY = "pk95mon-map-guests";
 
 // netMapTree: the nodes as {n: node, kids}, guests as {g: guest, kids: []}; the root is the monitoring.
@@ -1711,7 +1711,7 @@ PAGES["/map"] = async (el, token) => {
   };
   const draw = () => {
     const width = box.clientWidth - 24 - 32, html = netMapHTML(data, guests, width);
-    const old = qs(".nm-scroll", box), at = old && [old.scrollLeft, old.scrollTop];
+    const old = qs(".nm-scroll", box), at = old && shown === String(box.clientWidth) && [old.scrollLeft, old.scrollTop];
     const some = data.nodes.some((n) => n.guests.length), un = data.unplaced;
     [...sel].forEach((id) => { if (!un.some((n) => n.id === id)) sel.delete(id); });
     keepView(box, () => {
@@ -1750,7 +1750,12 @@ PAGES["/map"] = async (el, token) => {
   };
   await load();
   if (token !== pageToken) return;
-  onResize = () => { if (String(box.clientWidth) !== shown) draw(); };
+  // not only the window: folding the navigation changes the width too
+  const sizes = new ResizeObserver(() => {
+    if (token !== pageToken) sizes.disconnect();
+    else if (String(box.clientWidth) !== shown) draw();
+  });
+  sizes.observe(box);
   onPolled = () => { load().catch(() => {}); };
   every(30000, token, load);
 };

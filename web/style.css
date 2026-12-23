@@ -1646,6 +1646,7 @@ tr.row-link, .toner.row-link { cursor: pointer; }
 .nm-canvas path.loose { stroke-dasharray: 5 5; }
 .nm-at { position: absolute; }
 .nm-at > .nm-node { height: 100%; }
+.nm-at > .nm-root { --w: max(100%, 200px); width: var(--w); margin-left: calc((100% - var(--w)) / 2); }
 .nm-node { display: flex; align-items: center; gap: 2px; min-width: 0; background: var(--panel-2); border: 1px solid var(--line); border-left: 3px solid var(--faint); border-radius: var(--r-lg); color: var(--ink); }
 .nm-node:hover { border-color: var(--c500); }
 .nm-ok { border-left-color: var(--green-dot); }
