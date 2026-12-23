@@ -117,6 +117,9 @@ func TestTileGauge(t *testing.T) {
 	if d := e.tile(t, Tile{Metric: "disk.usage", Devices: []string{"beta"}, Crit: ptr(1)}); d.Items[0].State != model.StateOK {
 		t.Errorf("bars ignore the limits of a gauge: %+v", d.Items[0])
 	}
+	if d := e.tile(t, Tile{Metric: "disk.usage", Kind: TileScale, Devices: []string{"beta"}, Warn: ptr(10), Crit: ptr(20)}); *d.Items[0].Warn != 10 || *d.Items[0].Crit != 20 {
+		t.Errorf("a scale has limits of its own like a gauge: %+v", d.Items[0])
+	}
 	if _, errs, _ := e.c.PreviewTile(Tile{Metric: "disk.usage", Kind: TileGauge, Min: ptr(50), Max: ptr(50)}); errs["max"] == "" {
 		t.Errorf("empty scale: %v", errs)
 	}

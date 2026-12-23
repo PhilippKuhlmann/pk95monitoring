@@ -13,7 +13,7 @@ import (
 )
 
 // Boards are the dashboards users build themselves: named pages of tiles placed freely on a grid.
-// A tile shows one metric of the chosen devices as bars, columns, pie, donut, gauge, line or number,
+// A tile shows one metric of the chosen devices as bars, columns, pie, donut, gauge, scale, line or number,
 // a part of the overview (infotile.go), or a text or the time. Boards are shared by all users. The page "Übersicht" is the built-in one
 // (dashboard.go) until somebody arranges it their own way: then it is the board HomeBoard.
 
@@ -31,6 +31,7 @@ const (
 	TilePie    = "pie"    // a percentage: used/free per entry; anything else: shares of the sum
 	TileDonut  = "donut"  // like pie, as a ring
 	TileGauge  = "gauge"  // a dial with a needle and the ranges of the threshold
+	TileScale  = "scale"  // like gauge, as a straight bar with a mark at the value
 	TileLine   = "line"   // history
 	TileNumber = "number" // large figures
 	TileText   = "text"   // a text of the user's own
@@ -40,6 +41,7 @@ const (
 	TileProblems = "problems" // the open problems
 	TileOutlook  = "outlook"  // backups, storage, expiry dates and updates
 	TileEvents   = "events"   // what happened in the last hours
+	TileMap      = "map"      // the network map (netmap.go)
 )
 
 // What one entry of a tile stands for.
@@ -70,13 +72,15 @@ const (
 var ErrBoardChanged = errors.New("Das Dashboard wurde inzwischen an anderer Stelle geändert. Bitte die Seite neu laden.")
 
 var (
-	tileKinds  = []string{TileBar, TileColumn, TilePie, TileDonut, TileGauge, TileLine, TileNumber, TileText, TileClock, TileStatus, TileProblems, TileOutlook, TileEvents}
+	tileKinds  = []string{TileBar, TileColumn, TilePie, TileDonut, TileGauge, TileScale, TileLine, TileNumber, TileText, TileClock, TileStatus, TileProblems, TileOutlook, TileEvents, TileMap}
 	tileGroups = []string{GroupSeries, GroupDevice, GroupAll}
 	tileAggs   = []string{"max", "min", "avg", "sum"}
 	tileStats  = []string{"last", "avg", "max", "min"}
 	tileSorts  = []string{"value", "value_asc", "name"}
 	tileSizes  = []string{"s", "m", "l", "xl"}
 	tileAligns = []string{"left", "center", "right"}
+	mapFlows   = []string{"down", "right"}
+	mapGuests  = []string{"map", "below", "right", "closed"}
 	tileColors = []string{"state", "multi", "c0", "c1", "c2", "c3", "c4", "c5"}
 )
 
@@ -118,7 +122,7 @@ type Tile struct {
 	Y int `json:"y"`
 	W int `json:"w"`
 	H int `json:"h"`
-	// Gauge only: ends of the scale (nil = chosen by the values) and limits of the yellow and red
+	// Gauge and scale only: ends of the scale (nil = chosen by the values) and limits of the yellow and red
 	// range (both nil = the threshold of the device). Crit below Warn: low values are bad.
 	Min  *float64 `json:"min,omitempty"`
 	Max  *float64 `json:"max,omitempty"`
@@ -131,14 +135,18 @@ type Tile struct {
 	// Show lists what a clock shows besides hours and minutes, or the parts of the overview the tile
 	// shows (tileShows).
 	Show []string `json:"show,omitempty"`
+	// Map only: the way it runs from the internet on, and where the VMs of a host stand (closed: only
+	// their number).
+	Flow   string `json:"flow,omitempty"`   // down, right
+	Guests string `json:"guests,omitempty"` // map (as arranged there), below, right, closed
 }
 
 // hasData reports whether the tile shows anything of the monitoring.
 func (t Tile) hasData() bool { return t.Kind != TileText && t.Kind != TileClock }
 
-// limits are the limits of a gauge's own, if it has any.
+// limits are the limits of a gauge's or scale's own, if it has any.
 func (t Tile) limits() (model.Threshold, bool) {
-	if t.Kind != TileGauge || (t.Warn == nil && t.Crit == nil) {
+	if t.Kind != TileGauge && t.Kind != TileScale || (t.Warn == nil && t.Crit == nil) {
 		return model.Threshold{}, false
 	}
 	return model.Threshold{Metric: t.Metric, Warn: t.Warn, Crit: t.Crit, Below: t.Warn != nil && t.Crit != nil && *t.Crit < *t.Warn}, true
@@ -188,6 +196,7 @@ type TileData struct {
 	Problems []DashCheck     `json:"problems,omitempty"`
 	Outlook  *Outlook        `json:"outlook,omitempty"`
 	Events   []store.Event   `json:"events,omitempty"`
+	Map      *NetworkMap     `json:"map,omitempty"` // Unplaced is empty, Total its length
 }
 
 // BoardMetric is a metric a tile can show.
@@ -233,7 +242,9 @@ func validateTile(t *Tile, prefix string, errs map[string]string) {
 				n.Show = append(n.Show, s)
 			}
 		}
-		if t.isInfo() {
+		if t.Kind == TileMap { // always the whole network
+			n.Flow, n.Guests = t.Flow, t.Guests
+		} else if t.isInfo() {
 			n.Devices, n.Folders = tileTargets(*t)
 			if t.isList() {
 				n.Limit, n.Size = t.Limit, t.Size
@@ -244,6 +255,11 @@ func validateTile(t *Tile, prefix string, errs map[string]string) {
 		*t = n
 		if t.isList() {
 			number("limit", &t.Limit, maxTileLines, 1, maxTileLines, fmt.Sprintf("Zwischen 1 und %d angeben.", maxTileLines))
+		}
+		if t.Kind == TileMap {
+			oneOf("flow", &t.Flow, "down", mapFlows)
+			oneOf("guests", &t.Guests, "map", mapGuests)
+			return
 		}
 		if t.isInfo() && t.Kind != TileEvents && (len(t.Show) == 0 || slices.Equal(t.Show, []string{"acked"})) {
 			errs[prefix+"show"] = "Mindestens eine Angabe wählen."
@@ -261,7 +277,7 @@ func validateTile(t *Tile, prefix string, errs map[string]string) {
 		}
 		return
 	}
-	t.Text, t.Size, t.Align, t.Show = "", "", "", nil
+	t.Text, t.Size, t.Align, t.Show, t.Flow, t.Guests = "", "", "", nil, "", ""
 	if t.Metric = strings.TrimSpace(t.Metric); len(t.Metric) > 64 || !metricRe.MatchString(t.Metric) {
 		errs[prefix+"metric"] = "Messwert wählen."
 	}

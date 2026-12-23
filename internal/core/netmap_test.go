@@ -1,19 +1,26 @@
 package core
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
+	"pk95monitoring/internal/collect/snmp"
 	"pk95monitoring/internal/model"
 )
 
-// tree renders a map as "id<up", with "?" for a node whose way from the monitoring is not known.
+// tree renders a map as "id<up" with ^ = in the internet, ! = router, ? = no router in front.
 func tree(m NetworkMap) string {
 	var out []string
 	for _, n := range m.Nodes {
 		s := n.ID + "<" + n.Up
-		if n.Loose {
-			s += "?"
+		for _, x := range []struct {
+			on   bool
+			mark string
+		}{{n.Internet, "^"}, {n.Router, "!"}, {n.Loose, "?"}} {
+			if x.on {
+				s += x.mark
+			}
 		}
 		out = append(out, s)
 	}
@@ -57,45 +64,58 @@ func guestChk(key, name, state string) model.Check {
 	return c
 }
 
+func sophos(d *model.Device) { d.SNMP.Profile = snmp.ProfileSophos }
+
+func (e *env) change(t *testing.T, ch MapChange) {
+	t.Helper()
+	if errs, err := e.c.ChangeMap(ch); err != nil || errs != nil {
+		t.Fatal(errs, err)
+	}
+}
+
 func TestNetworkMap(t *testing.T) {
 	e := newEnv(t, Options{})
 	e.dev(t, "fw", "", nil)
 	e.dev(t, "sw", "fw", nil)
+	e.dev(t, "cam", "fw", nil)
 	e.dev(t, "pve", "sw", nil)
 	e.dev(t, "nas", "sw", nil)
 	e.dev(t, "branch", "", nil)
 	e.dev(t, "printer", "branch", nil)
 	e.dev(t, "lonely", "", nil)
 
-	// without a place the monitoring is in front of whatever nothing is in front of
+	// what others are behind goes before the rest; without a known router nothing is loose
 	m := e.c.NetworkMap()
-	if got, want := tree(m), "branch< printer<branch fw< sw<fw nas<sw pve<sw"; got != want {
-		t.Errorf("no place: %q, want %q", got, want)
+	if got, want := tree(m), "branch< fw< printer<branch sw<fw cam<fw nas<sw pve<sw"; got != want {
+		t.Errorf("no router: %q, want %q", got, want)
 	}
 	if got := unplaced(m); got != "lonely" {
 		t.Errorf("unplaced: %q", got)
 	}
 
-	// from the host of the monitoring on, the same lines lead to the switch and then to the firewall
+	// The place of the monitoring marks a device and changes no line.
+	before := tree(m)
 	if errs := e.locate(t, "pve", ""); errs != nil {
 		t.Fatal(errs)
 	}
-	m = e.c.NetworkMap()
-	if got, want := tree(m), "pve< sw<pve fw<sw nas<sw branch<? printer<branch"; got != want {
-		t.Errorf("on pve: %q, want %q", got, want)
+	if m = e.c.NetworkMap(); tree(m) != before {
+		t.Errorf("on pve: %q", tree(m))
 	}
-	// a host without any dependency is on the map as well
-	e.locate(t, "lonely", "")
-	if m = e.c.NetworkMap(); !strings.HasPrefix(tree(m), "lonely< branch<?") || unplaced(m) != "" {
-		t.Errorf("on lonely: %q, unplaced %q", tree(m), unplaced(m))
+	for _, n := range m.Nodes {
+		if n.Monitor != (n.ID == "pve") {
+			t.Errorf("%s: monitor %v", n.ID, n.Monitor)
+		}
+	}
+	if e.locate(t, "lonely", ""); !e.c.NetworkMap().Unplaced[0].Monitor {
+		t.Error("the monitoring is not marked on a device without a place")
 	}
 
 	// a deleted host counts as no place, and other settings can still be saved
 	if err := e.c.DeleteDevice("lonely"); err != nil {
 		t.Fatal(err)
 	}
-	if m = e.c.NetworkMap(); m.Location.Device != "" || !strings.HasPrefix(tree(m), "branch< ") {
-		t.Errorf("deleted: %+v %q", m.Location, tree(m))
+	if m = e.c.NetworkMap(); m.Location.Device != "" {
+		t.Errorf("deleted: %+v", m.Location)
 	}
 	s := e.c.Settings()
 	s.General.Instance = "Muster"
@@ -104,6 +124,122 @@ func TestNetworkMap(t *testing.T) {
 	}
 	if errs := e.locate(t, "gone", ""); errs["location.device"] == "" {
 		t.Errorf("unknown device accepted: %v", errs)
+	}
+}
+
+// First the internet, then the routers, then what is behind them.
+func TestNetworkMapPlaces(t *testing.T) {
+	e := newEnv(t, Options{})
+	website := func(host, target string) func(*model.Device) {
+		return func(d *model.Device) {
+			d.Type, d.SNMP, d.Host = model.TypeNet, nil, host
+			d.Checks = []model.NetCheck{{ID: "c1", Type: model.NetHTTP, Name: "x", Target: target}}
+		}
+	}
+	e.dev(t, "fw", "", sophos)
+	e.dev(t, "web", "fw", website("www.muster.example", "https://www.muster.example/"))
+	e.dev(t, "intra", "fw", website("wiki.muster.lan", "https://wiki.muster.lan/"))
+	e.dev(t, "sw", "", nil)
+	e.dev(t, "ap", "sw", nil)
+	e.dev(t, "box", "", nil)
+	m := e.c.NetworkMap()
+	if got, want := tree(m), "fw<! sw<? web<^ intra<fw ap<sw"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if unplaced(m) != "box" {
+		t.Errorf("unplaced %q", unplaced(m))
+	}
+	for _, n := range m.Nodes { // the dependency of the website is still known
+		if n.ID == "web" && n.DependsOn != "fw" {
+			t.Errorf("web depends on %q", n.DependsOn)
+		}
+	}
+
+	e.change(t, MapChange{Places: map[string]string{"web": PlaceNetwork, "box": PlaceRouter, "intra": PlaceInternet, "gone": PlaceRouter}})
+	if got, want := tree(e.c.NetworkMap()), "fw<! sw<? box<! intra<^ web<fw ap<sw"; got != want {
+		t.Errorf("changed: %q, want %q", got, want)
+	}
+	if errs, _ := e.c.ChangeMap(MapChange{Places: map[string]string{"box": "moon"}}); errs["place"] == "" {
+		t.Error("unknown place accepted")
+	}
+	e.change(t, MapChange{Places: map[string]string{"web": "", "box": "", "intra": ""}})
+	if got := e.c.NetworkMap(); tree(got) != tree(m) {
+		t.Errorf("back: %q", tree(got))
+	}
+	// something behind it: it is on the way, not at the side
+	e.dev(t, "vps", "web", nil)
+	if got := tree(e.c.NetworkMap()); !strings.Contains(got, "web<fw") || !strings.Contains(got, "vps<web") {
+		t.Errorf("web with a device behind it: %q", got)
+	}
+}
+
+func TestNetworkMapOrder(t *testing.T) {
+	e := newEnv(t, Options{})
+	for _, id := range []string{"a", "b", "c", "d"} {
+		e.dev(t, id, map[bool]string{true: "", false: "a"}[id == "a"], nil)
+	}
+	e.change(t, MapChange{Order: []string{"d", "b", "c", "b", "gone"}})
+	m := e.c.NetworkMap()
+	if got, want := tree(m), "a< d<a b<a c<a"; got != want || !m.Ordered {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	// a new device goes behind, changing others and a restart keep the order
+	e.dev(t, "aa", "a", nil)
+	e.dev(t, "z", "d", nil)
+	e.dev(t, "y", "d", nil)
+	e.change(t, MapChange{Order: []string{"z", "y"}})
+	want := "a< d<a b<a c<a aa<a z<d y<d"
+	if got := tree(e.c.NetworkMap()); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	var stored MapLayout
+	if err := e.c.St.GetSetting(keyMap, &stored); err != nil || strings.Join(stored.Order, " ") != "z y d b c" {
+		t.Errorf("stored %v %v", stored, err)
+	}
+	e.change(t, MapChange{Reset: true})
+	if m = e.c.NetworkMap(); tree(m) != "a< d<a aa<a b<a c<a y<d z<d" || m.Ordered {
+		t.Errorf("reset: %q", tree(m))
+	}
+}
+
+func TestNetworkMapSides(t *testing.T) {
+	e := newEnv(t, Options{})
+	e.dev(t, "a", "", nil)
+	e.dev(t, "b", "a", nil)
+	side := func(id string) string {
+		m := e.c.NetworkMap()
+		return m.Nodes[slices.IndexFunc(m.Nodes, func(n MapNode) bool { return n.ID == id })].Side
+	}
+	e.change(t, MapChange{Sides: map[string]string{"a": SideRight, "b": SideBelow, "gone": SideRight}})
+	e.change(t, MapChange{Order: []string{"b"}})
+	if side("a") != SideRight || side("b") != SideBelow || !e.c.NetworkMap().Ordered {
+		t.Errorf("a %q, b %q", side("a"), side("b"))
+	}
+	e.change(t, MapChange{Sides: map[string]string{"b": ""}})
+	var stored MapLayout
+	if err := e.c.St.GetSetting(keyMap, &stored); err != nil || len(stored.Sides) != 1 || stored.Sides["a"] != SideRight {
+		t.Errorf("stored %v %v", stored, err)
+	}
+	if errs, _ := e.c.ChangeMap(MapChange{Sides: map[string]string{"a": "left"}}); errs["side"] == "" || side("a") != SideRight {
+		t.Errorf("unknown side: %v", errs)
+	}
+	e.change(t, MapChange{Reset: true})
+	if side("a") != "" || e.c.NetworkMap().Ordered {
+		t.Errorf("reset: %q", side("a"))
+	}
+}
+
+func TestPublicHost(t *testing.T) {
+	for h, want := range map[string]bool{"8.8.8.8": true, "www.muster.example": true, "2001:4860:4860::8888": true, "Shop.Muster.Example.": true,
+		"192.168.1.1": false, "100.64.1.1": false, "::ffff:10.0.0.1": false, "fe80::1": false, "127.0.0.1": false, "nas": false, "nas.lan": false, "fritz.box": false, "x.fritz.box": false, "": false} {
+		if got := publicHost(h); got != want {
+			t.Errorf("%q: %v", h, got)
+		}
+	}
+	for in, want := range map[string]string{"https://a.example:8443/x": "a.example", "a.example:25": "a.example", "a.example": "a.example", "[2001:db8::1]:443": "2001:db8::1"} {
+		if got := targetHost(in); got != want {
+			t.Errorf("target %q: %q", in, got)
+		}
 	}
 }
 
@@ -157,10 +293,22 @@ func TestNetworkMapGuests(t *testing.T) {
 			t.Errorf("suggestion for %s: %+v", n.ID, n.On)
 		}
 	}
-	// the monitoring placed on the device of the VM itself: its host comes next
-	e.locate(t, "sql01", "")
-	if m = e.c.NetworkMap(); tree(m) != "sql01< pve<sql01" || strings.Contains(guestNames(m.Nodes[1].Guests), "sql01") {
-		t.Errorf("on sql01: %q, guests %q", tree(m), guestNames(m.Nodes[1].Guests))
+	// the monitoring in a VM that is a device itself: that one is marked
+	e.locate(t, "pve", "pve:vm:100")
+	if m = e.c.NetworkMap(); !m.Nodes[1].Monitor || m.Nodes[0].Monitor {
+		t.Errorf("in sql01: %+v", m.Nodes)
+	}
+}
+
+// A firewall that runs as a VM on the host behind it stands for that VM.
+func TestNetworkMapFirewallVM(t *testing.T) {
+	e := newEnv(t, Options{})
+	e.dev(t, "fw", "", sophos)
+	e.dev(t, "pve", "fw", nil)
+	e.poll("pve", nil, guestChk("pve:vm:100", "VM 100 fw", model.StateOK))
+	m := e.c.NetworkMap()
+	if tree(m) != "fw<! pve<fw" || m.Nodes[0].Guest != "VM 100 fw" || len(m.Nodes[1].Guests) != 0 {
+		t.Errorf("%q: %+v", tree(m), m.Nodes)
 	}
 }
 
@@ -179,7 +327,41 @@ func TestNetworkMapAttached(t *testing.T) {
 	if got := e.c.Settings().Location.Device; got != p.ID {
 		t.Errorf("place %q, want the parent", got)
 	}
-	if got, want := tree(e.c.NetworkMap()), p.ID+"< sw<"+p.ID; got != want {
-		t.Errorf("tree %q, want %q", got, want)
+	if m := e.c.NetworkMap(); !m.Nodes[1].Monitor {
+		t.Errorf("the parent is not marked: %+v", m.Nodes)
+	}
+}
+
+// The tile has the whole map, but of the devices without a place only their number.
+func TestMapTile(t *testing.T) {
+	e := newEnv(t, Options{})
+	sw := e.agentDevice(t, "switch", nil)
+	host := e.agentDevice(t, "host", func(d *model.Device) { d.DependsOn = sw })
+	e.agentDevice(t, "alone", nil)
+	e.report(t, host, guestChk("pve:vm:101", "VM 101 web", model.StateOK))
+
+	d := e.tile(t, Tile{Kind: TileMap, Devices: []string{sw}, Limit: 3})
+	if d.Map == nil || tree(*d.Map) != "switch< host<switch" || guestNames(d.Map.Nodes[1].Guests) != "VM 101 web" {
+		t.Fatalf("map: %+v", d.Map)
+	}
+	if d.Total != 1 || d.Map.Unplaced == nil || len(d.Map.Unplaced) != 0 {
+		t.Errorf("without a place: %d, %+v", d.Total, d.Map.Unplaced)
+	}
+
+	b, errs, err := e.c.SaveBoard(Board{Name: "TV", Tiles: []Tile{{Kind: TileMap, Devices: []string{sw}, Show: []string{"x"}}, {Kind: TileMap, Flow: "right", Guests: "closed"}, {Kind: TileText, Text: "x", Flow: "right"}}})
+	if err != nil || len(errs) > 0 {
+		t.Fatalf("save: %v %v", errs, err)
+	}
+	if m := b.Tiles[0]; m.Flow != "down" || m.Guests != "map" || len(m.Devices) != 0 || m.Show != nil {
+		t.Errorf("defaults: %+v", m)
+	}
+	if m := b.Tiles[1]; m.Flow != "right" || m.Guests != "closed" {
+		t.Errorf("chosen: %+v", m)
+	}
+	if b.Tiles[2].Flow != "" {
+		t.Errorf("a text has a direction: %+v", b.Tiles[2])
+	}
+	if _, errs, _ = e.c.SaveBoard(Board{Name: "x", Tiles: []Tile{{Kind: TileMap, Flow: "up", Guests: "left"}}}); errs["tiles.0.flow"] == "" || errs["tiles.0.guests"] == "" {
+		t.Errorf("accepted: %v", errs)
 	}
 }

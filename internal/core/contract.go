@@ -201,6 +201,7 @@ type DeviceRow struct {
 	ID               string      `json:"id"`
 	Name             string      `json:"name"`
 	Type             string      `json:"type"`
+	Icon             string      `json:"icon"` // its symbol, chosen or worked out (icon.go)
 	Host             string      `json:"host"`
 	Group            string      `json:"group"`
 	Enabled          bool        `json:"enabled"`
@@ -283,16 +284,17 @@ type Core struct {
 	settings Settings
 	enroll   string
 
-	mu      sync.Mutex // guards devices, rt, open, windows and winActive
-	devices map[string]model.Device
-	rollout *agentRollout // loaded with the first use (loadRollout)
-	rt      map[string]*devState
-	open    map[string]*openAlert // by alertKey(device, check)
-	windows map[string]MaintWindow
-	upd     updateRuntime         // server update check
-	bak     serverBackupState     // backups of the server (serverbackup.go)
-	nrules  map[string]NotifyRule // notification rules
-	digests map[string]int64      // rule ID → end of the last summarised quiet time
+	mu        sync.Mutex // guards devices, rt, open, windows and winActive
+	devices   map[string]model.Device
+	mapLayout MapLayout     // guarded by mu
+	rollout   *agentRollout // loaded with the first use (loadRollout)
+	rt        map[string]*devState
+	open      map[string]*openAlert // by alertKey(device, check)
+	windows   map[string]MaintWindow
+	upd       updateRuntime         // server update check
+	bak       serverBackupState     // backups of the server (serverbackup.go)
+	nrules    map[string]NotifyRule // notification rules
+	digests   map[string]int64      // rule ID → end of the last summarised quiet time
 	// winActive is the start of the running occurrence per window (for the begin/end events).
 	winActive map[string]int64
 	// growth is the storage growth in percentage points per day by forecastKey (forecast.go).

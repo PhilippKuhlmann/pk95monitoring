@@ -42,6 +42,7 @@ type DashCheck struct {
 	DeviceID   string `json:"device_id"`
 	Device     string `json:"device"` // "<parent> / <agent>" for an attached agent
 	DeviceType string `json:"device_type"`
+	Icon       string `json:"icon"` // symbol of the device
 	Folder     string `json:"folder,omitempty"`
 	Key        string `json:"key"`
 	Name       string `json:"name"`
@@ -63,6 +64,7 @@ func (c *Core) dashboard(now int64, keep func(model.Device) bool) (t Totals, off
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	offline, problems, infos = []DashCheck{}, []DashCheck{}, []DashCheck{}
+	kids := c.childMap()
 	for _, d := range c.devices {
 		if keep != nil && !keep(d) {
 			continue
@@ -97,7 +99,7 @@ func (c *Core) dashboard(now int64, keep func(model.Device) bool) (t Totals, off
 			if msg == "" {
 				msg = cs.Message
 			}
-			l := DashCheck{DeviceID: d.ID, Device: c.displayName(d), DeviceType: d.Type, Folder: folder, Key: cs.Key,
+			l := DashCheck{DeviceID: d.ID, Device: c.displayName(d), DeviceType: d.Type, Icon: c.iconOf(d, kids), Folder: folder, Key: cs.Key,
 				Name: cs.Name, Group: cs.Group, State: cs.State, Message: msg, Since: cs.Since, Acked: cs.Acked}
 			if connectivity(cs.Key) && cs.State == model.StateCrit {
 				if u, ok := c.causeOf(d); ok {

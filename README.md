@@ -35,7 +35,7 @@ Oberfläche: was sie bedeuten und was zu tun ist.
 
 Dazu kommen:
 
-- **Eigene Dashboards** aus Balken, Säulen, Torten, Ringen, Tachos, Verläufen, Zahlen, offenen Problemen, Text und Uhr, z. B. für alle Hardware-Server – auch im Vollbild auf dem Fernseher, etwa mit einem Raspberry Pi. Die Übersichtsseite lässt sich genauso frei gestalten
+- **Eigene Dashboards** aus Balken, Säulen, Torten, Ringen, Tachos, Ampelbalken, Verläufen, Zahlen, offenen Problemen, Netzwerkkarte, Text und Uhr, z. B. für alle Hardware-Server – auch im Vollbild auf dem Fernseher, etwa mit einem Raspberry Pi. Die Übersichtsseite lässt sich genauso frei gestalten
 - **Alarme** per E-Mail, Telegram, ntfy, Gotify oder Webhook – mit Regeln, Eskalation, Ruhezeiten und Wartungsfenstern
 - **Abhängigkeiten:** Fällt ein Switch aus, meldet sich nur er und nicht jedes Gerät dahinter
 - **Netzwerkkarte**, die zeigt, welches Gerät und welche VM hinter welchem Gerät hängt

@@ -51,8 +51,29 @@ func (s *Server) listDevices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"devices": rows(s.C.Rows()), "groups": strs(s.C.Groups())})
 }
 
-// networkMap returns the devices as a tree from the monitoring on (core/netmap.go).
+// networkMap returns the devices as a tree from the internet on (core/netmap.go).
 func (s *Server) networkMap(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.C.NetworkMap())
+}
+
+// changeMap saves the order of devices on the map or their place, see core.MapChange.
+func (s *Server) changeMap(w http.ResponseWriter, r *http.Request) {
+	var req core.MapChange
+	if !decode(w, r, &req) {
+		return
+	}
+	if len(req.Order) > 10000 || len(req.Places) > 10000 || len(req.Sides) > 10000 {
+		writeErr(w, http.StatusBadRequest, "Zu viele Geräte auf einmal.")
+		return
+	}
+	errs, err := s.C.ChangeMap(req)
+	if fieldErrs(w, errs) {
+		return
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, s.C.NetworkMap())
 }
 
@@ -98,6 +119,7 @@ func (s *Server) getDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	out := map[string]any{"device": view(d), "status": st, "alerts": alertList(s.C.ExplainAlerts(alerts)),
 		"windows": s.C.DeviceWindows(id), "critical_default": critical, "depends": s.C.Depends(id)}
+	out["icon"], out["icon_auto"] = s.C.DeviceIcon(id)
 	if d.Type != model.TypeAgent {
 		list := []attachedOut{}
 		for _, a := range kids {
@@ -748,6 +770,30 @@ func (s *Server) setDepends(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n, errs, err := s.C.SetDepends(req.IDs, req.DependsOn)
+	if fieldErrs(w, errs) {
+		return
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"changed": n})
+}
+
+// setIcon sets the symbol of devices: {ids: [...], icon: "printer" or "" (work it out)}.
+func (s *Server) setIcon(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs  []string `json:"ids"`
+		Icon string   `json:"icon"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if len(req.IDs) > 10000 {
+		writeErr(w, http.StatusBadRequest, "Zu viele Geräte auf einmal.")
+		return
+	}
+	n, errs, err := s.C.SetIcon(req.IDs, req.Icon)
 	if fieldErrs(w, errs) {
 		return
 	}
