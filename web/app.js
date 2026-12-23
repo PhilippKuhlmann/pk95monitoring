@@ -8126,7 +8126,7 @@ function screenPage() {
   screenPage.no = () => Math.floor((Date.now() - since) / PAGE);
   let pose = "", roll = null, due = Infinity; // what stands on the screen and how, its scrolling, when the next dashboard comes
   document.body.classList.add("screen");
-  app.innerHTML = `<header class="scr-bar"><img src="/logo.svg" alt=""><b data-s-inst></b><span data-s-name></span><span class="scr-dots" data-s-dots></span>
+  app.innerHTML = `<header class="scr-bar"><img src="/logo.svg" alt=""><b data-s-inst></b><span data-s-name></span><span class="scr-dots" data-s-dots></span><span class="scr-next" data-s-next></span>
     <span class="scr-state" data-s-state></span><time data-s-time></time></header><main class="scr-view" data-s-view><div class="scr-msg"><span class="spinner"></span></div></main>`;
   const put = (sel, html) => { const n = qs(sel, app); if (n.innerHTML !== html) n.innerHTML = html; };
   const get = async (path) => {
@@ -8138,11 +8138,21 @@ function screenPage() {
   };
   const message = (title, text) => { shown = ""; put("[data-s-view]", `<div class="scr-msg">${icon("desktop")}<b>${esc(title)}</b><p>${esc(text)}</p></div>`); };
 
+  // count shows how long it takes until the next dashboard comes: as a time, and as the bar of this one, which runs empty
+  // (it takes a second to get to its length)
+  const count = (now) => {
+    const on = qs("[data-s-dots] .on b", app), left = Math.max(0, due - now), s = Math.ceil(left / 1000);
+    if (!on) { put("[data-s-next]", ""); return; }
+    if (due === Infinity) return; // it is just being read
+    put("[data-s-next]", `<span>Wechsel in</span> <b>${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}</b>`);
+    on.style.transform = `scaleX(${(Math.max(0, left - 1000) / Math.max(1, due - since)).toFixed(3)})`;
+  };
   const bar = () => {
     const now = Date.now(), b = cfg && cfg.boards[at], stale = ok && (now - ok > STALE);
     put("[data-s-inst]", esc(cfg ? cfg.instance || "PK95 Monitoring" : "PK95 Monitoring"));
     put("[data-s-name]", b ? esc(b.name) : "");
-    put("[data-s-dots]", cfg && cfg.boards.length > 1 ? cfg.boards.map((_, i) => `<i${i === at ? ' class="on"' : ""}></i>`).join("") : "");
+    put("[data-s-dots]", cfg && cfg.boards.length > 1 ? cfg.boards.map((_, i) => (i === at ? '<i class="on"><b></b></i>' : "<i></i>")).join("") : "");
+    count(now);
     const n = (v, one, many, tone) => (v ? pill(`${v} ${v === 1 ? one : many}`, tone, true) : "");
     put("[data-s-state]", locked || !cfg ? "" : stale ? pill(`Nicht live · Stand ${CLOCK_F.t.format(ok)}`, "rose", true)
       : n(cfg.crit, "kritischer Alarm", "kritische Alarme", "rose") + n(cfg.warn, "Warnung", "Warnungen", "amber") || pill("Keine offenen Alarme", "green", true));
@@ -8204,6 +8214,7 @@ function screenPage() {
     fill();
     const pages = Math.max(0, ...qsa("[data-pages]", view).map((x) => +x.dataset.pages));
     due = Math.max(due, since + pages * PAGE); // long lists are shown to their end
+    count(Date.now());
   };
   const fill = (only) => {
     const b = cfg.boards[at], d = values.get(b.id) || {}, secs = qsa("[data-s-view] .tile", app);

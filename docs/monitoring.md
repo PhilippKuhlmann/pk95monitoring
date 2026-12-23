@@ -435,7 +435,8 @@ Ein Klick auf einen Eintrag öffnet den Check oder das Gerät dazu. Die Werte ak
 
 Für einen Bildschirm an der Wand braucht es keine Anmeldung, sondern einen geheimen Link. Unter **Dashboards →
 Fernseher** richtet ihn ein Administrator ein: Name, ein oder mehrere Dashboards, hell oder dunkel. Mehrere Dashboards
-wechseln sich ab, ohne Angabe alle 30 Sekunden.
+wechseln sich ab, ohne Angabe alle 30 Sekunden. Wie lange es bis zum nächsten dauert, zeigt oben ein Countdown („Wechsel in 0:23“)
+mit einem Balken, der dazu leerläuft.
 
 - Der Link öffnet das Dashboard im Vollbild, passend zur Größe des Bildschirms. Oben stehen der Name, die offenen
   kritischen Alarme und Warnungen (ohne quittierte) und die Uhrzeit. Reißt die Verbindung ab, bleiben die letzten Werte

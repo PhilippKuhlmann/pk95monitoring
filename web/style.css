@@ -1877,13 +1877,16 @@ body.screen { overflow: hidden; } body.screen.idle { cursor: none; }
 .scr-bar img { width: 1.8em; height: 1.8em; } .scr-bar b { font-weight: 600; }
 .scr-bar [data-s-inst], .scr-bar [data-s-name] { overflow: hidden; text-overflow: ellipsis; } .scr-bar [data-s-name] { color: var(--muted); }
 .scr-bar time { font-size: 1.5em; font-weight: 600; font-variant-numeric: tabular-nums; }
-.scr-dots { display: flex; gap: 0.4em; } .scr-dots i { width: 0.5em; height: 0.5em; border-radius: 50%; background: var(--control); } .scr-dots i.on { background: var(--accent); }
+.scr-dots { display: flex; gap: 0.4em; } .scr-dots i { width: 0.5em; height: 0.5em; border-radius: 50%; background: var(--control); }
+.scr-dots i.on { width: 3em; border-radius: 0.25em; overflow: hidden; } .scr-dots i.on b { display: block; height: 100%; background: var(--accent); transform-origin: 0 0; transition: transform 1s linear; }
+.scr-next { font-size: 0.85em; color: var(--muted); font-variant-numeric: tabular-nums; } .scr-next b { color: var(--ink); }
 .scr-state { display: flex; gap: 0.6em; margin-left: auto; } .scr-state .pill { font-size: 0.85em; padding: 0.3em 0.7em; line-height: 1.3; }
 /* a phone or a small tablet held upright: the alarms get a line of their own, the dashboard's name stays */
 @media (max-width: 720px) {
   .scr-bar { flex-wrap: wrap; row-gap: 0.5em; }
   .scr-bar :is([data-s-inst], [data-s-name]) { flex: 1 1 0; min-width: 0; }
   .scr-bar [data-s-inst]:has(+ [data-s-name]:not(:empty)) { display: none; }
+  .scr-next span { display: none; }
   .scr-state { order: 1; flex: 1 0 100%; flex-wrap: wrap; margin-left: 0; }
 }
 .scr-view { flex: 1; min-height: 0; position: relative; overflow: hidden; margin: 0; padding: 0; }
