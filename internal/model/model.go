@@ -813,6 +813,7 @@ type HiddenCheck struct {
 	Key   string `json:"key"`
 	Name  string `json:"name"`
 	Group string `json:"group,omitempty"`
+	Node  string `json:"node,omitempty"` // Proxmox: the node it is on (fact "Knoten"), VMs move
 }
 
 // DeviceStatus is the runtime state of a device (kept in memory, persisted in the store).

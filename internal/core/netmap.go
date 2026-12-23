@@ -79,9 +79,23 @@ type MapGuest struct {
 	Name     string `json:"name"`
 	State    string `json:"state"`
 	Monitor  bool   `json:"monitor,omitempty"` // the monitoring runs in it
+	Node     string `json:"node,omitempty"`    // the node of a cluster it is on now
 	mapCalm
 	test bool // not business-critical
+	off  bool // its check is switched off
 }
+
+// MapHost is a node of a cluster on the map.
+type MapHost struct {
+	DeviceID string `json:"device_id"`
+	Key      string `json:"key,omitempty"` // its check, "" when that is switched off
+	Name     string `json:"name"`
+	State    string `json:"state"`
+	mapCalm
+}
+
+// factNode is the fact of a Proxmox check that names its node.
+const factNode = "Knoten"
 
 // MapNode is a device on the map (attached ones are part of their parent).
 type MapNode struct {
@@ -109,14 +123,22 @@ type MapNode struct {
 	Place   string `json:"place,omitempty"`   // MapLayout.Places
 	Side    string `json:"side,omitempty"`    // MapLayout.Sides
 	Monitor bool   `json:"monitor,omitempty"` // the monitoring runs on it, or it is the VM with the monitoring
-	// Guest is the name of the VM or container of the neighbour on the map that this device is.
-	Guest string `json:"guest,omitempty"`
-	// GuestOf is the host in whose list the device is drawn, because it is that VM and nothing is
-	// behind it; GuestCheck is the check of the VM there.
-	GuestOf    string     `json:"guest_of,omitempty"`
+	// Guest is the name of the VM or container that this device is, GuestCheck its check and GuestAt
+	// its host.
+	Guest      string     `json:"guest,omitempty"`
 	GuestCheck *MapGuest  `json:"guest_check,omitempty"`
-	GuestSet   string     `json:"guest_set,omitempty"` // MapLayout.Guests
-	Guests     []MapGuest `json:"guests"`
+	GuestAt    *DependRef `json:"guest_at,omitempty"`
+	// GuestOf is that host when the device is drawn in its list, because nothing is behind it.
+	GuestOf string `json:"guest_of,omitempty"`
+	// GuestRef: the device has a place of its own away from its host, e.g. a firewall that the host
+	// itself is behind. The list of the host refers to it.
+	GuestRef bool       `json:"guest_ref,omitempty"`
+	GuestSet string     `json:"guest_set,omitempty"` // MapLayout.Guests
+	Guests   []MapGuest `json:"guests"`
+	// GuestsOff are the VMs whose check is switched off. They are not drawn, but a device can be one.
+	GuestsOff []MapGuest `json:"guests_off,omitempty"`
+	// Hosts are the nodes of a cluster, between which its VMs move; none for a single server.
+	Hosts []MapHost `json:"hosts,omitempty"`
 	mapCalm
 	// On is the host of a VM with the same name, for a device that has no place yet.
 	On *DependRef `json:"on,omitempty"`
@@ -162,6 +184,8 @@ func (c *Core) NetworkMap() NetworkMap {
 				Enabled: r.Enabled, Maintenance: r.MaintenanceUntil > now, Guests: c.mapGuests(d, kids[d.ID]), Place: c.mapLayout.Places[r.ID], Side: c.mapLayout.Sides[r.ID],
 				GuestSet: c.mapLayout.Guests[r.ID]}
 			n := byID[r.ID]
+			n.GuestsOff = c.mapGuestsOff(d, kids[d.ID])
+			n.Hosts = c.mapHosts(d, kids[d.ID], n.Guests, n.GuestsOff)
 			n.State, n.mapCalm = calm(r.State, false, d.Test)
 			byID[r.ID] = n
 			order = append(order, r.ID)
@@ -429,7 +453,7 @@ func (c *Core) mapGuests(d model.Device, kids []model.Device) []MapGuest {
 		}
 		for _, cs := range rt.st.Checks {
 			if _, ok := guestHost(cs.Key, cs.Name); ok {
-				g := MapGuest{DeviceID: x.ID, Key: cs.Key, Name: cs.Name, test: !x.Critical(cs.Key)}
+				g := MapGuest{DeviceID: x.ID, Key: cs.Key, Name: cs.Name, Node: cs.Facts[factNode], test: !x.Critical(cs.Key)}
 				g.State, g.mapCalm = calm(cs.State, cs.Acked, g.test)
 				out = append(out, g)
 			}
@@ -438,12 +462,69 @@ func (c *Core) mapGuests(d model.Device, kids []model.Device) []MapGuest {
 	return out
 }
 
+// mapGuestsOff lists the VMs and containers whose check is switched off by a rule. Nobody looks at
+// them, so they are ok: the device that is such a VM shows its own state. Caller holds c.mu.
+func (c *Core) mapGuestsOff(d model.Device, kids []model.Device) []MapGuest {
+	var out []MapGuest
+	for _, x := range append([]model.Device{d}, kids...) {
+		rt := c.rt[x.ID]
+		if rt == nil {
+			continue
+		}
+		for _, h := range rt.st.Hidden {
+			if _, ok := guestHost(h.Key, h.Name); ok {
+				out = append(out, MapGuest{DeviceID: x.ID, Key: h.Key, Name: h.Name, Node: h.Node, State: model.StateOK, off: true})
+			}
+		}
+	}
+	return out
+}
+
+// mapHosts lists the nodes of a cluster: those with a check and those that a VM is on. With less than
+// two there is nothing to tell apart, and the VMs (lists) lose their node. Caller holds c.mu.
+func (c *Core) mapHosts(d model.Device, kids []model.Device, lists ...[]MapGuest) []MapHost {
+	var out []MapHost
+	seen := map[string]bool{}
+	for _, x := range append([]model.Device{d}, kids...) {
+		rt := c.rt[x.ID]
+		if rt == nil {
+			continue
+		}
+		for _, cs := range rt.st.Checks {
+			if name, ok := strings.CutPrefix(cs.Key, "pve:node:"); ok && !seen[name] {
+				seen[name] = true
+				h := MapHost{DeviceID: x.ID, Key: cs.Key, Name: name}
+				h.State, h.mapCalm = calm(cs.State, cs.Acked, !x.Critical(cs.Key))
+				out = append(out, h)
+			}
+		}
+	}
+	for _, l := range lists {
+		for _, g := range l {
+			if g.Node != "" && !seen[g.Node] {
+				seen[g.Node] = true
+				out = append(out, MapHost{DeviceID: g.DeviceID, Name: g.Node, State: model.StateOK})
+			}
+		}
+	}
+	if len(out) > 1 {
+		return out
+	}
+	for _, l := range lists {
+		for i := range l {
+			l[i].Node = ""
+		}
+	}
+	return nil
+}
+
 // matchGuests finds the devices that are a VM or container of another one: as users said, otherwise
 // by host name. Such a device stands for the guest, which is left out of the list of its host. With
 // nothing behind it, it is drawn in that list itself, also when it depends on another device, e.g.
-// the switch; otherwise only next to its host. Without a place it names the host as a suggestion. A
-// name that several guests have matches the one on the host the device depends on, if any. Caller
-// holds c.mu.
+// the switch; a router only when it depends on that host. Otherwise it stays where its lines put it:
+// next to the list of its host, or elsewhere, and then the list refers to it. Without a place a device names the host as a suggestion. A name that several guests have
+// matches the one on the host the device depends on, otherwise the only one whose check is not
+// switched off. Caller holds c.mu.
 func (c *Core) matchGuests(m *NetworkMap) {
 	type at struct {
 		node string
@@ -451,13 +532,13 @@ func (c *Core) matchGuests(m *NetworkMap) {
 	}
 	guests := map[string][]at{} // by host name and by check key
 	all := slices.Concat(m.Nodes, m.Unplaced)
-	names, up, placed, leads := map[string]string{}, map[string]string{}, map[string]bool{}, map[string]bool{}
+	names, placed, leads := map[string]string{}, map[string]bool{}, map[string]bool{}
 	for _, n := range m.Nodes {
 		placed[n.ID], leads[n.Up] = true, true
 	}
 	for _, n := range all {
-		names[n.ID], up[n.ID] = n.Name, n.Up
-		for _, g := range n.Guests {
+		names[n.ID] = n.Name
+		for _, g := range slices.Concat(n.Guests, n.GuestsOff) {
 			guests[g.Key] = append(guests[g.Key], at{n.ID, g})
 			if h, _ := guestHost(g.Key, g.Name); h != "" {
 				h = shortHost(h)
@@ -468,7 +549,11 @@ func (c *Core) matchGuests(m *NetworkMap) {
 	one := func(n MapNode, id string) (at, bool) {
 		l := slices.DeleteFunc(slices.Clone(guests[id]), func(a at) bool { return a.node == n.ID })
 		if len(l) > 1 {
-			l = slices.DeleteFunc(l, func(a at) bool { return a.node != n.Up })
+			near := slices.DeleteFunc(slices.Clone(l), func(a at) bool { return a.node != n.Up })
+			if len(near) == 0 {
+				near = slices.DeleteFunc(l, func(a at) bool { return a.g.off })
+			}
+			l = near
 		}
 		if id == "" || len(l) != 1 {
 			return at{}, false
@@ -497,11 +582,13 @@ func (c *Core) matchGuests(m *NetworkMap) {
 		if !ok {
 			continue
 		}
-		inList := placed[a.node] && !leads[n.ID] && len(n.Guests) == 0 && !n.Internet && !n.Router
-		if !inList && a.node != n.Up && up[a.node] != n.ID {
+		inList := placed[a.node] && !leads[n.ID] && len(n.Guests) == 0 && !n.Internet && (!n.Router || a.node == n.Up)
+		if !inList && a.node != n.Up && (!placed[a.node] || n.Internet) {
 			continue
 		}
-		m.Nodes[i].Guest = a.g.Name
+		m.Nodes[i].Guest, m.Nodes[i].GuestCheck = a.g.Name, &a.g
+		m.Nodes[i].GuestAt = &DependRef{ID: a.node, Name: names[a.node]}
+		m.Nodes[i].GuestRef = !inList && a.node != n.Up
 		shown[guest{a.node, a.g.Key}] = true
 		if a.g.Key == m.Location.Guest && a.node == m.Location.Device {
 			m.Nodes[i].Monitor = true
@@ -511,7 +598,7 @@ func (c *Core) matchGuests(m *NetworkMap) {
 			if st, why := calm(n.State, a.g.Why == "acked", a.g.test); why.Why != "" {
 				m.Nodes[i].State, m.Nodes[i].mapCalm = st, why
 			}
-			m.Nodes[i].GuestOf, m.Nodes[i].GuestCheck = a.node, &a.g
+			m.Nodes[i].GuestOf = a.node
 		}
 	}
 	for i, n := range m.Nodes {

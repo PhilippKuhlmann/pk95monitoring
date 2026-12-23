@@ -53,7 +53,7 @@ func splitOff(d model.Device, checks []model.Check) ([]model.Check, []model.Hidd
 	var hidden []model.HiddenCheck
 	for _, ch := range checks {
 		if d.CheckMode(ch.Key) == model.ModeOff {
-			hidden = append(hidden, model.HiddenCheck{Key: ch.Key, Name: ch.Name, Group: ch.Group})
+			hidden = append(hidden, model.HiddenCheck{Key: ch.Key, Name: ch.Name, Group: ch.Group, Node: ch.Facts[factNode]})
 			continue
 		}
 		kept = append(kept, ch)
@@ -114,7 +114,7 @@ func reapplyRules(d model.Device, rt *devState, checks []model.CheckStatus, now 
 	for _, cs := range checks {
 		mode := modeOf(d, rt, cs.Key)
 		if mode == model.ModeOff {
-			hidden = append(hidden, model.HiddenCheck{Key: cs.Key, Name: cs.Name, Group: cs.Group})
+			hidden = append(hidden, model.HiddenCheck{Key: cs.Key, Name: cs.Name, Group: cs.Group, Node: cs.Facts[factNode]})
 			seen[cs.Key] = true
 			continue
 		}
