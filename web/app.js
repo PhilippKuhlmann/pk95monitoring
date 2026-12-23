@@ -48,6 +48,8 @@ const ICONS = {
 "zoom-out": "M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607zM13.5 10.5h-6",
 "arrow-down": "M19.5 13.5L12 21m0 0l-7.5-7.5M12 21V3",
 "arrow-right": "M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3",
+"arrow-up": "M4.5 10.5L12 3m0 0l7.5 7.5M12 3v18",
+"arrow-left": "M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18",
 "terminal": "M6.75 7.5l3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0021 18V6a2.25 2.25 0 00-2.25-2.25H5.25A2.25 2.25 0 003 6v12a2.25 2.25 0 002.25 2.25z",
 "database": "M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 0v3.75m-16.5-3.75v3.75m16.5 0v3.75C20.25 16.153 16.556 18 12 18s-8.25-1.847-8.25-4.125v-3.75m16.5 0c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125",
 "archive": "M20.25 7.5l-.625 10.632a2.25 2.25 0 01-2.247 2.118H6.622a2.25 2.25 0 01-2.247-2.118L3.75 7.5M10 11.25h4M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z",
@@ -1613,7 +1615,7 @@ PAGES["/devices"] = async (el, token) => {
 // nothing behind them stand in blocks; the blocks get higher, the boxes narrower, and then neighbours
 // with something behind them join the blocks too, theirs indented below them. From left to right only
 // the boxes and gaps get smaller. A narrow page shows the same tree as an indented list.
-const NM = { h: 46, gh: 28, gg: 6, pad: 8, gapX: 24, gapY: 10, row: 40, in: 16, fold: 150, narrow: 620 }; // px; gh = height of a VM and of the head of its group, in = room for the line at a block, fold = width of a folded group
+const NM = { h: 46, gh: 28, gg: 6, pad: 8, gapX: 24, gapY: 10, row: 40, in: 16, fold: 150, narrow: 620, hg: 17 }; // px; gh = height of a VM and of the head of its group, hg = gap between the nodes of a cluster, in = room for the line at a block, fold = width of a folded group
 // NM_FITS are the pictures of a tile from top to bottom, from wide to narrow: w = width of a box, cap = nodes in
 // a block, hang = how many levels a neighbour in a block may have behind it, top = highest block above
 // the internet. NM_FITS_RIGHT: the ones from left to right, row = gap for the lines, rows = VMs in
@@ -1631,27 +1633,37 @@ const NM_FLOWS = [["down", "Von oben nach unten"], ["right", "Von links nach rec
 // node on the page. side = where everything behind a device stands, "right", "below" or "" = the way
 // the map runs. view = {flow, guests, open(device id)}, guests = side of all devices with VMs instead
 // of their own. A VM that is a device of its own (guest_of) goes into the group of its host as well,
-// as an entry with dev = its node. root.hosts = ids of the devices with VMs.
+// as an entry with dev = its node. One with a place elsewhere (guest_ref) has that and an entry with
+// ref = icon that refers to it: an arrow to a device the host is behind, else a link. The open group of
+// a cluster has its nodes, p.hosts = {host, guests}. root.hosts = ids of the devices with VMs.
 function netMapTree(data, view) {
   const root = { root: true, k: "", kids: [], top: [], view, hosts: [] }, by = new Map([["", root]]), own = new Map();
   for (const n of data.nodes) {
     const t = { n, k: "n:" + n.id, kids: [], up: by.get(n.up), side: n.internet ? "" : n.side || "" };
     by.set(n.id, t);
-    if (n.guest_of) { own.set(n.guest_of, [...(own.get(n.guest_of) || []), n]); continue; }
+    const host = n.guest_of || (n.guest_ref ? n.guest_at.id : "");
+    if (host) own.set(host, [...(own.get(host) || []), n]);
+    if (n.guest_of) continue;
     (n.internet ? root.top : t.up.kids).push(t); // up comes first, see NetworkMap.Nodes
   }
   for (const t of by.values()) {
     if (t.root || t.n.guest_of) continue;
+    const above = (n) => { for (let u = t.up; u && !u.root; u = u.up) if (u.n === n) return true; return false; };
     const seen = new Set(), devs = (own.get(t.n.id) || []).map((n) => {
       const g = n.guest_check, twice = seen.has(g.key), st = !n.enabled ? "disabled" : n.maintenance ? "maintenance" : netMapWorst([g, n]);
       seen.add(g.key); // two devices for the same VM are told apart by their names
-      return { ...g, name: twice ? `${g.name} · ${n.name}` : g.name, state: st, monitor: n.monitor, dev: n };
+      return { ...g, name: twice ? `${g.name} · ${n.name}` : g.name, state: st, monitor: n.monitor, dev: n, ref: !n.guest_ref ? "" : above(n) ? (view.flow === "right" ? "arrow-left" : "arrow-up") : "link" };
     });
     const all = [...t.n.guests, ...devs];
     if (!all.length) continue;
     if (devs.length) all.sort((a, b) => a.name.localeCompare(b.name, "de", { numeric: true }));
     t.p = { up: t, p: t.n, k: "p:" + t.n.id, all, open: view.open(t.n.id) };
     t.p.guests = t.p.open ? all : all.filter((g) => g.monitor);
+    if (t.p.open && t.n.hosts) {
+      t.p.hosts = [...t.n.hosts].sort((a, b) => a.name.localeCompare(b.name, "de", { numeric: true })).map((h) => ({ host: h, guests: all.filter((g) => g.node === h.name) }));
+      const rest = all.filter((g) => !t.n.hosts.some((h) => h.name === g.node));
+      if (rest.length) t.p.hosts.push({ host: { name: "Knoten unbekannt", state: "unknown" }, guests: rest });
+    }
     if (!t.n.internet) t.side = view.guests || t.side;
     root.hosts.push(t.n.id);
   }
@@ -1678,9 +1690,13 @@ function netMapLayout(root, fit) {
     t.to = t.side || (right ? "right" : "below");
     t.has = !!p || t.kids.length > 0;
     if (p) {
-      const n = p.guests.length;
-      p.rows = Math.ceil(n / Math.ceil(n / fit.rows || 1)); p.cols = n ? Math.ceil(n / p.rows) : 1;
-      p.w = n ? p.cols * (w - 2 * NM.pad - 2) + (p.cols - 1) * NM.gg + 2 * NM.pad + 2 : Math.min(w, NM.fold);
+      const n = p.guests.length, grid = (x, n) => { x.rows = Math.ceil(n / Math.ceil(n / fit.rows || 1)); x.cols = n ? Math.ceil(n / x.rows) : 1; return x.cols * (w - 2 * NM.pad - 2) + (x.cols - 1) * NM.gg; };
+      let inner;
+      if (p.hosts) { // the nodes of a cluster side by side, each with a head of its own
+        inner = p.hosts.reduce((a, h) => a + (h.w = grid(h, h.guests.length)), (p.hosts.length - 1) * NM.hg);
+        p.rows = 1 + Math.max(...p.hosts.map((h) => h.rows || 0));
+      } else inner = grid(p, n);
+      p.w = n ? inner + 2 * NM.pad + 2 : Math.min(w, NM.fold);
       p.h = n ? NM.gh + p.rows * (NM.gh + NM.gg) - NM.gg + NM.pad + 2 : NM.gh;
     }
     for (const k of t.kids) size(k);
@@ -1864,24 +1880,33 @@ function netMapGroup(t, plain) {
   const head = `<span class="nm-ic" aria-hidden="true"></span><span class="nm-t">${label}</span>${worst === "ok" ? "" : `<span class="sr-only"> (${esc(`${bad} × ${STATES[worst][0]}`)})</span>`}`;
   return `<div class="nm-group${t.open ? "" : ` closed nm-${worst}`}">${plain ? `<div class="nm-gh nm-${worst}" title="${esc(tip)}">${head}</div>`
     : `<button class="nm-gh nm-${worst}" type="button" data-nm-fold="${esc(t.p.id)}" data-fk="nm-fold:${esc(t.p.id)}" aria-expanded="${t.open}" title="${esc(tip)} – ${t.open ? "einklappen" : "ausklappen"}">${head}${icon("chevron-down")}</button>`}
-    ${t.guests.length ? `<div class="nm-gs"${t.rows ? ` style="grid-template-rows:repeat(${t.rows},${NM.gh}px)"` : ""}>${t.guests.map((g) => netMapGuest(g, plain)).join("")}</div>` : ""}</div>`;
+    ${t.hosts ? `<div class="nm-hosts">${t.hosts.map((h) => netMapHost(h, plain)).join("")}</div>` : t.guests.length ? netMapGuests(t, plain) : ""}</div>`;
+}
+const netMapGuests = (t, plain) => `<div class="nm-gs"${t.rows ? ` style="grid-template-rows:repeat(${t.rows},${NM.gh}px)"` : ""}>${t.guests.map((g) => netMapGuest(g, plain)).join("")}</div>`;
+// netMapHost is a node of a cluster with the VMs that are on it now.
+function netMapHost(t, plain) {
+  const h = t.host, word = netMapWord(h), n = t.guests.length, tip = `${h.name}: ${h.key ? word : "Zustand nicht überwacht"}`;
+  const body = `<span class="nm-ic" aria-hidden="true"></span><span class="nm-t">${esc(h.name)}</span><span class="nm-num" title="VMs und Container">${n}</span>${h.key ? `<span class="sr-only"> (${esc(word)})</span>` : ""}`;
+  return `<div class="nm-host"${t.w ? ` style="width:${t.w}px"` : ""}>${h.key ? `<a class="nm-gh nm-${esc(h.state)}" href="${checkPath(h.device_id, h.key)}" data-go draggable="false" title="${esc(tip)}">${body}</a>` : `<div class="nm-gh nm-unknown" title="${esc(tip)}">${body}</div>`}${n ? netMapGuests(t, plain) : ""}</div>`;
 }
 function netMapGuest(g, plain) {
   const word = netMapWord(g), n = g.dev, cls = `nm-node nm-guest nm-${esc(g.state)}${g.monitor ? " nm-here" : ""}`;
   const body = `<span class="nm-ic" aria-hidden="true"></span><span class="nm-t">${esc(g.name)}</span>${g.monitor ? nmMonitor : ""}<span class="sr-only"> (${esc(word)})</span>`;
   if (!n) return `<a class="${cls}" href="${checkPath(g.device_id, g.key)}" data-go draggable="false" title="${esc(g.name)}: ${esc(word)}">${body}</a>`;
-  const tip = [g.name, `${n.name}: ${netMapWord({ ...n, state: !n.enabled ? "disabled" : n.maintenance ? "maintenance" : n.state })}`, n.message, g.was && `VM: ${word}`].filter(Boolean).join(" · ");
-  return `<div class="${cls}"><a class="nm-l" href="/devices/${enc(n.id)}" data-go draggable="false" title="${esc(tip)}">${body}<span class="nm-own">${icon(devIcon({ icon: n.icon_set || n.icon_auto, type: n.type }))}</span></a>${plain ? "" : `<span class="nm-btns">${netMapBtn(n, "data-nm-dep", "link", "Platz und Symbol ändern")}</span>`}</div>`;
+  const tip = [g.name, g.ref && "steht an eigener Stelle auf der Karte", `${n.name}: ${netMapWord({ ...n, state: !n.enabled ? "disabled" : n.maintenance ? "maintenance" : n.state })}`, n.message, g.was && `VM: ${word}`].filter(Boolean).join(" · ");
+  return `<div class="${cls}${g.ref ? " nm-ref" : ""}"${g.ref ? ` data-nm-same="${esc(n.id)}"` : ""}><a class="nm-l" href="/devices/${enc(n.id)}" data-go draggable="false" title="${esc(tip)}">${body}<span class="nm-own">${icon(g.ref || devIcon({ icon: n.icon_set || n.icon_auto, type: n.type }))}</span></a>${plain || g.ref ? "" : `<span class="nm-btns">${netMapBtn(n, "data-nm-dep", "link", "Platz und Symbol ändern")}</span>`}</div>`;
 }
 const netMapBtn = (n, attr, ic, l) => `<button class="ib sm-ib need-admin" type="button" ${attr}="${esc(n.id)}" title="${l}" aria-label="${esc(n.name)}: ${l}">${icon(ic)}</button>`;
+// netMapAt names the host of a device that is a VM, in a cluster with the node it is on now.
+const netMapAt = (n) => (n.guest_check && n.guest_check.node ? `${n.guest_check.node} (${n.guest_at.name})` : n.guest_at.name);
 function netMapNode(t, plain) {
   if (t.root) return `<div class="nm-node nm-root"><span class="nm-l">${icon("globe")}<span class="nm-t"><b>Internet</b></span></span></div>`;
   if (t.p && !t.n) return netMapGroup(t, plain);
   const n = t.n, st = !n.enabled ? "disabled" : n.maintenance ? "maintenance" : n.state;
   const word = netMapWord(st === n.state ? n : { state: st });
-  const sub = st === "crit" || st === "warn" || (st === n.state && n.was) ? n.message || word : [n.guest, n.router ? "Router" : TYPE_LABELS[n.type] || n.type].filter(Boolean).join(" · ");
+  const sub = st === "crit" || st === "warn" || (st === n.state && n.was) ? n.message || word : n.guest_ref ? `läuft auf ${netMapAt(n)}` : [n.guest, n.router ? "Router" : TYPE_LABELS[n.type] || n.type].filter(Boolean).join(" · ");
   const btn = (attr, ic, l) => netMapBtn(n, attr, ic, l);
-  return `<div class="nm-node nm-${esc(st)}${n.monitor ? " nm-here" : ""}"><a class="nm-l" href="/devices/${enc(n.id)}" data-go draggable="false" title="${esc([n.name, word, n.guest, n.message].filter(Boolean).join(" · "))}"><span class="nm-ic">${icon(devIcon({ icon: n.icon_set || n.icon_auto, type: n.type }))}</span><span class="nm-t"><b>${esc(n.name)}</b><small>${esc(sub)}</small></span>${n.monitor ? nmMonitor : ""}<span class="sr-only"> (${esc(word)})</span></a>
+  return `<div class="nm-node nm-${esc(st)}${n.monitor ? " nm-here" : ""}"${n.guest_ref ? ` data-nm-same="${esc(n.id)}"` : ""}><a class="nm-l" href="/devices/${enc(n.id)}" data-go draggable="false" title="${esc([n.name, word, n.guest && n.guest_at ? `${n.guest} auf ${netMapAt(n)}` : n.guest, n.message].filter(Boolean).join(" · "))}"><span class="nm-ic">${icon(devIcon({ icon: n.icon_set || n.icon_auto, type: n.type }))}</span><span class="nm-t"><b>${esc(n.name)}</b><small>${esc(sub)}</small></span>${n.monitor ? nmMonitor : ""}<span class="sr-only"> (${esc(word)})</span></a>
     ${plain ? "" : `<span class="nm-btns">${t.up && netMapPeers(t).length > 1 ? btn("data-nm-move", "move", "Verschieben: ziehen oder Pfeiltasten") : ""}${t.to && !n.internet && (t.p || t.kids.length) ? btn("data-nm-side", t.to === "right" ? "arrow-down" : "arrow-right", t.to === "right" ? "Alles dahinter darunter anzeigen" : "Alles dahinter rechts daneben anzeigen") : ""}${btn("data-nm-dep", "link", "Platz und Symbol ändern")}</span>`}</div>`;
 }
 const nmZoomed = (L, z) => `width:${Math.ceil(L.w * z)}px;height:${Math.ceil(L.h * z)}px`;
@@ -2174,6 +2199,14 @@ PAGES["/map"] = async (el, token) => {
       if (k === "fit") zoomFit(); else zoomTo(k === "1" ? 1 : k === "+" ? NM_ZOOMS.find((x) => x > z + 0.01) || z : [...NM_ZOOMS].reverse().find((x) => x < z - 0.01) || z);
     });
     const node = (id) => [...data.nodes, ...un].find((n) => n.id === id);
+    // a device and the entry that refers to it light up together
+    qsa("[data-nm-same]", box).forEach((x) => {
+      const light = (on) => qsa(`[data-nm-same="${CSS.escape(x.dataset.nmSame)}"]`, box).forEach((y) => y.classList.toggle("nm-lit", on));
+      x.onmouseenter = () => light(true);
+      x.onmouseleave = () => light(false);
+      x.addEventListener("focusin", () => light(true));
+      x.addEventListener("focusout", () => light(false));
+    });
     qsa("[data-nm-loc]", el).forEach((b) => b.onclick = () => locationDialog(data, load));
     qsa("[data-nm-router]", box).forEach((b) => b.onclick = () => routerDialog(data, load));
     qsa("[data-nm-reset]", box).forEach((b) => b.onclick = () => change({ reset: true }));
@@ -2386,10 +2419,18 @@ const MAP_PLACES = [["", "Automatisch"], ["router", "Direkt am Internet (Router,
 // dependDialog sets what devices depend on; on the map also place, symbol (sym) and which VM of the
 // host a device is (vm = {data: the map, set: the chosen one}).
 function dependDialog(ids, on, done, name = "", place = null, sym = null, vm = null) {
-  // the VMs of a host, also those that are devices of their own
+  // the VMs to choose from, also those that are devices of their own or whose check is switched off:
+  // the ones of the host it depends on, otherwise of all hosts (a firewall is in front of its host);
+  // then without those that several hosts have, which only the dependency tells apart
   const guestsOf = (id) => {
-    const h = vm && vm.data.nodes.find((n) => n.id === id), l = h ? [...h.guests, ...vm.data.nodes.filter((n) => n.guest_of === id).map((n) => n.guest_check)] : [];
-    return [...new Map(l.map((g) => [g.key, g.name]))].sort((a, b) => a[1].localeCompare(b[1], "de", { numeric: true }));
+    const nodes = vm ? vm.data.nodes : [], of = (h) => new Map([...h.guests, ...(h.guests_off || []), ...nodes.filter((n) => n.guest_at && n.guest_at.id === h.id).map((n) => n.guest_check)].map((g) => [g.key, g.name]));
+    const h = nodes.find((n) => n.id === id);
+    let l = h ? [...of(h)] : [];
+    if (!l.length) {
+      l = nodes.flatMap((x) => [...of(x)].map(([k, name]) => [k, `${name} (${x.name})`]));
+      l = l.filter(([k]) => l.filter(([o]) => o === k).length === 1);
+    }
+    return l.sort((a, b) => a[1].localeCompare(b[1], "de", { numeric: true }));
   };
 
   formDialog({

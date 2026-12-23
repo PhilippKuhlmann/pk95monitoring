@@ -320,7 +320,7 @@ func TestNetworkMapGuestOf(t *testing.T) {
 		for _, n := range e.c.NetworkMap().Nodes {
 			if n.Guest != "" {
 				s := n.ID + "=" + n.Guest + "@" + n.GuestOf
-				if (n.GuestOf != "") != (n.GuestCheck != nil && n.GuestCheck.Name == n.Guest) {
+				if n.GuestCheck == nil || n.GuestCheck.Name != n.Guest || n.GuestAt == nil || n.GuestOf != "" && n.GuestAt.ID != n.GuestOf || n.GuestRef {
 					s += "!"
 				}
 				out = append(out, s)
@@ -385,15 +385,155 @@ func TestNetworkMapCalm(t *testing.T) {
 	}
 }
 
-// A firewall that runs as a VM on the host behind it stands for that VM.
+// A firewall that runs as a VM on a host behind it keeps its place on the way to the internet, and
+// the list of the host refers to it, however far behind it the host is.
 func TestNetworkMapFirewallVM(t *testing.T) {
+	for _, tc := range []struct{ up, want string }{{"fw", "fw<! pve<fw sw<fw"}, {"sw", "fw<! sw<fw pve<sw"}} {
+		e := newEnv(t, Options{})
+		e.dev(t, "fw", "", sophos)
+		e.dev(t, "sw", "fw", nil)
+		e.dev(t, "pve", tc.up, nil)
+		e.dev(t, "docker", "pve", nil)
+		e.dev(t, "app", "docker", nil)
+		e.poll("pve", nil, guestChk("pve:vm:100", "VM 100 fw", model.StateOK), guestChk("pve:vm:101", "VM 101 docker", model.StateOK), guestChk("pve:vm:102", "VM 102 web", model.StateOK))
+		m := e.c.NetworkMap()
+		if got := tree(m); got != tc.want+" docker<pve app<docker" {
+			t.Errorf("tree %q", got)
+		}
+		by := map[string]MapNode{}
+		for _, n := range m.Nodes {
+			by[n.ID] = n
+		}
+		if n := by["fw"]; n.Guest != "VM 100 fw" || !n.GuestRef || n.GuestOf != "" || n.GuestAt == nil || n.GuestAt.ID != "pve" || n.GuestCheck == nil || n.GuestCheck.Key != "pve:vm:100" {
+			t.Errorf("behind %s: %+v", tc.up, n)
+		}
+		// next to the list of its host a VM is there once
+		if n := by["docker"]; n.Guest != "VM 101 docker" || n.GuestRef || n.GuestOf != "" {
+			t.Errorf("docker: %+v", n)
+		}
+		if got := guestNames(by["pve"].Guests); got != "VM 102 web" {
+			t.Errorf("guests %q", got)
+		}
+	}
+}
+
+// The VMs of a cluster are told apart by the node they are on now; a single server has no nodes.
+func TestNetworkMapHosts(t *testing.T) {
+	e := newEnv(t, Options{})
+	on := func(node string, c model.Check) model.Check {
+		c.Facts = map[string]string{"Knoten": node}
+		return c
+	}
+	e.dev(t, "fw", "", sophos)
+	e.dev(t, "pve", "fw", func(d *model.Device) {
+		d.Rules = []model.CheckRule{{Match: "pve:vm:100", Mode: model.ModeOff}, {Match: "pve:node:pve3", Mode: model.ModeOff}}
+	})
+	e.dev(t, "one", "fw", nil)
+	poll := func(fw string) {
+		e.poll("pve", nil, chk("pve:node:pve1", model.StateOK), chk("pve:node:pve2", model.StateCrit), chk("pve:node:pve3", model.StateOK), chk("pve:node:pve4", model.StateOK),
+			on(fw, guestChk("pve:vm:100", "VM 100 fw", model.StateOK)), on("pve1", guestChk("pve:vm:101", "VM 101 web", model.StateOK)), on("pve3", guestChk("pve:ct:102", "CT 102 dns", model.StateOK)))
+	}
+	e.poll("one", nil, chk("pve:node:solo", model.StateOK), on("solo", guestChk("pve:vm:200", "VM 200 app", model.StateOK)))
+	show := func() string {
+		var out []string
+		for _, n := range e.c.NetworkMap().Nodes {
+			s := n.ID + ":"
+			for _, h := range n.Hosts {
+				s += " " + h.Name + "=" + h.State
+				if h.Key == "" {
+					s += "?"
+				}
+			}
+			if n.GuestCheck != nil {
+				s += " in " + n.GuestCheck.Node
+			}
+			for _, g := range n.Guests {
+				s += " " + g.Key + "@" + g.Node
+			}
+			out = append(out, s)
+		}
+		return strings.Join(out, " | ")
+	}
+	const want = "fw: in %s | one: pve:vm:200@ | pve: pve1=ok pve2=crit pve4=ok pve3=ok? pve:vm:101@pve1 pve:ct:102@pve3"
+	for _, node := range []string{"pve1", "pve4"} { // it moves, also without a check of its own
+		poll(node)
+		if got := show(); got != strings.Replace(want, "%s", node, 1) {
+			t.Errorf("on %s:\n got %s\nwant %s", node, got, strings.Replace(want, "%s", node, 1))
+		}
+	}
+}
+
+// A website that has the name of a VM is not that VM, and without the host on the map there is no list.
+func TestNetworkMapNoGuestRef(t *testing.T) {
 	e := newEnv(t, Options{})
 	e.dev(t, "fw", "", sophos)
 	e.dev(t, "pve", "fw", nil)
+	e.dev(t, "alone", "", nil)
+	e.dev(t, "utm", "", sophos)
+	e.dev(t, "web", "", nil)
+	e.change(t, MapChange{Places: map[string]string{"web": PlaceInternet}})
+	e.poll("pve", nil, guestChk("pve:vm:100", "VM 100 web", model.StateOK))
+	e.poll("alone", nil, guestChk("pve:vm:200", "VM 200 utm", model.StateOK))
+	for _, n := range e.c.NetworkMap().Nodes {
+		if n.Guest != "" || n.GuestRef || n.GuestAt != nil {
+			t.Errorf("%s: %+v", n.ID, n)
+		}
+	}
+}
+
+// A firewall behind its host is one of the VMs there like any other, until something is behind it.
+func TestNetworkMapFirewallBehindHost(t *testing.T) {
+	e := newEnv(t, Options{})
+	e.dev(t, "pve", "", nil)
+	e.dev(t, "fw", "pve", sophos)
 	e.poll("pve", nil, guestChk("pve:vm:100", "VM 100 fw", model.StateOK))
-	m := e.c.NetworkMap()
-	if tree(m) != "fw<! pve<fw" || m.Nodes[0].Guest != "VM 100 fw" || len(m.Nodes[1].Guests) != 0 {
-		t.Errorf("%q: %+v", tree(m), m.Nodes)
+	if n := e.c.NetworkMap().Nodes[1]; !n.Router || n.Guest != "VM 100 fw" || n.GuestOf != "pve" {
+		t.Errorf("not in the list of its host: %+v", n)
+	}
+	e.dev(t, "lan", "fw", nil)
+	if n := e.c.NetworkMap().Nodes[1]; n.Guest != "VM 100 fw" || n.GuestOf != "" {
+		t.Errorf("with something behind it: %+v", n)
+	}
+}
+
+// A VM whose check is switched off is not on the map, but a device can still be that VM.
+func TestNetworkMapGuestOff(t *testing.T) {
+	e := newEnv(t, Options{})
+	off := func(keys ...string) func(d *model.Device) {
+		return func(d *model.Device) {
+			for _, k := range keys {
+				d.Rules = append(d.Rules, model.CheckRule{Match: k, Mode: model.ModeOff})
+			}
+		}
+	}
+	e.dev(t, "pve", "", off("pve:vm:100", "pve:vm:101", "pve:vm:102", "pve:vm:103"))
+	e.dev(t, "sw", "", nil)
+	e.dev(t, "pve2", "sw", nil)
+	e.dev(t, "fw", "pve", sophos)
+	e.dev(t, "crm", "pve", nil)
+	e.dev(t, "twin", "sw", nil)
+	e.poll("pve", nil, guestChk("pve:vm:100", "VM 100 fw", model.StateCrit), guestChk("pve:vm:101", "VM 101 srv-crm", model.StateOK),
+		guestChk("pve:vm:102", "VM 102 other", model.StateOK), guestChk("pve:vm:103", "VM 103 twin", model.StateOK), guestChk("pve:vm:104", "VM 104 web", model.StateOK))
+	e.poll("pve2", nil, guestChk("pve:vm:203", "VM 203 twin", model.StateOK))
+	e.change(t, MapChange{Guests: map[string]string{"crm": "pve:vm:101"}})
+	by := map[string]MapNode{}
+	for _, n := range e.c.NetworkMap().Nodes {
+		by[n.ID] = n
+	}
+	for id, want := range map[string]string{"fw": "VM 100 fw@pve", "crm": "VM 101 srv-crm@pve", "twin": "VM 203 twin@pve2"} {
+		if got := by[id].Guest + "@" + by[id].GuestOf; got != want {
+			t.Errorf("%s is %q, want %q", id, got, want)
+		}
+	}
+	// nobody looks at that VM: only the state of the device counts
+	if g := by["fw"].GuestCheck; g == nil || g.State != model.StateOK {
+		t.Errorf("state of a VM without a check: %+v", g)
+	}
+	if got := guestNames(by["pve"].Guests); got != "VM 104 web" {
+		t.Errorf("listed: %q", got)
+	}
+	if got := guestNames(by["pve"].GuestsOff); got != "VM 100 fw,VM 101 srv-crm,VM 102 other,VM 103 twin" {
+		t.Errorf("to choose from: %q", got)
 	}
 }
 

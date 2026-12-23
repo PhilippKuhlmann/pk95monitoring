@@ -653,9 +653,16 @@ which joins several sources of one device. An attached device without a value us
   guest gets `monitor`, the lines do not depend on it.
 - `guests` are the VMs and containers from the checks of a node. A device with the host name of one of them is that VM (`guest`),
   which is then not listed twice; with several of that name the one on the host it depends on. `MapLayout.guests` {device id:
-  check key | `none`} (`guest_set`) overrides the name. With nothing behind it and neither router nor internet, the device is
-  drawn in the group of the host itself (`guest_of`, `guest_check` = the VM there), whatever it depends on; otherwise only a
-  neighbour on the map is matched and stays a box. For an unplaced device `on` proposes the host.
+  check key | `none`} (`guest_set`) overrides the name. With nothing behind it and not in the internet, the device is
+  drawn in the group of the host itself (`guest_of`, `guest_check` = the VM there), whatever it depends on; a router only when
+  it depends on that host. Otherwise it stays a box where its lines put it: next to the group of its host, or elsewhere
+  (`guest_ref`), e.g. a firewall that the host itself is behind. Then the group has a dashed entry that refers to it, and both
+  light up together. `guest_at` = the host in every case. A device in the internet is only matched with the host it depends
+  on. For an unplaced device `on` proposes the host. `guests_off` are the VMs whose check is switched off: not drawn, but a device can be one of them.
+- `hosts` are the nodes of a cluster (two or more `pve:node:*` checks, or nodes that a VM is on; without `key` when the check of
+  the node is switched off), `node` of a guest the one it is on now (fact "Knoten"; `HiddenCheck.node` for one switched off).
+  The open group has a column for every node; a VM changes the column with the next poll after it moved. Its key has no node,
+  so checks, history and alerts stay. A single server has neither.
 - Drawn states differ from the real ones in one point (`calm`): an acknowledged warn/crit is `ok`, one of a test system
   (`Device.Critical` = false) `info`; `was` and `why` (`acked`|`test`) keep the reason. What holds for a VM holds for the
   device in it.
