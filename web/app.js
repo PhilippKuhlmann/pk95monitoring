@@ -1845,6 +1845,14 @@ function netMapBest(root, W, H) {
   }
   return { L: netMapLayout(root, best.fit), scale: best.scale };
 }
+// netMapMore returns how much higher than H a map from top to bottom has to be to be readable in the
+// width W: 0 = its picture in W × H has at least the scale min, else it is drawn in the scale good.
+function netMapMore(root, W, H, min, good) {
+  if (netMapBest(root, W, H).scale >= min) return 0;
+  const all = NM_FITS.map((fit) => { const L = netMapLayout(root, fit), scale = Math.min(good, W / L.w); return { scale, h: L.h * scale }; });
+  const top = Math.max(...all.map((x) => x.scale));
+  return Math.max(0, Math.ceil(Math.min(...all.filter((x) => x.scale > top - 0.001).map((x) => x.h))) - H);
+}
 // netMapPaths draws the lines with rounded corners.
 function netMapPaths(L) {
   const f = (v) => Math.round(v * 10) / 10;
@@ -7657,12 +7665,14 @@ function drawInfo(box, t, d, H, free) {
   box.innerHTML = `<div class="tv-list${narrow ? " narrow" : ""}${narrow && mid ? " mid" : ""}${ack ? " ack" : ""}" style="zoom:${z}">${list.join("")}</div>${foot ? `<div class="tv-foot" style="zoom:${z}">${foot}</div>` : ""}`;
 }
 
-// drawMapTile draws the network map as large as it fits, in a narrow tile as a list.
+const mapTileTree = (t, m) => netMapTree(m, { flow: t.flow || "down", guests: t.guests === "right" || t.guests === "below" ? t.guests : "", open: () => t.guests !== "closed" });
+// drawMapTile draws the network map as large as it fits, in a narrow tile as a list. On a TV it
+// is always the whole picture.
 function drawMapTile(box, t, m, W, H, free) {
   if (!m || !m.nodes.length) { box.innerHTML = `<div class="tile-empty">${icon("link")}<span>Noch kein Gerät hat einen Platz auf der Karte.</span></div>`; return; }
-  const root = netMapTree(m, { flow: t.flow || "down", guests: t.guests === "right" || t.guests === "below" ? t.guests : "", open: () => t.guests !== "closed" });
+  const root = mapTileTree(t, m);
   if (box.closest("dialog")) { H = Math.round(W * 0.65); box.style.height = H + "px"; } // the preview shows the picture, however small
-  else if (W < 420) { if (!free) box.style.height = "auto"; box.innerHTML = netMapHTML(root, null, true); return; }
+  else if (W < 420 && !box.closest(".scr-view")) { if (!free) box.style.height = "auto"; box.innerHTML = netMapHTML(root, null, true); return; }
   const { L, scale } = netMapBest(root, W - 4, H - 4);
   box.innerHTML = `<div class="nm-tile"><div style="width:${Math.floor(L.w * scale)}px;height:${Math.floor(L.h * scale)}px"><div style="transform:scale(${scale.toFixed(4)});transform-origin:0 0">${netMapCanvas(L, true)}</div></div></div>`;
 }
@@ -8116,7 +8126,7 @@ function screenPage() {
   screenPage.no = () => Math.floor((Date.now() - since) / PAGE);
   let pose = "", roll = null, due = Infinity; // what stands on the screen and how, its scrolling, when the next dashboard comes
   document.body.classList.add("screen");
-  app.innerHTML = `<header class="scr-bar"><img src="/logo.svg" alt=""><b data-s-inst></b><span data-s-name></span><span class="scr-dots" data-s-dots></span>
+  app.innerHTML = `<header class="scr-bar"><img src="/logo.svg" alt=""><b data-s-inst></b><span data-s-name></span><span class="scr-dots" data-s-dots></span><span class="scr-next" data-s-next></span>
     <span class="scr-state" data-s-state></span><time data-s-time></time></header><main class="scr-view" data-s-view><div class="scr-msg"><span class="spinner"></span></div></main>`;
   const put = (sel, html) => { const n = qs(sel, app); if (n.innerHTML !== html) n.innerHTML = html; };
   const get = async (path) => {
@@ -8128,11 +8138,21 @@ function screenPage() {
   };
   const message = (title, text) => { shown = ""; put("[data-s-view]", `<div class="scr-msg">${icon("desktop")}<b>${esc(title)}</b><p>${esc(text)}</p></div>`); };
 
+  // count shows how long it takes until the next dashboard comes: as a time, and as the bar of this one, which runs empty
+  // (it takes a second to get to its length)
+  const count = (now) => {
+    const on = qs("[data-s-dots] .on b", app), left = Math.max(0, due - now), s = Math.ceil(left / 1000);
+    if (!on) { put("[data-s-next]", ""); return; }
+    if (due === Infinity) return; // it is just being read
+    put("[data-s-next]", `<span>Wechsel in</span> <b>${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}</b>`);
+    on.style.transform = `scaleX(${(Math.max(0, left - 1000) / Math.max(1, due - since)).toFixed(3)})`;
+  };
   const bar = () => {
     const now = Date.now(), b = cfg && cfg.boards[at], stale = ok && (now - ok > STALE);
     put("[data-s-inst]", esc(cfg ? cfg.instance || "PK95 Monitoring" : "PK95 Monitoring"));
     put("[data-s-name]", b ? esc(b.name) : "");
-    put("[data-s-dots]", cfg && cfg.boards.length > 1 ? cfg.boards.map((_, i) => `<i${i === at ? ' class="on"' : ""}></i>`).join("") : "");
+    put("[data-s-dots]", cfg && cfg.boards.length > 1 ? cfg.boards.map((_, i) => (i === at ? '<i class="on"><b></b></i>' : "<i></i>")).join("") : "");
+    count(now);
     const n = (v, one, many, tone) => (v ? pill(`${v} ${v === 1 ? one : many}`, tone, true) : "");
     put("[data-s-state]", locked || !cfg ? "" : stale ? pill(`Nicht live · Stand ${CLOCK_F.t.format(ok)}`, "rose", true)
       : n(cfg.crit, "kritischer Alarm", "kritische Alarme", "rose") + n(cfg.warn, "Warnung", "Warnungen", "amber") || pill("Keine offenen Alarme", "green", true));
@@ -8156,7 +8176,10 @@ function screenPage() {
   };
   // draw fits the whole dashboard on the screen: it is laid out in its usual size on a page just
   // wide enough for the shape of the screen, which is then enlarged or reduced. A long one would
-  // become too small to read (page wider than 2200 px): it keeps a readable size and scrolls.
+  // become too small to read (page wider than 2200 px): it keeps a readable size and scrolls. One
+  // with a network map from left to right gets smaller before it scrolls (3000 px), and then the map
+  // still fits on the screen as a whole. A map alone fills the screen, however large its tile is; only
+  // one from top to bottom scrolls when it would become too small to read.
   const draw = () => {
     bar();
     const none = cfg && cfg.boards[at];
@@ -8166,21 +8189,32 @@ function screenPage() {
     const b = cfg.boards[at], view = qs("[data-s-view]", app);
     if (!b) return message("Kein Dashboard ausgewählt", "Ein Administrator wählt sie unter Dashboards → Fernseher aus.");
     if (!b.tiles.length) return message(b.name, "Dieses Dashboard hat noch keine Kacheln.");
-    const key = b.id + ":" + b.rev;
+    const key = b.id + ":" + b.rev, maps = b.tiles.filter((t) => isMap(t) && t.flow === "right"), alone = b.tiles.length === 1 && isMap(b.tiles[0]);
     if (shown !== key) {
       view.innerHTML = `<div class="scr-roll"><div class="board free">${b.tiles.map((t) => tileSection(t)).join("")}</div></div>`;
       b.tiles.forEach((t, i) => { qsa(".tile", view)[i].style.gridArea = `${t.y + 1} / ${t.x + 1} / span ${t.h} / span ${t.w}`; });
+      if (alone) { qs(".board", view).style.gridTemplateRows = "minmax(0, 1fr)"; qs(".tile", view).style.gridArea = "1 / 1 / 2 / -1"; }
       shown = key;
     }
-    const grid = qs(".board", view), high = Math.max(...b.tiles.map((t) => t.y + t.h)) * GRID_ROW;
-    const W = view.clientWidth, fit = Math.min(view.clientHeight / high, W / 960), scale = W / fit > 2200 ? W / 1700 : fit;
+    const grid = qs(".board", view), high = (alone ? TILE_SIZE.map[1] : Math.max(...b.tiles.map((t) => t.y + t.h))) * GRID_ROW;
+    const W = view.clientWidth, H = view.clientHeight, fit = Math.min(H / high, W / 960);
+    const scale = alone || W / fit <= (maps.length ? 3000 : 2200) ? fit : Math.min(W / 1700, ...maps.map((t) => H / (t.h * GRID_ROW)));
     grid.style.width = W / scale + "px";
+    grid.style.height = alone ? H / scale + "px" : "";
     grid.style.transform = `scale(${scale})`;
-    const dist = scale > fit ? Math.round(high * scale - view.clientHeight) : 0;
+    let dist = scale > fit ? Math.round(high * scale - H) : 0;
+    const m = alone && !maps.length && ((values.get(b.id) || {})[b.tiles[0].id] || {}).map;
+    if (m && m.nodes.length) {
+      const box = qs(".tile-body", grid), px = Math.max(W, H) / scale;
+      const more = netMapMore(mapTileTree(b.tiles[0], m), box.clientWidth - 4, box.clientHeight - 4, px / 2200, px / 1700);
+      grid.style.height = H / scale + more + "px";
+      dist = Math.round(more * scale);
+    }
     arrange([key, scale, dist, cfg.seconds].join(":"), dist);
     fill();
     const pages = Math.max(0, ...qsa("[data-pages]", view).map((x) => +x.dataset.pages));
     due = Math.max(due, since + pages * PAGE); // long lists are shown to their end
+    count(Date.now());
   };
   const fill = (only) => {
     const b = cfg.boards[at], d = values.get(b.id) || {}, secs = qsa("[data-s-view] .tile", app);

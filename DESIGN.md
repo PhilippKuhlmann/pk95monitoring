@@ -1751,10 +1751,10 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   the previous month sets `report.last`). Recipients the server refuses do not stop the mail (`notify.Rejected`, counts as
   sent). Events "Monatsbericht verschickt" / "Monatsbericht nicht verschickt" / "Monatsbericht nicht an alle verschickt". Saving `enabled` needs SMTP host, sender and a
   recipient.
-- Page `/screen` (`screenPage`): no menu, no session. Lays the dashboard out in its usual size on a page as wide as the shape
+- Page `/screen` (`screenPage`): no menu, no session. A network map that is the only tile fills the screen, whatever the size of its tile; from top to bottom it scrolls when the whole picture would be too small to read (`netMapMore`). Lays the dashboard out in its usual size on a page as wide as the shape
   of the screen asks for (at least 960 px) and scales it to fit; one that would need more than 2200 px is laid out on
-  1700 px and scrolls down by itself (Web Animations on `.scr-roll`, the next dashboard waits for a full pass); a tile with more problems than fit turns
-  its pages every 10 s (the dashboard stays until the last one), events only show the latest; reads every 60 s, keeps the last values when the server
+  1700 px (one with a map from left to right only above 3000 px, and small enough for the whole map) and scrolls down by itself (Web Animations on `.scr-roll`, the next dashboard waits for a full pass); a tile with more problems than fit turns
+  its pages every 10 s (the dashboard stays until the last one); with several dashboards the bar at the top counts down to the next one; events only show the latest; reads every 60 s, keeps the last values when the server
   is away ("Nicht live" after 150 s) and reloads itself when the version of the server changes. `/screens` lists the screens.
 - Pages `/dashboards` and `/dashboards/<id>` (nav "Dashboards", refresh every 60 s, last one in `pk95mon-board`): tabs per
   dashboard, tiles lie freely on the grid (`.board.free`); below 720 px of its own width they follow each other by place.
