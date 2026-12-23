@@ -628,6 +628,23 @@ which joins several sources of one device. An attached device without a value us
   the cause has the fact "Dahinter". Reports and status pages count the outage as before.
 - Deleting a device clears the dependency on it.
 
+## Network map (`core/netmap.go`)
+
+`GET /api/map` returns the devices as a tree that starts at the monitoring. It only displays; alerts follow `DependsOn` alone.
+
+- Setting `location` `{device, guest?}`: where the monitoring runs, `guest` = check key of its VM or container there. An
+  attached device becomes its parent. 422 on `location.device` / `location.guest`; checked only when changed.
+- The lines are the dependencies without their direction: when the monitoring runs on a host behind the switch, the switch
+  comes after the host. The tree is the shortest way (breadth-first) from the location. `up` = the node before, `""` = the
+  monitoring; `depends_on` stays the stored dependency.
+- `loose`: the start of a part without a known way from the monitoring (all parts when no location is set). `unplaced`:
+  devices without any line; attached devices are part of their parent.
+- `guests` are the VMs and containers from the checks of a node. A neighbour on the map that has the same host name as one of
+  them is that VM (`guest`), which is then not listed twice. For an unplaced device `on` proposes the host.
+- UI `/map` "Netzwerkkarte" (`netMapLayout`): the way with the most devices behind it runs down the middle, the other
+  neighbours branch off left and right; boxes get narrower until the map fits, then it scrolls. Below 620 px an indented list.
+  Administrators change a dependency (`dependDialog`, shared with the device list) and the location there.
+
 ## Heartbeat (`core/heartbeat.go`)
 
 Setting `heartbeat` `{enabled, url, interval}` (1–60 min, default 1): a GET to an outside service, which raises the alarm when
@@ -1131,6 +1148,8 @@ Authenticated:
   most 60 characters. Renaming a folder in the UI uses `POST /api/folders/rename`.
 - `POST /api/devices/depends {ids:[id], depends_on}` → `{changed}` sets the upstream (`""` = none, see "Dependencies"); 422 on
   `depends_on` for an unknown device or a loop. `GET /api/devices/{id}` has `depends: {on?, inherited?, cause?, behind:[{id, name}]}`
+- `GET /api/map` (viewer) → `{location, guest_name, nodes:[MapNode], unplaced:[MapNode]}`, see "Network map"; each node after its `up`
+- `PUT /api/settings` takes `location: {device, guest}`
 - `PUT /api/settings` takes `heartbeat`; `GET` adds its `status: {last_ok, error?}`
 - `GET /api/devices/{id}` → `{device: Device (redacted), status: DeviceStatus, alerts:[every open Alert + the last 20, newest first; with the attached devices' alerts]}` plus, for a
   non-agent device, `attached: [{device, status}]` (sorted by node, name; `[]` when none); for an attached agent
@@ -1735,6 +1754,10 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   rename button (dialog: `/` moves it, an existing folder is merged, the toast names the rules, maintenance windows,
   status pages and dashboards changed along). "Liste" is the flat list with the folder under the name. Checkboxes feed the sticky bar
   "In Ordner verschieben …" (suggests existing folders). The folder filter matches a folder and its subfolders.
+- Dropdown menus: no native menu anywhere. `watchFields` turns every `<select>` that appears into a `searchSelect` (button
+  and list in the design; the hidden select stays the value and dispatches `input` and `change`; a search field from 9
+  options on; arrows, Home/End, letters, Enter, Escape) and every `<datalist>` into suggestions (`suggestInput`). New forms
+  just use `<select>` or `list=`. Date and time inputs keep the picker of the browser.
 - Page `/thresholds` "Schwellwerte" (nav "Einrichtung", after Netzwerk-Scan): panel "Benachrichtigung"
   (`general.notify_delay_min`, `general.renotify_hours`), "Alle Geräte" (the global thresholds editor and the
   built-in defaults), "Profile" (one collapsible card per threshold profile: its devices as links, "Geräte zuordnen"

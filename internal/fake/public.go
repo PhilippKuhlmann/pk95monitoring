@@ -208,6 +208,9 @@ func replayPast(c *core.Core, agents []*simAgent, pve *fakepve.Server, now time.
 		clock.Store(s.at.Unix())
 		s.run()
 	}
+	if !createLocation(c) {
+		log.Print("demo: the place of the monitoring was not set")
+	}
 	// The current values; the agents report right after Setup.
 	clock.Store(0)
 	for _, d := range c.Devices() {

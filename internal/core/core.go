@@ -493,6 +493,7 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 		errs["heartbeat.url"] = "Adresse mit http:// oder https:// angeben."
 	}
 	validateReport(&s, errs)
+	c.validateLocation(&s.Location, old.Location, errs)
 
 	ag := &s.Agent
 	ag.WindowsServices, ag.LinuxServices = cleanList(ag.WindowsServices), cleanList(ag.LinuxServices)

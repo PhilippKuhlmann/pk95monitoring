@@ -62,6 +62,8 @@
   Eskalation und Ruhezeit samt Zusammenfassung am Morgen.
 - **Abhängigkeiten:** Fällt ein Switch, eine Firewall oder ein Host aus, meldet sich nur dieses Gerät, nicht jedes dahinter
   ([Anleitung](monitoring.md#abhängigkeiten-zwischen-geräten)).
+- **Netzwerkkarte:** zeigt vom Monitoring aus, welches Gerät, welche VM und welcher Container hinter welchem Gerät hängt, mit
+  Zustand ([Anleitung](monitoring.md#netzwerkkarte)).
 - **Lebenszeichen:** Das Monitoring ruft regelmäßig einen Dienst außerhalb auf (PK95 Uptime, Uptime Kuma, healthchecks.io).
   Fällt es selbst aus, schlägt dieser Alarm.
 - **Netzwerk-Scan:** sucht in den Netzen des Kunden nach Geräten, die noch nicht überwacht werden (Proxmox,

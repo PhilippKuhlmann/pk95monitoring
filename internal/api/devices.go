@@ -51,6 +51,11 @@ func (s *Server) listDevices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"devices": rows(s.C.Rows()), "groups": strs(s.C.Groups())})
 }
 
+// networkMap returns the devices as a tree from the monitoring on (core/netmap.go).
+func (s *Server) networkMap(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.C.NetworkMap())
+}
+
 func (s *Server) getDevice(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	d, err := s.C.Device(id)

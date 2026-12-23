@@ -10,6 +10,7 @@ Checks auswählen, Schwellwerte, Alarme, Benachrichtigungen, Wartung, eigene Das
 - [Wartungsfenster](#wartungsfenster)
 - [Benachrichtigungen](#benachrichtigungen)
 - [Abhängigkeiten zwischen Geräten](#abhängigkeiten-zwischen-geräten)
+- [Netzwerkkarte](#netzwerkkarte)
 - [Lebenszeichen: wenn das Monitoring selbst ausfällt](#lebenszeichen-wenn-das-monitoring-selbst-ausfällt)
 - [Eigene Dashboards](#eigene-dashboards)
 - [Statusseiten](#statusseiten)
@@ -271,6 +272,20 @@ in der Geräteliste auswählen und **Abhängigkeit setzen**. Auch Ketten gehen, 
 - **Regeln für Ordner:** Wer nur Nachrichten für den Ordner „Kameras“ bekommt, erfährt vom Ausfall des Switches nichts, wenn
   der in einem anderen Ordner liegt.
 - In Berichten und auf Statusseiten zählt der Ausfall der Geräte dahinter weiter mit.
+
+## Netzwerkkarte
+
+Die **Netzwerkkarte** zeigt, welches Gerät hinter welchem hängt, vom Monitoring aus durch das Netzwerk. Sie entsteht aus den
+[Abhängigkeiten](#abhängigkeiten-zwischen-geräten) und den gefundenen VMs und Containern. An den Alarmen ändert sie nichts.
+
+1. **Standort des Monitorings:** Wähle das Gerät, auf dem es läuft, z. B. den Proxmox-Host, und dort die VM oder den
+   Container. Die Karte beginnt dann an dieser Stelle.
+2. **Noch ohne Platz:** Unten stehen Geräte ohne Abhängigkeit. Auswählen, **zuordnen** und das Gerät davor angeben. Heißt ein
+   Gerät wie eine VM, schlägt die Karte den Host dazu vor.
+3. **Ändern:** Das Ketten-Symbol an einem Gerät ändert seine Abhängigkeit.
+
+Die Farbe am Rand ist der Zustand, ein Klick öffnet das Gerät. Gestrichelte Linien heißen: Der Weg vom Monitoring dorthin ist
+noch nicht festgelegt. VMs und Container lassen sich ausblenden. Am Handy erscheint die Karte als eingerückte Liste.
 
 ## Lebenszeichen: wenn das Monitoring selbst ausfällt
 

@@ -158,6 +158,7 @@ func (s *Server) routes() {
 	}
 	a("GET /api/overview", s.overview)
 	a("GET /api/devices", s.listDevices)
+	a("GET /api/map", s.networkMap)
 	a("POST /api/devices", s.saveDevice)
 	a("POST /api/devices/group", s.setGroup)
 	a("POST /api/devices/depends", s.setDepends)
