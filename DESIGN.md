@@ -634,20 +634,50 @@ which joins several sources of one device. An attached device without a value us
 
 ## Network map (`core/netmap.go`)
 
-`GET /api/map` returns the devices as a tree that starts at the monitoring. It only displays; alerts follow `DependsOn` alone.
+`GET /api/map` returns the devices as a tree that starts at the internet. It only displays; alerts follow `DependsOn` alone.
 
+- The lines are the dependencies: `up` = the device it depends on, `""` = directly at the internet. `unplaced`: devices without
+  any line that are neither a router nor in the internet; attached devices are part of their parent.
+- `internet`: in the internet itself, drawn above it. `depends_on` stays the stored dependency, but is no line. Worked out for
+  Microsoft 365 and for network checks with only public addresses (names by their ending, no lookup). With a device behind it,
+  it stays on the way instead.
+- `router`: OPNsense, SNMP with the profile Sophos or Securepoint, a UniFi console with an internet connection. `loose` (dashed):
+  a start of the tree that is no router although there is one.
+- `core.MapLayout` (own key `network_map`, not part of `settings`): `places` {device id: `internet`|`router`|`network`} overrides
+  what is worked out, `order` = device ids. Only the order among devices with the same line up counts; those not listed follow,
+  the ones with something behind them first, then by folder and name. `ordered` = there is an own order or side.
+  `sides` {device id: `right`|`below`}: where everything behind a device is drawn, its VMs too;
+  without one it is the way the map runs.
 - Setting `location` `{device, guest?}`: where the monitoring runs, `guest` = check key of its VM or container there. An
-  attached device becomes its parent. 422 on `location.device` / `location.guest`; checked only when changed.
-- The lines are the dependencies without their direction: when the monitoring runs on a host behind the switch, the switch
-  comes after the host. The tree is the shortest way (breadth-first) from the location. `up` = the node before, `""` = the
-  monitoring; `depends_on` stays the stored dependency.
-- `loose`: the start of a part without a known way from the monitoring (all parts when no location is set). `unplaced`:
-  devices without any line; attached devices are part of their parent.
+  attached device becomes its parent. 422 on `location.device` / `location.guest`; checked only when changed. The device or
+  guest gets `monitor`, the lines do not depend on it.
 - `guests` are the VMs and containers from the checks of a node. A neighbour on the map that has the same host name as one of
   them is that VM (`guest`), which is then not listed twice. For an unplaced device `on` proposes the host.
-- UI `/map` "Netzwerkkarte" (`netMapLayout`): the way with the most devices behind it runs down the middle, the other
-  neighbours branch off left and right; boxes get narrower until the map fits, then it scrolls. Below 620 px an indented list.
-  Administrators change a dependency (`dependDialog`, shared with the device list) and the location there.
+- UI `/map` "Netzwerkkarte": `netMapLayout` draws from top to bottom (`flow: down`) or from left to right (`right`). The VMs of
+  a host are one group (`t.p`). Where everything behind a device is on the side the map runs to, it is the next level, otherwise
+  one stack next to or below the device. The switch "VMs" saves the side of every device with VMs (`sides`), dragging that of
+  one; for viewers and operators it only changes the picture until they leave the page. The page always draws `NM_PAGE`:
+  everything on a level side by side, in an area that scrolls both ways. Zoom 20–200 % (buttons, wheel with Ctrl/⌘ around the
+  pointer, "Einpassen" = the whole map); the mouse on a free place moves the picture. Below 620 px an indented list. The
+  browser keeps the view (`pk95mon-map-view`: `flow`, `zoom`, `open`, `flip` = devices whose group is the other way than
+  `open`). A folded group keeps its number, its worst state and the VM with the monitoring. `netMapDrag`: of all orders the
+  one is shown whose picture has the device closest to the pointer; with a finger only the handle moves, the arrow keys work
+  on it. Dragged to the other side of the device they hang on, a device or the VMs take everything behind it along (`side`;
+  also a button on the device). Administrators change dependency and place (`dependDialog`) and the location there.
+- The state of a node is the field on its left (`.nm-ic`, `--st`), warn and crit tint the whole box, also that of a VM and of a
+  folded group.
+- Symbol: `icon_set` / `icon_auto`, see "Symbols of devices".
+- Tile `map` of a dashboard (`drawMapTile`): `netMapBest` takes of `NM_FITS` (blocks of several rows,
+  narrower boxes, whole branches indented) or `NM_FITS_RIGHT` the picture that gets largest in the tile and scales it, also on
+  a TV; read-only, a list below 420 px. "Auf ein Dashboard" on the page adds one with the current view.
+
+## Symbols of devices (`core/icon.go`)
+
+`Device.icon` is the symbol users chose, `""` = worked out: a router on the map (`mapPlace`, `places`) gets the firewall, SNMP
+devices go by their profile (the detected one with `auto`), all others by their type. An attached device without its own shows
+that of its parent. The server decides, so every view agrees: `icon` in `DeviceRow` and `DashCheck`, `icon_set`/`icon_auto` in
+`MapNode`, `icon`/`icon_auto` next to `device` in `GET /api/devices/{id}`. The keys are `deviceIcons`; `SYMBOLS` in `web/app.js`
+has the name and the drawing of each (a test compares them). Only a picture: no poll, no event, no effect on alerts.
 
 ## Heartbeat (`core/heartbeat.go`)
 
@@ -1153,6 +1183,10 @@ Authenticated:
 - `POST /api/devices/depends {ids:[id], depends_on}` → `{changed}` sets the upstream (`""` = none, see "Dependencies"); 422 on
   `depends_on` for an unknown device or a loop. `GET /api/devices/{id}` has `depends: {on?, inherited?, cause?, behind:[{id, name}]}`
 - `GET /api/map` (viewer) → `{location, guest_name, nodes:[MapNode], unplaced:[MapNode]}`, see "Network map"; each node after its `up`
+- `POST /api/devices/icon {ids:[id], icon}` (admin) → `{changed}` sets the symbol (`""` = work it out), 422 on `icon` for an unknown one
+- `PUT /api/map {order?: [id], reset?, places?: {id: "internet"|"router"|"network"|""}}` (admin) → the new map; `order` = devices
+  with the same line up, `reset` drops the own order, `""` = work the place out; unknown ids are skipped, 422 on `place`.
+  `sides?: {id: "right"|"below"|""}` = where everything behind a device stands (422 on `side`); `reset` drops them too
 - `PUT /api/settings` takes `location: {device, guest}`
 - `PUT /api/settings` takes `heartbeat`; `GET` adds its `status: {last_ok, error?}`
 - `GET /api/devices/{id}` → `{device: Device (redacted), status: DeviceStatus, alerts:[every open Alert + the last 20, newest first; with the attached devices' alerts]}` plus, for a
@@ -1183,11 +1217,11 @@ Authenticated:
   /api/dashboards/home` with `rev` 0, always named "Übersicht" and also in the list; deleting it brings the built-in page back): `GET /api/dashboards` → `{dashboards:[Board]}` (by name), `POST /api/dashboards` and
   `PUT /api/dashboards/{id}` (Board) → Board (422 on `name`, `tiles`, `tiles.<i>.<field>`; 409 when `rev` is not the
   stored one: somebody else saved meanwhile), `DELETE /api/dashboards/{id}` → `{ok}`. `Board` = `{id, name, tiles:[Tile]
-  (≤ 40), rev, created, updated}`, at most 50. `Tile` = `{id, title, kind: bar|column|pie|donut|gauge|line|number|problems|status|outlook|events|text|clock, metric,
+  (≤ 40), rev, created, updated}`, at most 50. `Tile` = `{id, title, kind: bar|column|pie|donut|gauge|scale|line|number|problems|status|outlook|events|map|text|clock, metric,
   devices:[id], folders:[path] (both empty = all enabled devices; attached agents included, unless `own`), own?, exclude:[item key],
   group: series|device|all, agg: max|min|avg|sum (how values are combined with group device or all), stat:
   last|avg|max|min (over range; not for a line), range: 5m|15m|30m|1h|6h|24h|7d|30d|1y, sort: value|value_asc|name, limit (≤ 50, a
-  line 8), color: state|multi|c0…c5, x, y, w (2–24), h (2–60), min?, max?, warn?, crit?, text?, size?, align?, show?}`.
+  line 8), color: state|multi|c0…c5, x, y, w (2–24), h (2–60), min?, max?, warn?, crit?, text?, size?, align?, show?, flow?, guests?}`.
   The grid has 24 columns and rows of 24 px; overlapping tiles are moved down when saved (`settleTiles`). A text has only
   `text` (≤ 4000), `size: s|m|l|xl` and `align: left|center|right`, a clock only `show: [seconds|date|live]`; neither is in
   the data. Tiles with a part of the overview (`core/infotile.go`) have `devices`, `folders` and `show` (422 without any):
@@ -1195,8 +1229,9 @@ Authenticated:
   and `size`,
   `status` `[online|offline|ok|warn|crit]`, `outlook` `[backups|storage|expiry|updates]`. Their TileData has `problems:
   [DashCheck]`, `events:[Event]` (last 12 h, only of devices, without details: sign-ins and settings are nothing for a TV),
-  `status:{online?, offline?, offline_open, ok?, warn?, crit?}` or `outlook` (as in `GET /api/overview`) instead of items. `min`, `max`, `warn` and `crit` are for a
-  gauge: the ends of its scale (missing = chosen by the values) and its own limits (both missing = the threshold of the
+  `status:{online?, offline?, offline_open, ok?, warn?, crit?}` or `outlook` (as in `GET /api/overview`) instead of items. A `map` has only `flow: down|right` and
+  `guests: map|below|right|closed` (`map` = the sides of the map, `below`/`right` = all VMs there; always all devices); its data is `map` (as in `GET /api/map`, `unplaced` empty, `total` = their number). `min`, `max`, `warn` and `crit` are for a
+  gauge or scale: the ends of its scale (missing = chosen by the values) and its own limits (both missing = the threshold of the
   device; crit below warn = low values are bad).
   `GET /api/dashboards/{id}/data` → `{tiles:{<tile id>: TileData}}`, `TileData` = `{from, to, step, unit, total, rest,
   capped, items:[{key, device_id?, device?, instance?, name? (Proxmox guests and replication jobs, whose instance is only a number), check_key?, count, value, state, warn?, crit?, below?, ts, off?, points?}]}`: `total`
@@ -1705,7 +1740,8 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   at the corner, or both with the arrow keys on the move button (Shift = size). The others make room (`settle`), gaps stay
   until "Lücken schließen" (`closeGaps`). Every change is saved at once, places without drawing the page again
   (`saveLayout`). A clock shows the time of the browser and "Live" while the values were read within 150 s.
-  `tileDialog` has a live preview, `drawTile` draws a tile. A gauge (`tileGauges`) is a dial per entry with a needle and
+  `tileDialog` has a live preview, `drawTile` draws a tile. A scale (`tileScales`) is a straight bar per entry with the ranges of a gauge, the
+  limits below and a mark that slides to the new value. A gauge (`tileGauges`) is a dial per entry with a needle and
   the green, yellow and red range; the dialog suggests 70/85 °C for temperatures without a threshold. A pie or donut of a percentage is one per entry
   (used/free), of anything else the shares of the sum with the entries beyond eight as "weitere". Colours `.q0`…`.q7`
   (checked for colour blindness in this order) follow the name of an entry, not its rank. New dashboards start empty or

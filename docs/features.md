@@ -50,7 +50,7 @@
   (immer vollständig, sortiert nach Offline, Kritisch, Warnung; direkt quittierbar); darunter steht als zweite Tabelle, was in den letzten 12 Stunden passiert ist.
   Quittierte Probleme stehen eingeklappt unter „Quittiert“ und zählen nicht als Warnung oder Kritisch.
 - **Eigene Dashboards:** Übersichten aus Kacheln, z. B. CPU, Arbeitsspeicher und Festplatten aller Hardware-Server – als
-  Balken, Säulen, Torte, Ring, Tacho, Verlauf oder große Zahl, dazu offene Probleme, Zustand, Hinweise und Ereignisse wie auf der Übersicht, freier Text und eine Uhr. Auch die Übersichtsseite selbst ist frei gestaltbar. Messwert, Geräte, Farben, Größe und Anordnung sind frei wählbar; Vorlagen für Übersicht, Proxmox-Cluster, Proxmox-Server und Hardware-Server sind sofort fertig
+  Balken, Säulen, Torte, Ring, Tacho, Ampelbalken (Grün, Gelb, Rot), Verlauf oder große Zahl, dazu offene Probleme, Zustand, Hinweise und Ereignisse wie auf der Übersicht, die Netzwerkkarte, freier Text und eine Uhr. Auch die Übersichtsseite selbst ist frei gestaltbar. Messwert, Geräte, Farben, Größe und Anordnung sind frei wählbar; Vorlagen für Übersicht, Proxmox-Cluster, Proxmox-Server und Hardware-Server sind sofort fertig
   ([Anleitung](monitoring.md#eigene-dashboards)). Auf dem **Fernseher** laufen sie im Vollbild und ohne Anmeldung über
   einen geheimen Link, z. B. mit einem [Raspberry Pi](installation.md#fernseher-mit-raspberry-pi).
 - **Übersichten:** Update-Stand aller Server, Systemprotokolle (Windows und Linux) mit Regeln und Ausnahmen, Ablaufdaten aller Zertifikate und Domains samt Speicherprognose („voll in 23 Tagen“), Verfügbarkeitsberichte
@@ -62,8 +62,10 @@
   Eskalation und Ruhezeit samt Zusammenfassung am Morgen.
 - **Abhängigkeiten:** Fällt ein Switch, eine Firewall oder ein Host aus, meldet sich nur dieses Gerät, nicht jedes dahinter
   ([Anleitung](monitoring.md#abhängigkeiten-zwischen-geräten)).
-- **Netzwerkkarte:** zeigt vom Monitoring aus, welches Gerät, welche VM und welcher Container hinter welchem Gerät hängt, mit
-  Zustand ([Anleitung](monitoring.md#netzwerkkarte)).
+- **Netzwerkkarte:** zeigt vom Internet über den Router bis zur VM, was hinter was hängt, mit Zustand und eigener Reihenfolge,
+  senkrecht oder waagerecht, mit einklappbaren VMs, auch als Kachel auf dem Dashboard und dem Fernseher
+  ([Anleitung](monitoring.md#netzwerkkarte)).
+- **Symbole:** Jedes Gerät bekommt automatisch ein passendes Symbol, z. B. Switch, Drucker oder NAS, oder du wählst selbst eines.
 - **Lebenszeichen:** Das Monitoring ruft regelmäßig einen Dienst außerhalb auf (PK95 Uptime, Uptime Kuma, healthchecks.io).
   Fällt es selbst aus, schlägt dieser Alarm.
 - **Netzwerk-Scan:** sucht in den Netzen des Kunden nach Geräten, die noch nicht überwacht werden (Proxmox,

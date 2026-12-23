@@ -531,6 +531,25 @@ var profileNames = map[string]string{
 	ProfileSecurepoint: "Securepoint UTM",
 }
 
+// IsFirewall reports whether a profile, or its name in the facts of snmp:system, is a firewall.
+func IsFirewall(profile string) bool {
+	switch profile {
+	case ProfileSophos, ProfileSecurepoint, profileNames[ProfileSophos], profileNames[ProfileSecurepoint]:
+		return true
+	}
+	return false
+}
+
+// ProfileByName returns the profile with this name in the facts of snmp:system, "" = none.
+func ProfileByName(name string) string {
+	for p, n := range profileNames {
+		if n == name {
+			return p
+		}
+	}
+	return ""
+}
+
 // custom reads the configured extra OIDs (check snmp:custom:<name>, metric "custom").
 func (p *poll) custom() {
 	oids := p.cfg.OIDs

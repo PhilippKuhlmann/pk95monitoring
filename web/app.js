@@ -10,6 +10,7 @@ const ICONS = {
 "rocket": "M15.59 14.37a6 6 0 01-5.84 7.38v-4.8m5.84-2.58a14.98 14.98 0 006.16-12.12A14.98 14.98 0 009.631 8.41m5.96 5.96a14.926 14.926 0 01-5.841 2.58m-.119-8.54a6 6 0 00-7.381 5.84h4.8m2.581-5.84a14.927 14.927 0 00-2.58 5.84m2.699 2.7c-.103.021-.207.041-.311.06a15.09 15.09 0 01-2.448-2.448 14.9 14.9 0 01.06-.312m-2.24 2.39a4.493 4.493 0 00-1.757 4.306 4.493 4.493 0 004.306-1.758M16.5 9a1.5 1.5 0 11-3 0 1.5 1.5 0 013 0z",
 "cog": "M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.324.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.24-.438.613-.431.992a6.759 6.759 0 010 .255c-.007.378.138.75.43.99l1.005.828c.424.35.534.954.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.57 6.57 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.28c-.09.543-.56.941-1.11.941h-2.594c-.55 0-1.02-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.992a6.932 6.932 0 010-.255c.007-.378-.138-.75-.43-.99l-1.004-.828a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.087.22-.128.332-.183.582-.495.644-.869l.214-1.281z M15 12a3 3 0 11-6 0 3 3 0 016 0z",
 "plus": "M12 4.5v15m7.5-7.5h-15",
+"minus": "M19.5 12h-15",
 "enlarge": "M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15",
 "reduce": "M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25",
 "pencil": "M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10",
@@ -45,6 +46,7 @@ const ICONS = {
 "chevron-left": "M15.75 19.5L8.25 12l7.5-7.5",
 "chevron-right": "M8.25 4.5l7.5 7.5-7.5 7.5",
 "zoom-out": "M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607zM13.5 10.5h-6",
+"arrow-down": "M19.5 13.5L12 21m0 0l-7.5-7.5M12 21V3",
 "arrow-right": "M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3",
 "terminal": "M6.75 7.5l3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0021 18V6a2.25 2.25 0 00-2.25-2.25H5.25A2.25 2.25 0 003 6v12a2.25 2.25 0 002.25 2.25z",
 "database": "M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 0v3.75m-16.5-3.75v3.75m16.5 0v3.75C20.25 16.153 16.556 18 12 18s-8.25-1.847-8.25-4.125v-3.75m16.5 0c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125",
@@ -69,6 +71,13 @@ const ICONS = {
 "wrench": "M21.75 6.75a4.5 4.5 0 01-4.884 4.484c-1.076-.091-2.264.071-2.95.904l-7.152 8.684a2.548 2.548 0 11-3.586-3.586l8.684-7.152c.833-.686.995-1.874.904-2.95a4.5 4.5 0 016.336-4.486l-3.276 3.276a3.004 3.004 0 002.25 2.25l3.276-3.276c.256.565.398 1.192.398 1.852z",
 "bolt": "M3.75 13.5l10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75z",
 "printer": "M6.72 13.829c-.24.03-.48.062-.72.096m.72-.096a42.415 42.415 0 0110.56 0m-10.56 0L6.34 18m10.94-4.171c.24.03.48.062.72.096m-.72-.096L17.66 18m0 0l.229 2.523a1.125 1.125 0 01-1.12 1.227H7.231c-.662 0-1.18-.568-1.12-1.227L6.34 18m11.318 0h1.091A2.25 2.25 0 0021 15.75V9.456c0-1.081-.768-2.015-1.837-2.175a48.055 48.055 0 00-1.913-.247M6.34 18H5.25A2.25 2.25 0 013 15.75V9.456c0-1.081.768-2.015 1.837-2.175a48.041 48.041 0 011.913-.247m10.5 0a48.536 48.536 0 00-10.5 0m10.5 0V3.375c0-.621-.504-1.125-1.125-1.125h-8.25c-.621 0-1.125.504-1.125 1.125v3.659M18 10.5h.008v.008H18V10.5zm-3 0h.008v.008H15V10.5z",
+"switch": "M3.75 7.5h16.5a1.5 1.5 0 011.5 1.5v6a1.5 1.5 0 01-1.5 1.5H3.75a1.5 1.5 0 01-1.5-1.5V9a1.5 1.5 0 011.5-1.5zM6 10.5v3M9 10.5v3M12 10.5v3M15 10.5v3M18.375 12h.008",
+"wifi": "M8.288 15.038a5.25 5.25 0 017.424 0M5.106 11.856c3.807-3.808 9.98-3.808 13.788 0M1.924 8.674c5.565-5.565 14.587-5.565 20.152 0M12.53 18.22l-.53.53-.53-.53a.75.75 0 011.06 0z",
+"laptop": "M5.25 5.25h13.5a.75.75 0 01.75.75v9.75h-15V6a.75.75 0 01.75-.75zM2.25 15.75h19.5v1.5a1.5 1.5 0 01-1.5 1.5H3.75a1.5 1.5 0 01-1.5-1.5v-1.5z",
+"camera": "M15.75 10.5l4.72-4.72a.75.75 0 011.28.53v11.38a.75.75 0 01-1.28.53l-4.72-4.72M4.5 18.75h9a2.25 2.25 0 002.25-2.25v-9a2.25 2.25 0 00-2.25-2.25h-9A2.25 2.25 0 002.25 7.5v9a2.25 2.25 0 002.25 2.25z",
+"phone": "M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z",
+"cloud": "M2.25 15a4.5 4.5 0 004.5 4.5H18a3.75 3.75 0 001.332-7.257 3 3 0 00-3.758-3.848 5.25 5.25 0 00-10.233 2.33A4.502 4.502 0 002.25 15z",
+"tv": "M6 20.25h12m-7.5-3v3m3-3v3m-10.125-3h17.25c.621 0 1.125-.504 1.125-1.125V4.875c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125z",
 "pulse": "M3 12h4l3-8 4 16 3-8h4",
 };
 
@@ -198,6 +207,18 @@ const byName = (a, b) => String(a.name || "").localeCompare(String(b.name || "")
 
 // ---------- labels ----------
 const TYPE_LABELS = { proxmox: "Proxmox VE", agent: "Agent", snmp: "SNMP", nut: "USV (NUT)", net: "Netzwerk", veeam: "Veeam", pbs: "Proxmox Backup Server", redfish: "Hardware (Redfish)", m365: "Microsoft 365", unifi: "UniFi-Konsole", opnsense: "OPNsense" };
+// SYMBOLS are the symbols of devices (internal/core/icon.go): name, drawing.
+const SYMBOLS = {
+  server: ["Server", "server"], computer: ["Computer", "desktop"], laptop: ["Notebook", "laptop"], switch: ["Switch", "switch"], wifi: ["WLAN", "wifi"],
+  firewall: ["Firewall / Router", "shield"], network: ["Netzwerkgerät", "signal"], printer: ["Drucker", "printer"], nas: ["NAS / Speicher", "disk"],
+  backup: ["Backup", "archive"], database: ["Datenbank", "database"], ups: ["USV / Strom", "bolt"], hardware: ["Hardware", "cpu"], camera: ["Kamera", "camera"],
+  phone: ["Telefon", "phone"], screen: ["Bildschirm", "tv"], cloud: ["Cloud", "cloud"], website: ["Webseite", "globe"], apps: ["Apps", "apps"], other: ["Sonstiges", "box"],
+};
+// devIcon is the drawing for a device: {icon, type}, icon as sent by the server.
+const devIcon = (d) => (SYMBOLS[d.icon] || [])[1] || TYPE_ICONS[d.type] || "box";
+// symbolField is the choice of a symbol for a form; auto = the drawing without a choice.
+const symbolField = (value, auto) => ({ name: "icon", label: "Symbol", type: "select", value: value || "", hint: "Gilt überall, wo das Gerät steht.",
+  options: [["", "Automatisch", false, auto], ...Object.entries(SYMBOLS).map(([k, [l, ic]]) => [k, l, false, ic])] });
 const TYPE_ICONS = { proxmox: "server", agent: "desktop", snmp: "signal", nut: "bolt", net: "globe", veeam: "archive", pbs: "archive", redfish: "cpu", m365: "apps", unifi: "signal", opnsense: "shield" };
 const STATES = { ok: ["OK", "green"], info: ["Info", "blue"], warn: ["Warnung", "amber"], crit: ["Kritisch", "rose"], unknown: ["Unbekannt", ""], maintenance: ["Wartung", "blue"], disabled: ["Deaktiviert", ""] };
 const SDOT = { ok: "ok", info: "blue", warn: "warning", crit: "error", unknown: "", maintenance: "blue", disabled: "" };
@@ -497,8 +518,8 @@ function field(f) {
   switch (f.type) {
     case "select":
       input = `<select id="${id}" name="${f.name}">${(f.options || []).map((o) => {
-        const [v, l, dis] = Array.isArray(o) ? o : [o, o];
-        return `<option value="${esc(v)}" ${String(v) === String(f.value ?? "") ? "selected" : ""} ${dis ? "disabled" : ""}>${esc(l)}</option>`;
+        const [v, l, dis, ic] = Array.isArray(o) ? o : [o, o];
+        return `<option value="${esc(v)}" ${ic ? `data-ic="${esc(ic)}" ` : ""}${String(v) === String(f.value ?? "") ? "selected" : ""} ${dis ? "disabled" : ""}>${esc(l)}</option>`;
       }).join("")}</select>`;
       break;
     case "checkbox":
@@ -1113,7 +1134,7 @@ function eventsTable(list, open, foot) {
   const source = (name) => {
     const d = devs.get(name) || [];
     if (d.length !== 1) return `<span class="dash-dev">${icon(d.length ? "box" : "cog", "sm")}<b>${esc(name)}</b></span>`; // the server itself, a removed device or an ambiguous name
-    return `<a class="dash-dev" href="/devices/${enc(d[0].id)}" data-go>${icon(TYPE_ICONS[d[0].type] || "box", "sm")}<b>${esc(name)}</b></a>`;
+    return `<a class="dash-dev" href="/devices/${enc(d[0].id)}" data-go>${icon(devIcon(d[0]), "sm")}<b>${esc(name)}</b></a>`;
   };
   const line = (ev) => {
     const { st, title, link } = eventParts(ev), body = ev.body || "", det = eventDetails(ev), can = !!det || body.length > 90 || body.includes("\n"), on = can && open.has(ev.id);
@@ -1281,7 +1302,7 @@ PAGES["/"] = async (el, token) => {
     // the open alert of a line (device and check), to acknowledge it from here
     const alertOf = new Map(alerts.map((a) => [`${a.device_id}|${a.check_key}`, a]));
     const ackBtn = (p) => { const a = alertOf.get(`${p.device_id}|${p.key}`); return a && !a.acked_by ? `<button class="ib" type="button" title="Quittieren" aria-label="${esc(`${p.device} · ${p.key === "reach" ? "Erreichbarkeit" : p.name} quittieren`)}" data-ack="${esc(a.id)}" data-ack-label="${esc(`${p.device} · ${p.key === "reach" ? "Erreichbarkeit" : p.name}`)}">${icon("check")}</button>` : ""; };
-    const devLabel = (p) => `${icon(TYPE_ICONS[p.device_type] || "box", "sm")}<b>${esc(p.device)}</b>`;
+    const devLabel = (p) => `${icon(devIcon({ icon: p.icon, type: p.device_type }), "sm")}<b>${esc(p.device)}</b>`;
     // key "" = a link to the devices, otherwise the filter; gray = nothing to do (0, or all acknowledged)
     const badge = (key, tone, ic, n, word, sub, gray) => {
       const inner = `<span class="sb-ic">${icon(ic)}</span><span class="sb-n">${n}</span><span class="sb-tx"><span class="sb-w">${word}</span><span class="sb-s">${sub}</span></span>`;
@@ -1393,7 +1414,7 @@ PAGES["/devices"] = async (el, token) => {
   const folderDevs = (node) => [...node.devs, ...[...node.kids.values()].flatMap(folderDevs)];
   const devRow = (d, depth, showGroup) => {
     const st = devState(d);
-    const meta = [d.host ? `<span class="mono">${esc(d.host)}</span>` : "", `<span class="dt-type"${d.platform ? ` title="${esc(d.platform)}"` : ""}>${icon(TYPE_ICONS[d.type] || "box", "sm")}${esc(TYPE_LABELS[d.type] || d.type)}</span>`, showGroup && d.group ? esc(d.group) : ""].filter(Boolean).join(`<span class="dt-dot" aria-hidden="true">·</span>`);
+    const meta = [d.host ? `<span class="mono">${esc(d.host)}</span>` : "", `<span class="dt-type"${d.platform ? ` title="${esc(d.platform)}"` : ""}>${icon(devIcon(d), "sm")}${esc(TYPE_LABELS[d.type] || d.type)}</span>`, showGroup && d.group ? esc(d.group) : ""].filter(Boolean).join(`<span class="dt-dot" aria-hidden="true">·</span>`);
     const msg = d.message && st !== "ok" && st !== "disabled" ? `<div class="dt-msg st-${esc(st)}" title="${esc(d.message)}">${esc(d.message)}</div>` : "";
     return `<tr class="row-link dt-row st-${esc(st)}${st === "disabled" ? " off" : ""}${sel.has(d.id) ? " sel" : ""}" data-href="/devices/${enc(d.id)}" data-did="${esc(d.id)}">
       <td class="dt-sel">${selBox(`data-dsel="${esc(d.id)}" ${sel.has(d.id) ? "checked" : ""}`, `${d.name} auswählen`)}</td>
@@ -1585,98 +1606,392 @@ PAGES["/devices"] = async (el, token) => {
 };
 
 // ---------- network map ----------
-// The server sends the devices as a tree that starts at the monitoring (core/netmap.go). On a wide
-// page the way through the network runs down the middle: from every node on to the neighbour with
-// the most behind it; the other neighbours branch off to the left and right. A narrow page shows
-// the same tree as an indented list.
-const NM = { w: 212, min: 150, h: 46, gh: 28, gapX: 44, gapY: 10, row: 34, narrow: 620 }; // px; gh = height of a VM, min = narrowest box
-const NM_GUESTS_KEY = "pk95mon-map-guests";
+// The server sends the devices as a tree that starts at the internet (core/netmap.go). A wide page
+// draws it from top to bottom or from left to right: on one side of the internet what is in it, on
+// the other the routers and what is behind them. The VMs of a host stand in a group below or beside
+// it, which folds up to their number. To fit into the width from top to bottom, neighbours with
+// nothing behind them stand in blocks; the blocks get higher, the boxes narrower, and then neighbours
+// with something behind them join the blocks too, theirs indented below them. From left to right only
+// the boxes and gaps get smaller. A narrow page shows the same tree as an indented list.
+const NM = { h: 46, gh: 28, gg: 6, pad: 8, gapX: 24, gapY: 10, row: 40, in: 16, fold: 150, narrow: 620 }; // px; gh = height of a VM and of the head of its group, in = room for the line at a block, fold = width of a folded group
+// NM_FITS are the pictures of a tile from top to bottom, from wide to narrow: w = width of a box, cap = nodes in
+// a block, hang = how many levels a neighbour in a block may have behind it, top = highest block above
+// the internet. NM_FITS_RIGHT: the ones from left to right, row = gap for the lines, rows = VMs in
+// a column, lead = a device stands level with the first one behind it, so that a long map starts at the top.
+const NM_FITS = [[0, [[212, 1], [212, 2], [212, 3], [212, 4], [180, 3], [180, 5], [150, 4], [150, 7]]], [1, [[212, 8], [180, 10], [150, 12], [180, 20], [150, 20], [180, 32], [150, 32], [212, 1e6]]],
+  [2, [[212, 20], [180, 32], [150, 32], [212, 1e6], [180, 1e6]]], [99, [[212, 1e6], [150, 1e6]]]].flatMap(([hang, l]) => l.map(([w, cap]) => ({ w, cap, hang, top: 1, rows: Math.max(6, cap * 2) })));
+const NM_FITS_RIGHT = [[212, 40, 8], [212, 28, 8], [212, 28, 1e6], [180, 28, 8], [180, 28, 1e6], [150, 24, 8], [150, 24, 1e6]].map(([w, row, rows]) => ({ w, row, rows, lead: true }));
+// NM_PAGE are the pictures of the page, which scrolls and zooms: everything on a level side by side.
+const NM_PAGE = { down: { w: 212, cap: 1, hang: -1, top: 1, rows: 8 }, right: { w: 212, row: 40, rows: 8, lead: true } }, NM_ZOOMS = [0.2, 0.25, 0.33, 0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 2];
+const NM_GUESTS_KEY = "pk95mon-map-guests", NM_VIEW_KEY = "pk95mon-map-view"; // the first one is of versions before the second
+const NM_FLOWS = [["down", "Von oben nach unten"], ["right", "Von links nach rechts"]], NM_PLACES = [["below", "Darunter"], ["right", "Rechts daneben"]], NM_AS_MAP = [["map", "Wie auf der Netzwerkkarte"], ...NM_PLACES, ["closed", "Eingeklappt (nur die Anzahl)"]];
 
-// netMapTree: the nodes as {n: node, kids}, guests as {g: guest, kids: []}; the root is the monitoring.
-function netMapTree(data, guests) {
-  const root = { kids: [], root: true }, by = new Map([["", root]]);
+// netMapTree returns the internet as {root, kids, top, view}, devices as {n: node, kids, up, p}, p =
+// the group of its VMs {p: device, guests, open}. top = the devices in the internet itself; k names a
+// node on the page. side = where everything behind a device stands, "right", "below" or "" = the way
+// the map runs. view = {flow, guests, open(device id)}, guests = side of all devices with VMs instead
+// of their own.
+function netMapTree(data, view) {
+  const root = { root: true, k: "", kids: [], top: [], view }, by = new Map([["", root]]);
   for (const n of data.nodes) {
-    const t = { n, kids: [] };
+    const t = { n, k: "n:" + n.id, kids: [], up: by.get(n.up), side: n.internet ? "" : (n.guests.length && view.guests) || n.side || "" };
+    if (n.guests.length) t.p = { up: t, p: n, k: "p:" + n.id, open: view.open(n.id) };
+    if (t.p) t.p.guests = t.p.open ? n.guests : n.guests.filter((g) => g.monitor);
     by.set(n.id, t);
-    by.get(n.up).kids.push(t); // up comes first, see NetworkMap.Nodes
+    (n.internet ? root.top : t.up.kids).push(t); // up comes first, see NetworkMap.Nodes
   }
-  if (guests) for (const t of by.values()) if (t.n) t.kids.push(...t.n.guests.filter((g) => !g.monitor).map((g) => ({ g, kids: [] })));
-  const count = (t) => (t.size = 1 + t.kids.reduce((a, k) => a + count(k), 0));
-  count(root);
   return root;
 }
-// netMapLayout sets x, y (middle) of every node and returns the size and the lines. The boxes get
-// narrower until the map fits into the width.
-function netMapLayout(root, width) {
-  const own = (t) => (t.g ? NM.gh : NM.h);
-  const stack = (kids) => kids.reduce((a, k) => a + k.block, 0) + Math.max(0, kids.length - 1) * NM.gapY;
-  const measure = (t) => { t.kids.forEach(measure); t.block = Math.max(own(t), stack(t.kids)); t.deep = t.kids.length ? 1 + Math.max(...t.kids.map((k) => k.deep)) : 0; };
-  measure(root);
-  const all = [], lines = [];
-  const side = (kids, from, dir, mid) => {
-    let y = mid - stack(kids) / 2;
-    for (const k of kids) {
-      k.col = from.col + dir; k.y = y + k.block / 2;
-      y += k.block + NM.gapY;
-      all.push(k); lines.push({ from, to: k, dir });
-      side(k.kids, k, dir, k.y);
+// netMapPeers are the devices that share the line up with t, the ones it can change places with.
+const netMapPeers = (t) => (!t.n ? [] : t.n.internet ? t.up.top : t.up.kids);
+
+// netMapLayout sets x, y (the corner), w and h of every node and returns the size and the lines.
+// A line runs from a node to the next level (bus = where it branches), down the side of a block
+// (side = where) or to what stands to the right of a device (fork = where it branches).
+function netMapLayout(root, fit) {
+  const right = root.view.flow === "right", row = fit.row || NM.row, { w, hang } = fit;
+  let all = [], lines = [], cap = fit.cap, bottom = 0;
+  const rows = (h) => (h + NM.gapY) / (NM.h + NM.gapY), high = (k) => k.size * (NM.h + NM.gapY) - NM.gapY; // height of a block in nodes, and back
+  const slot = (p) => (p.guests.length ? p.h : NM.h); // height a group takes next to a device
+  const size = (t) => {
+    t.w = w; t.h = NM.h;
+    const p = t.p;
+    t.to = t.side || (right ? "right" : "below");
+    t.has = !!p || t.kids.length > 0;
+    if (p) {
+      const n = p.guests.length;
+      p.rows = Math.ceil(n / Math.ceil(n / fit.rows || 1)); p.cols = n ? Math.ceil(n / p.rows) : 1;
+      p.w = n ? p.cols * (w - 2 * NM.pad - 2) + (p.cols - 1) * NM.gg + 2 * NM.pad + 2 : Math.min(w, NM.fold);
+      p.h = n ? NM.gh + p.rows * (NM.gh + NM.gg) - NM.gg + NM.pad + 2 : NM.gh;
+    }
+    for (const k of t.kids) size(k);
+    // in a block: everything behind the device in one stack, to the right of it or below
+    const kids = t.kids.reduce((a, k) => a + k.size, 0);
+    if (t.to === "right" && t.has) {
+      t.block = NM.in + w + NM.gapX + Math.max(p ? p.w : 0, ...t.kids.map((k) => k.block - NM.in));
+      t.size = Math.max(1, (p ? rows(slot(p)) : 0) + kids);
+      t.deep = 1;
+    } else {
+      t.block = NM.in + Math.max(w, p ? NM.in + p.w : 0, ...t.kids.map((k) => k.block));
+      t.size = 1 + (p ? rows(p.h) : 0) + kids;
+      t.deep = Math.max(0, ...t.kids.map((k) => k.deep + 1), p ? 1 : 0);
     }
   };
-  let y = 0, left = 0, right = 0;
-  for (let t = root, prev = null; t;) {
-    const next = t.kids.filter((k) => k.kids.length && !(k.n && k.n.loose)).sort((a, b) => b.size - a.size)[0] || null;
-    const sides = [[], []];
-    for (const k of t.kids) if (k !== next) sides[stack(sides[1]) < stack(sides[0]) ? 1 : 0].push(k);
-    // a single one goes to the right, where reading goes on
-    if (!sides[1].length) sides.reverse();
-    const h = Math.max(NM.h, stack(sides[0]), stack(sides[1]));
-    t.col = 0; t.y = y + h / 2;
-    y += h + NM.row;
+  // centre puts a node in the middle of its next level, which gets its places: at = middle of the node, room = all
+  const centre = (t, list, gap, half, unit) => {
+    let x = 0;
+    list.forEach((c, i) => { if (i) x += gap(list[i - 1], c); c.from = x; x += c.room; });
+    const last = list[list.length - 1], mid = !last ? half : fit.lead ? list[0].at : (list[0].at + last.from + last.at) / 2, off = Math.max(0, half - mid);
+    for (const c of list) c.from += off;
+    t.at = mid + off;
+    t.room = Math.max(off + x, t.at - half + unit);
+  };
+
+  // block puts a node and what is behind it into a block, x = where its line runs down
+  const block = (t, l, x, y) => {
+    t.x = x + NM.in; t.y = y;
+    all.push(t); lines.push(l.fork === undefined ? { ...l, to: t, side: x + 4 } : { ...l, to: t });
+    return behind(t);
+  };
+  // behind places what is behind a node in a block and returns where the next one goes
+  const behind = (t) => {
+    const p = t.p, aside = t.to === "right" && t.has;
+    const x = aside ? t.x + w + NM.gapX : t.x + NM.in, l = aside ? { from: t, fork: x - NM.gapX / 2 } : { from: t, in: true }, next = t.y + NM.h + NM.gapY;
+    let y = aside ? t.y : next;
+    if (p) {
+      const h = aside ? slot(p) : p.h;
+      p.x = x; p.y = y + (h - p.h) / 2;
+      all.push(p); lines.push(aside ? { ...l, to: p } : { ...l, to: p, side: t.x + 4 });
+      y += h + NM.gapY;
+    }
+    for (const k of t.kids) y = block(k, l, x - NM.in, y);
+    y = Math.max(y, next);
+    bottom = Math.max(bottom, y - NM.gapY);
+    return y;
+  };
+
+  // --- from top to bottom ---
+  // the columns below a node: one for each neighbour with much behind it, blocks for the others
+  const columns = (kids) => {
+    const cols = [], small = (k) => k.deep <= hang;
+    for (let i = 0; i < kids.length;) {
+      if (!small(kids[i])) { cols.push([kids[i++]]); continue; }
+      let j = i, rows = 0;
+      while (j < kids.length && small(kids[j])) rows += kids[j++].size;
+      const max = rows / Math.ceil(rows / cap) + 0.99;
+      for (let list = null, n = 0; i < j; i++) {
+        if (!list || n + kids[i].size > max) { cols.push(list = []); n = 0; }
+        list.push(kids[i]); n += kids[i].size;
+      }
+    }
+    return cols;
+  };
+  const measure = (t) => {
+    t.cols = [];
+    if (t.to === "right" && t.has) { t.at = w / 2; t.room = t.block - NM.in; return; }
+    t.cols = columns(t.kids).map((list) => {
+      if (list.length > 1) return { list, at: NM.in + w / 2, room: Math.max(...list.map((k) => k.block)) };
+      measure(list[0]);
+      return { list, at: list[0].at, room: list[0].room };
+    });
+    if (t.p) t.cols.push({ list: [t.p], at: t.p.w / 2, room: t.p.w });
+    centre(t, t.cols, () => NM.gapX, w / 2, w);
+  };
+  const place = (t, x0, y) => {
+    t.x = x0 + t.at - w / 2; t.y = y;
     all.push(t);
-    if (prev) lines.push({ from: prev, to: t, dir: 0 });
-    side(sides[0], t, -1, t.y); side(sides[1], t, 1, t.y);
-    left = Math.max(left, ...sides[0].map((k) => k.deep + 1)); right = Math.max(right, ...sides[1].map((k) => k.deep + 1));
-    prev = t; t = next;
+    if (t.to === "right" && t.has) { behind(t); return; }
+    const low = y + NM.h, bus = low + row / 2;
+    bottom = Math.max(bottom, low);
+    for (const c of t.cols) {
+      const x = x0 + c.from;
+      let ky = low + row;
+      if (c.list.length > 1) { for (const k of c.list) ky = block(k, { from: t, bus }, x, ky); continue; }
+      const k = c.list[0];
+      if (k.p && !k.n) { k.x = x; k.y = ky; all.push(k); bottom = Math.max(bottom, ky + k.h); } else place(k, x, ky);
+      lines.push({ from: t, to: k, bus });
+    }
+  };
+
+  // --- from left to right ---
+  const depths = []; // the widest of every level
+  const measureRight = (t, d) => {
+    if (t.to === "below") { t.next = []; t.at = NM.h / 2; t.room = high(t); depths[d] = Math.max(depths[d] || 0, t.block - NM.in); return; }
+    t.next = t.kids.concat(t.p || []);
+    t.kids.forEach((k) => measureRight(k, d + 1));
+    if (t.p) { t.p.at = t.p.h / 2; t.p.room = t.p.h; t.p.next = []; depths[d + 1] = Math.max(depths[d + 1] || 0, t.p.w); }
+    depths[d] = Math.max(depths[d] || 0, w);
+    centre(t, t.next, (a, b) => (a.next.length || b.next.length || a.p || b.p ? 2 : 1) * NM.gapY, NM.h / 2, NM.h);
+  };
+  const placeRight = (t, y0, x, d) => {
+    t.x = x; t.y = y0 + t.at - t.h / 2;
+    all.push(t);
+    if (t.to === "below") { behind(t); return; }
+    bottom = Math.max(bottom, x + depths[d]);
+    const next = x + depths[d] + row;
+    for (const k of t.next) { placeRight(k, y0 + k.from, next, d + 1); lines.push({ from: t, to: k, bus: next - row / 2 }); }
+  };
+
+  // each side of the internet on its own; the first one is turned over. mid and wide are across the
+  // flow, long is along it.
+  const half = (kids, turn) => {
+    const t = { root: true, kids };
+    all = []; lines = []; bottom = 0; depths.length = 0;
+    size(t);
+    if (right) { measureRight(t, 0); placeRight(t, 0, 0, 0); bottom = Math.max(...all.map((x) => x.x + x.w)); } else { measure(t); place(t, 0, 0); }
+    return { all: all.slice(1), lines: lines.map((l) => ({ ...l, from: l.from === t ? root : l.from, turn })), long: bottom, mid: t.at, wide: t.room };
+  };
+  const b = half(root.kids, false);
+  cap = fit.top;
+  const a = half(root.top, true);
+  const mid = Math.max(a.mid, b.mid), wide = mid + Math.max(a.wide - a.mid, b.wide - b.mid);
+  root.w = w; root.h = NM.h; root.p = null;
+  const box = right ? w : NM.h, start = a.long - box;
+  const [cross, along, len] = right ? ["y", "x", "w"] : ["x", "y", "h"];
+  root[cross] = mid - (right ? NM.h : w) / 2; root[along] = start;
+  for (const p of [a, b]) {
+    const shift = mid - p.mid, turned = (v, l) => (p === a ? start + box - v - l : start + v);
+    for (const t of p.all) { t[cross] += shift; t[along] = turned(t[along], t[len]); }
+    for (const l of p.lines) {
+      if (l.bus !== undefined) l.bus = turned(l.bus, 0);
+      for (const k of ["side", "fork"]) if (l[k] !== undefined) l[k] = right ? turned(l[k], 0) : l[k] + shift;
+    }
   }
-  const cols = left + right + 1, gap = (cols * NM.w + (cols - 1) * NM.gapX <= width) ? NM.gapX : 30;
-  const w = Math.max(NM.min, Math.min(NM.w, Math.floor((width - (cols - 1) * gap) / cols)));
-  all.forEach((t) => { t.x = (left + t.col) * (w + gap) + w / 2; });
-  return { all, lines, box: w, w: cols * w + (cols - 1) * gap, h: y - NM.row, mid: left * (w + gap) + w / 2 };
+  const long = start + b.long;
+  return { all: [root, ...a.all, ...b.all], lines: [...a.lines, ...b.lines], fit, right, w: right ? long : wide, h: right ? wide : long, mid: right ? 0 : mid, below: right ? long : b.wide };
 }
-function netMapNode(t, data) {
-  if (t.root) {
-    const where = data.location.device ? (data.guest_name ? data.guest_name : "direkt auf dem Gerät") : "Standort nicht festgelegt";
-    return `<div class="nm-node nm-root"><span class="nm-l">${icon("pulse")}<span class="nm-t"><b>Monitoring</b><small title="${esc(where)}">${esc(where)}</small></span></span><button class="ib sm-ib need-admin" type="button" data-nm-loc title="Standort festlegen" aria-label="Standort des Monitorings festlegen">${icon("pencil")}</button></div>`;
+// netMapBest returns the picture that is largest in W × H, and its scale; wider boxes show more of a name.
+function netMapBest(root, W, H) {
+  const right = root.view.flow === "right", fits = right ? [4, 0].flatMap((n) => NM_FITS_RIGHT.map((f) => ({ ...f, rows: n || f.rows, lead: false }))) : NM_FITS.flatMap((f) => [1, 2, 4].filter((n) => n === 1 || n / 2 < root.top.length).map((top) => ({ ...f, top })));
+  let best = null, score = 0;
+  for (const fit of fits) {
+    const L = netMapLayout(root, fit), scale = Math.min(1.8, W / L.w, H / L.h), sc = scale * (0.7 + (0.3 * fit.w) / 212);
+    if (sc > score + 0.001) { score = sc; best = { fit, scale }; }
   }
-  if (t.g) return `<a class="nm-node nm-guest" href="${checkPath(t.g.device_id, t.g.key)}" data-go title="${esc(t.g.name)}: ${esc((STATES[t.g.state] || STATES.unknown)[0])}"><span class="sdot ${SDOT[t.g.state] || ""}" aria-hidden="true"></span><span class="nm-t">${esc(t.g.name)}</span><span class="sr-only"> (${esc((STATES[t.g.state] || STATES.unknown)[0])})</span></a>`;
+  return { L: netMapLayout(root, best.fit), scale: best.scale };
+}
+// netMapPaths draws the lines with rounded corners.
+function netMapPaths(L) {
+  const f = (v) => Math.round(v * 10) / 10;
+  const poly = (pts) => {
+    let d = `M${f(pts[0][0])} ${f(pts[0][1])}`;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const [a, p, b] = [pts[i - 1], pts[i], pts[i + 1]], la = Math.hypot(p[0] - a[0], p[1] - a[1]), lb = Math.hypot(b[0] - p[0], b[1] - p[1]), r = Math.min(8, la / 2, lb / 2);
+      if (r < 0.5) { d += `L${f(p[0])} ${f(p[1])}`; continue; }
+      d += `L${f(p[0] + (a[0] - p[0]) / la * r)} ${f(p[1] + (a[1] - p[1]) / la * r)}Q${f(p[0])} ${f(p[1])} ${f(p[0] + (b[0] - p[0]) / lb * r)} ${f(p[1] + (b[1] - p[1]) / lb * r)}`;
+    }
+    return d + `L${f(pts[pts.length - 1][0])} ${f(pts[pts.length - 1][1])}`;
+  };
+  return L.lines.map(({ from, to, side, bus, fork, turn, in: within }) => {
+    const fx = from.x + from.w / 2, fy = from.y + from.h / 2, tx = to.x + to.w / 2, ty = to.y + to.h / 2;
+    let pts;
+    if (fork !== undefined) {
+      const my = to.n ? ty : fy <= to.y + to.h ? fy : to.y + NM.gh / 2;
+      pts = [[from.x + from.w, fy], [fork, fy], [fork, my], [to.x, my]];
+    } else if (side !== undefined) {
+      const my = to.n ? ty : to.y + NM.gh / 2, end = side < to.x ? to.x : to.x + to.w, y1 = turn && !L.right ? from.y : from.y + from.h;
+      pts = within ? [[side, y1], [side, my], [end, my]] : [[fx, y1], [fx, bus], [side, bus], [side, my], [end, my]];
+    } else if (L.right) pts = [[turn ? from.x : from.x + from.w, fy], [bus, fy], [bus, ty], [turn ? to.x + to.w : to.x, ty]];
+    else pts = [[fx, turn ? from.y : from.y + from.h], [fx, bus], [tx, bus], [tx, turn ? to.y + to.h : to.y]];
+    return `<path class="${to.n && to.n.loose ? "loose" : ""}" d="${poly(pts)}"/>`;
+  }).join("");
+}
+const nmMonitor = `<span class="nm-mon" title="Hier läuft das Monitoring">${icon("pulse")}</span>`;
+// netMapGroup is the group of the VMs of a device; its head folds it, except in a tile (plain).
+function netMapGroup(t, plain) {
+  const all = t.p.guests, ct = all.filter((g) => g.key.startsWith("pve:ct:")).length, vm = all.length - ct;
+  const worst = ["crit", "warn", "unknown", "info"].find((s) => all.some((g) => g.state === s)) || "ok", bad = all.filter((g) => g.state === worst).length;
+  const label = [vm && plural(vm, "VM", "VMs"), ct && `${ct} Container`].filter(Boolean).join(", "), tip = worst === "ok" ? label : `${label} · ${bad} × ${STATES[worst][0]}`;
+  const head = `<span class="nm-ic" aria-hidden="true"></span><span class="nm-t">${label}</span>${worst === "ok" ? "" : `<span class="sr-only"> (${esc(`${bad} × ${STATES[worst][0]}`)})</span>`}`;
+  return `<div class="nm-group${t.open ? "" : ` closed nm-${worst}`}">${plain ? `<div class="nm-gh nm-${worst}" title="${esc(tip)}">${head}</div>`
+    : `<button class="nm-gh nm-${worst}" type="button" data-nm-fold="${esc(t.p.id)}" data-fk="nm-fold:${esc(t.p.id)}" aria-expanded="${t.open}" title="${esc(tip)} – ${t.open ? "einklappen" : "ausklappen"}">${head}${icon("chevron-down")}</button>`}
+    ${t.guests.length ? `<div class="nm-gs"${t.rows ? ` style="grid-template-rows:repeat(${t.rows},${NM.gh}px)"` : ""}>${t.guests.map(netMapGuest).join("")}</div>` : ""}</div>`;
+}
+const netMapGuest = (g) => `<a class="nm-node nm-guest nm-${esc(g.state)}${g.monitor ? " nm-here" : ""}" href="${checkPath(g.device_id, g.key)}" data-go draggable="false" title="${esc(g.name)}: ${esc((STATES[g.state] || STATES.unknown)[0])}"><span class="nm-ic" aria-hidden="true"></span><span class="nm-t">${esc(g.name)}</span>${g.monitor ? nmMonitor : ""}<span class="sr-only"> (${esc((STATES[g.state] || STATES.unknown)[0])})</span></a>`;
+function netMapNode(t, plain) {
+  if (t.root) return `<div class="nm-node nm-root"><span class="nm-l">${icon("globe")}<span class="nm-t"><b>Internet</b></span></span></div>`;
+  if (t.p && !t.n) return netMapGroup(t, plain);
   const n = t.n, st = !n.enabled ? "disabled" : n.maintenance ? "maintenance" : n.state;
   const word = !n.enabled ? "Deaktiviert" : n.maintenance ? "In Wartung" : (STATES[n.state] || STATES.unknown)[0];
-  const sub = st === "crit" || st === "warn" ? n.message || word : [n.guest, TYPE_LABELS[n.type] || n.type].filter(Boolean).join(" · ");
-  return `<div class="nm-node nm-${esc(st)}"><a class="nm-l" href="/devices/${enc(n.id)}" data-go title="${esc([n.name, word, n.guest, n.message].filter(Boolean).join(" · "))}">${icon(TYPE_ICONS[n.type] || "box")}<span class="nm-t"><b>${esc(n.name)}</b><small>${esc(sub)}</small></span><span class="sr-only"> (${esc(word)})</span></a>
-    <button class="ib sm-ib need-admin" type="button" data-nm-dep="${esc(n.id)}" title="Abhängigkeit ändern" aria-label="Abhängigkeit von ${esc(n.name)} ändern">${icon("link")}</button></div>`;
+  const sub = st === "crit" || st === "warn" ? n.message || word : [n.guest, n.router ? "Router" : TYPE_LABELS[n.type] || n.type].filter(Boolean).join(" · ");
+  const btn = (attr, ic, l) => `<button class="ib sm-ib need-admin" type="button" ${attr}="${esc(n.id)}" title="${l}" aria-label="${esc(n.name)}: ${l}">${icon(ic)}</button>`;
+  return `<div class="nm-node nm-${esc(st)}${n.monitor ? " nm-here" : ""}"><a class="nm-l" href="/devices/${enc(n.id)}" data-go draggable="false" title="${esc([n.name, word, n.guest, n.message].filter(Boolean).join(" · "))}"><span class="nm-ic">${icon(devIcon({ icon: n.icon_set || n.icon_auto, type: n.type }))}</span><span class="nm-t"><b>${esc(n.name)}</b><small>${esc(sub)}</small></span>${n.monitor ? nmMonitor : ""}<span class="sr-only"> (${esc(word)})</span></a>
+    ${plain ? "" : `<span class="nm-btns">${t.up && netMapPeers(t).length > 1 ? btn("data-nm-move", "move", "Verschieben: ziehen oder Pfeiltasten") : ""}${t.to && !n.internet && (t.p || t.kids.length) ? btn("data-nm-side", t.to === "right" ? "arrow-down" : "arrow-right", t.to === "right" ? "Alles dahinter darunter anzeigen" : "Alles dahinter rechts daneben anzeigen") : ""}${btn("data-nm-dep", "link", "Platz und Symbol ändern")}</span>`}</div>`;
 }
-function netMapHTML(data, guests, width) {
-  const root = netMapTree(data, guests);
-  if (width < NM.narrow) {
-    const li = (t) => `<li${t.n && t.n.loose ? ' class="loose"' : ""}>${netMapNode(t, data)}${t.kids.length ? `<ul>${t.kids.map(li).join("")}</ul>` : ""}</li>`;
-    return `<ul class="nm-list">${li(root)}</ul>`;
+const nmZoomed = (L, z) => `width:${Math.ceil(L.w * z)}px;height:${Math.ceil(L.h * z)}px`;
+const nmAt = (t) => `left:${Math.round(t.x)}px;top:${Math.round(t.y)}px;width:${Math.round(t.w)}px;height:${t.h}px`;
+const netMapCanvas = (L, plain) => `<div class="nm-canvas" style="width:${Math.ceil(L.w)}px;height:${Math.ceil(L.h)}px">
+    <svg aria-hidden="true">${netMapPaths(L)}</svg>
+    ${L.all.map((t) => `<div class="nm-at" data-k="${esc(t.k)}" style="${nmAt(t)}">${netMapNode(t, plain)}</div>`).join("")}</div>`;
+function netMapHTML(root, L, plain, zoom) {
+  if (!L) {
+    const li = (t) => `<li data-k="${esc(t.k)}"${t.n && t.n.loose ? ' class="loose"' : ""}>${netMapNode(t, plain)}${t.kids && (t.kids.length || t.p) ? `<ul>${t.kids.map(li).join("")}${t.p ? li(t.p) : ""}</ul>` : ""}</li>`;
+    return `<ul class="nm-list"><li>${netMapNode(root)}<ul>${root.top.map(li).join("")}${root.kids.map(li).join("")}</ul></li></ul>`;
   }
-  const L = netMapLayout(root, width), f = (v) => Math.round(v * 10) / 10;
-  const path = ({ from, to, dir }) => {
-    if (!dir) return `M${f(from.x)} ${f(from.y + NM.h / 2)}V${f(to.y - NM.h / 2)}`;
-    const x1 = from.x + dir * L.box / 2, x2 = to.x - dir * L.box / 2, m = (x1 + x2) / 2;
-    return `M${f(x1)} ${f(from.y)}C${f(m)} ${f(from.y)} ${f(m)} ${f(to.y)} ${f(x2)} ${f(to.y)}`;
+  return `<div class="nm-scroll" tabindex="0" role="group" aria-label="Netzwerkkarte"><div class="nm-zoomed" style="${nmZoomed(L, zoom)}"><div style="transform:scale(${zoom});transform-origin:0 0">${netMapCanvas(L, plain)}</div></div></div>`;
+}
+// netMapDrag moves a device among those with the same line up, with the mouse everywhere on it, with
+// a finger on its handle. The others make room and the lines follow; what is behind the device moves
+// with it. On the other side of the device they hang on, a device or the group of the VMs takes
+// everything behind that device there. save gets the change for the server, null = as before.
+function netMapDrag(box, root, L, zoom, token, save) {
+  const nodes = new Map(), walk = (t) => { nodes.set(t.k, t); if (t.p) nodes.set(t.p.k, t.p); [...(t.top || []), ...t.kids].forEach(walk); };
+  walk(root);
+  let busy = false, saving = false;
+  const setOrder = (t, list, side) => {
+    if (!t.up.root) t.up.side = side;
+    if (!t.n) return;
+    if (t.n.internet) t.up.top = list; else t.up.kids = list;
   };
-  return `<div class="nm-scroll" data-mid="${f(L.mid)}" tabindex="0" role="group" aria-label="Netzwerkkarte"><div class="nm-canvas" style="width:${f(L.w)}px;height:${f(L.h)}px">
-    <svg width="${f(L.w)}" height="${f(L.h)}" aria-hidden="true">${L.lines.map((l) => `<path class="${l.to.n && l.to.n.loose ? "loose" : ""}" d="${path(l)}"/>`).join("")}</svg>
-    ${L.all.map((t) => `<div class="nm-at" style="left:${f(t.x - L.box / 2)}px;top:${f(t.y - (t.g ? NM.gh : NM.h) / 2)}px;width:${L.box}px;height:${t.g ? NM.gh : NM.h}px">${netMapNode(t, data)}</div>`).join("")}</div></div>`;
+  const canvas = qs(".nm-canvas", box), scroll = qs(".nm-scroll", box);
+  const el = (t) => qs(`[data-k="${CSS.escape(t.k)}"]`, box);
+  const apply = () => {
+    canvas.style.width = Math.ceil(L.w) + "px"; canvas.style.height = Math.ceil(L.h) + "px";
+    qs(".nm-zoomed", box).style.cssText = nmZoomed(L, zoom());
+    for (const t of L.all) el(t).style.cssText = nmAt(t);
+    qs("svg", canvas).innerHTML = netMapPaths(L);
+  };
+  const start = (e) => {
+    const handle = e.target.closest("[data-nm-move]"), at = e.target.closest("[data-k]"), t = at && nodes.get(at.dataset.k);
+    if (busy || e.button || !can("admin") || !t || t.root || !e.target.closest(".nm-node, .nm-group") || (!handle && (e.pointerType === "touch" || (t.n && e.target.closest("button"))))) return;
+    const peers = netMapPeers(t), side0 = t.up.to, turns = L && !t.up.root;
+    if (peers.length < 2 && !turns) return;
+    const sx = e.clientX, sy = e.clientY, pid = e.pointerId, rest = peers.filter((x) => x !== t), r0 = at.getBoundingClientRect();
+    let px = sx, py = sy, on = false, timer = 0, now = peers, side = side0;
+    const step = () => {
+      if (!on) {
+        if (Math.hypot(px - sx, py - sy) < 6) return;
+        on = busy = true;
+        at.classList.add("drag"); box.classList.add("nm-moving");
+        if (L) timer = setInterval(() => { const r = scroll.getBoundingClientRect(), by = (v, a, b) => (v > b - 30 ? 12 : v < a + 30 ? -12 : 0), x = by(px, r.left, r.right), y = by(py, r.top, r.bottom); if (x || y) { scroll.scrollLeft += x; scroll.scrollTop += y; step(); } }, 16);
+      }
+      if (!L) { // the list: behind every one whose middle is above the finger
+        const li = (x) => el(x), mid = (x) => { const r = qs(".nm-node", li(x)).getBoundingClientRect(); return r.top + r.height / 2; };
+        const i = rest.filter((x) => mid(x) < py).length, list = [...rest.slice(0, i), t, ...rest.slice(i)];
+        if (list.every((x, j) => x === now[j])) return;
+        now = list;
+        if (rest[i]) li(rest[i]).before(at); else li(rest[rest.length - 1]).after(at);
+        return;
+      }
+      // the place whose picture has the device closest to the pointer
+      const z = zoom(), sr = scroll.getBoundingClientRect(), left = (l) => sr.left - scroll.scrollLeft + Math.max(0, (scroll.clientWidth - l.w * z) / 2), top = canvas.getBoundingClientRect().top;
+      const cx = px - sx + r0.left, cy = py - sy + r0.top;
+      if (turns) { // next to the device it hangs on, or under it; elsewhere the side stays
+        const ux = (cx - left(L)) / z - t.up.x, uy = (cy - top) / z - t.up.y, w = L.fit.w * 0.6;
+        if (side === "right" ? ux < w && uy > NM.h * 0.4 : ux > w && uy < NM.h * 0.9) side = side === "right" ? "below" : "right";
+      }
+      let best = Infinity, list = now;
+      for (let i = 0; i <= rest.length; i++) {
+        const o = [...rest.slice(0, i), t, ...rest.slice(i)];
+        setOrder(t, o, side);
+        const l = netMapLayout(root, L.fit), d = Math.hypot(left(l) + t.x * z - cx, top + t.y * z - cy);
+        if (d < best - 0.5) { best = d; list = o; }
+      }
+      now = list;
+      setOrder(t, list, side);
+      L = netMapLayout(root, L.fit);
+      t.x = (cx - left(L)) / z; t.y = (cy - top) / z;
+      apply();
+    };
+    const move = (ev) => { if (ev.pointerId === pid) { px = ev.clientX; py = ev.clientY; step(); } };
+    const end = (keep) => {
+      for (const [n, f] of evs) removeEventListener(n, f, true);
+      clearInterval(timer);
+      if (!on) return;
+      addEventListener("click", stop, true); // the one that belongs to letting go
+      setTimeout(() => removeEventListener("click", stop, true), 0);
+      busy = false;
+      at.classList.remove("drag"); box.classList.remove("nm-moving");
+      if (token !== pageToken) return;
+      if (!keep) { now = peers; side = side0; }
+      setOrder(t, now, side);
+      if (L) { L = netMapLayout(root, L.fit); apply(); }
+      const ch = {};
+      if (t.n && now.some((x, i) => x !== peers[i])) ch.order = now.map((x) => x.n.id);
+      if (side !== side0) ch.sides = { [t.up.n.id]: side };
+      save(ch.order || ch.sides ? ch : null);
+    };
+    const stop = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
+    const up = (ev) => { if (ev.pointerId === pid) { move(ev); end(true); } }, cancel = (ev) => { if (ev.pointerId === pid) end(false); }, esc1 = (ev) => { if (on && ev.key === "Escape") { ev.preventDefault(); end(false); } };
+    const evs = [["pointermove", move], ["pointerup", up], ["pointercancel", cancel], ["keydown", esc1]];
+    for (const [n, f] of evs) addEventListener(n, f, true);
+  };
+  const key = (e) => {
+    const d = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key], b = e.target.closest("[data-nm-move]");
+    if (!d || !b) return;
+    e.preventDefault();
+    const t = nodes.get("n:" + b.dataset.nmMove), list = [...netMapPeers(t)], i = list.indexOf(t);
+    if (busy || saving || !list[i + d]) return;
+    [list[i], list[i + d]] = [list[i + d], list[i]];
+    saving = true;
+    save({ order: list.map((x) => x.n.id) }).finally(() => { saving = false; });
+  };
+  const part = qs(".nm-scroll, .nm-list", box);
+  part.addEventListener("pointerdown", start);
+  part.addEventListener("keydown", key);
+  part.addEventListener("dragstart", (e) => e.preventDefault());
+  return () => busy;
+}
+// routerDialog asks for the device that stands right below the internet.
+function routerDialog(data, done) {
+  formDialog({
+    title: "Welches Gerät ist dein Router?", ic: "shield", cls: "", button: "Speichern",
+    text: "Es steht dann direkt unter dem Internet. An den Alarmen ändert das nichts.",
+    fields: [{ name: "place", label: "Router oder Firewall", type: "select", value: "", options: [["", "Bitte wählen"], ...[...data.nodes, ...data.unplaced].sort(byName).map((d) => [d.id, d.name])], wide: true }],
+    submit: async (v) => {
+      if (!v.place) return;
+      await PUT("/api/map", { places: { [v.place]: "router" } });
+      toast("Gespeichert.");
+      await done();
+    },
+  });
 }
 // locationDialog sets where the monitoring runs: a device and, if it has any, one of its VMs.
 function locationDialog(data, done) {
   const devs = [...data.nodes, ...data.unplaced].sort(byName), loc = data.location;
   formDialog({
     title: "Wo läuft das Monitoring?", ic: "pulse", cls: "", button: "Speichern",
-    text: "Die Karte beginnt bei diesem Gerät. An den Alarmen ändert das nichts.",
+    text: "Die Karte zeigt es an dieser Stelle. An den Alarmen ändert das nichts.",
     fields: [
       { name: "device", label: "Gerät", type: "select", value: loc.device, options: [["", "Nicht festgelegt"], ...devs.map((d) => [d.id, d.name])], wide: true, hint: "Der Server, auf dem das Monitoring läuft, z. B. der Proxmox-Host." },
       { name: "guest", label: "VM oder Container", type: "select", options: [["", "Direkt auf dem Gerät"]], wide: true, hint: "Ist die VM selbst als Gerät angelegt, wähle oben gleich dieses Gerät." },
@@ -1699,51 +2014,172 @@ function locationDialog(data, done) {
     },
   });
 }
+// mapBoardDialog puts the map as it is shown on a dashboard, where a TV can show it too.
+async function mapBoardDialog(look) {
+  let list;
+  try { list = ((await GET("/api/dashboards")).dashboards || []).filter((b) => b.id !== HOME); } catch (e) { toastErr(e); return; }
+  formDialog({
+    title: "Netzwerkkarte auf ein Dashboard", ic: "desktop", cls: "", button: "Hinzufügen",
+    text: "Die Karte wird so übernommen, wie du sie gerade siehst. Auf einen Fernseher kommt das Dashboard unter Dashboards → Fernseher.",
+    fields: [
+      { name: "board", label: "Dashboard", type: "select", value: "", options: [["", "Neues Dashboard"], ...list.map((b) => [b.id, b.name])], wide: true },
+      { name: "name", label: "Name", value: "Netzwerkkarte", wide: true },
+    ],
+    onMount: (dl) => {
+      const b = qs('[name="board"]', dl), sync = () => { qs('[data-field="name"]', dl).hidden = !!b.value; };
+      b.addEventListener("change", sync);
+      sync();
+    },
+    submit: async (v) => {
+      const [w, h] = tileSize("map"), b = list.find((x) => x.id === v.board), tiles = b ? b.tiles : [];
+      const next = { name: b ? b.name : v.name.trim() || "Netzwerkkarte", rev: b ? b.rev : 0, tiles: [...tiles, { kind: "map", ...look, ...freeSpot(tiles, w, h) }] };
+      const r = b ? await PUT("/api/dashboards/" + enc(b.id), next) : await POST("/api/dashboards", next);
+      toast("Netzwerkkarte hinzugefügt.");
+      go("/dashboards/" + enc(r.id));
+    },
+  });
+}
 PAGES["/map"] = async (el, token) => {
-  let data = null, seen = "", guests = lsGet(NM_GUESTS_KEY) !== "off", shown = "";
+  let data = null, seen = "", shown = "", moving = () => false;
+  // how this browser shows the map: open = whether the VMs are shown, but for the devices in flip
+  let view = { flow: "down", zoom: 1, open: lsGet(NM_GUESTS_KEY) !== "off", flip: [] };
+  try { view = { ...view, ...JSON.parse(lsGet(NM_VIEW_KEY) || "{}") }; } catch (e) { /* as at the first visit */ }
+  if (!(view.zoom >= NM_ZOOMS[0] && view.zoom <= NM_ZOOMS[NM_ZOOMS.length - 1])) view.zoom = 1;
+  let anchor = ""; // the device that stays where it is on the screen when the map is drawn again
+  let guests = ""; // for those who may not change the map: side of all VMs, until the page is left
+  const isOpen = (id) => view.flip.includes(id) !== view.open;
+  const setView = (v) => { view = { ...view, ...v }; lsSet(NM_VIEW_KEY, JSON.stringify(view)); draw(); };
   const sel = new Set();
-  el.innerHTML = pageHead("Netzwerkkarte", "Vom Monitoring aus durch das Netzwerk: welches Gerät hinter welchem hängt.",
-    `<button class="btn gray need-admin" type="button" data-nm-loc>${icon("pulse")} Standort des Monitorings</button>`) + `<div data-map>${loadingPanel()}</div>`;
+  el.innerHTML = pageHead("Netzwerkkarte", "Vom Internet über den Router bis zum letzten Gerät: was hinter was hängt.",
+    `<button class="btn gray need-op" type="button" data-nm-board>${icon("desktop")} Auf ein Dashboard</button>
+    <button class="btn gray need-admin" type="button" data-nm-loc>${icon("pulse")} Standort des Monitorings</button>`) + `<div data-map>${loadingPanel()}</div>`;
   const box = qs("[data-map]", el);
   const syncSel = () => {
     const b = qs("[data-nm-assign]", box);
     if (b) { b.disabled = !sel.size; b.lastChild.textContent = sel.size ? ` ${plural(sel.size, "Gerät", "Geräte")} zuordnen` : " Auswahl zuordnen"; }
   };
+  let pending = 0, queue = Promise.resolve(); // changes are sent one after the other, the last one brings the new map
+  const change = (body) => {
+    pending++;
+    return (queue = queue.then(async () => {
+      try { await PUT("/api/map", body); } catch (e) { toastErr(e); seen = ""; }
+      if (!--pending) await load().catch(toastErr);
+    }));
+  };
+  // zoomTo changes the size, the point x, y of the window (without: the middle of the map) stays.
+  const zoomTo = (z, x, y) => {
+    const sc = qs(".nm-scroll", box), c = sc && qs(".nm-canvas", sc);
+    if (!c || moving()) return;
+    const r = sc.getBoundingClientRect(), old = view.zoom, a = c.getBoundingClientRect(), w = c.offsetWidth, h = c.offsetHeight;
+    if (x === undefined) { x = r.left + sc.clientWidth / 2; y = r.top + sc.clientHeight / 2; }
+    view.zoom = z = Math.round(Math.max(NM_ZOOMS[0], Math.min(NM_ZOOMS[NM_ZOOMS.length - 1], z)) * 1000) / 1000;
+    const ux = (x - a.left) / old, uy = (y - a.top) / old;
+    qs(".nm-zoomed", sc).style.cssText = nmZoomed({ w, h }, z);
+    c.parentElement.style.transform = `scale(${z})`;
+    const b = c.getBoundingClientRect();
+    sc.scrollLeft += b.left + ux * z - x; sc.scrollTop += b.top + uy * z - y;
+    qs('[data-nm-zoom="1"]', box).textContent = fmtPct(z * 100);
+    lsSet(NM_VIEW_KEY, JSON.stringify(view));
+  };
+  const zoomFit = () => {
+    const sc = qs(".nm-scroll", box), c = qs(".nm-canvas", sc);
+    zoomTo(Math.min(1, sc.clientWidth / (c.offsetWidth + 2), (parseFloat(getComputedStyle(sc).maxHeight) - 28) / c.offsetHeight));
+    sc.scrollTop = 0;
+  };
+  // the mouse on a free place moves the picture, the wheel with Ctrl or two fingers on a trackpad zoom
+  const bindView = (sc) => {
+    sc.addEventListener("wheel", (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      zoomTo(view.zoom * Math.exp(-Math.max(-25, Math.min(25, e.deltaY)) * 0.01), e.clientX, e.clientY);
+    }, { passive: false });
+    sc.addEventListener("pointerdown", (e) => {
+      const r = sc.getBoundingClientRect();
+      if (e.button || e.pointerType === "touch" || e.target.closest(".nm-node, .nm-group") || e.clientX > r.left + sc.clientWidth || e.clientY > r.top + sc.clientHeight) return;
+      e.preventDefault();
+      sc.focus({ preventScroll: true });
+      const x = e.clientX + sc.scrollLeft, y = e.clientY + sc.scrollTop, move = (ev) => { sc.scrollLeft = x - ev.clientX; sc.scrollTop = y - ev.clientY; };
+      const end = () => { sc.classList.remove("nm-pan"); removeEventListener("pointermove", move); for (const n of ["pointerup", "pointercancel"]) removeEventListener(n, end); };
+      sc.classList.add("nm-pan");
+      addEventListener("pointermove", move);
+      for (const n of ["pointerup", "pointercancel"]) addEventListener(n, end);
+    });
+  };
   const draw = () => {
-    const width = box.clientWidth - 24 - 32, html = netMapHTML(data, guests, width);
-    const old = qs(".nm-scroll", box), at = old && shown === String(box.clientWidth) && [old.scrollLeft, old.scrollTop];
-    const some = data.nodes.some((n) => n.guests.length), un = data.unplaced;
+    const width = box.clientWidth - 24 - 32, root = netMapTree(data, { flow: view.flow, guests, open: isOpen });
+    const L = width < NM.narrow ? null : netMapLayout(root, NM_PAGE[view.flow] || NM_PAGE.down);
+    const old = qs(".nm-scroll", box), place = (k) => { const x = qs(`.nm-at[data-k="${CSS.escape(k)}"]`, box), r = x && x.getBoundingClientRect(); return r && [r.left, r.top]; };
+    const at = old && shown === String(box.clientWidth) && [old.scrollLeft, old.scrollTop, place(anchor)];
+    const hosts = data.nodes.filter((n) => n.guests.length).map((n) => n.id), anyOpen = hosts.some(isOpen), un = data.unplaced, order = L && L.all.some((t) => !t.root && (!t.n || !t.up.root || netMapPeers(t).length > 1));
     [...sel].forEach((id) => { if (!un.some((n) => n.id === id)) sel.delete(id); });
+    // where the VMs stand, "" = not everywhere on the same side
+    const at1 = L ? [...new Set(L.all.filter((t) => t.n && t.p).map((t) => t.to))] : [], look = { flow: view.flow, guests: at1.length === 1 ? at1[0] : "" };
+    const seg = (label, key, list) => `<div class="nm-opt"><span class="muted small">${label}</span><div class="seg" role="group" aria-label="${label}">${list.map(([k, l]) => `<button type="button" data-nm-view="${key}:${k}" data-fk="nm-view:${key}:${k}" aria-pressed="${look[key] === k}">${l}</button>`).join("")}</div></div>`;
     keepView(box, () => {
-      box.innerHTML = `${data.location.device || !data.nodes.length ? "" : `<div class="need-admin">${callout("blue", "Wo läuft das Monitoring?", "Leg fest, auf welchem Gerät es läuft, z. B. als VM auf einem Proxmox-Host. Die Karte beginnt dann dort.", `<button class="btn sm" type="button" data-nm-loc>Festlegen</button>`)}</div>`}
-        <div class="panel nm-panel">${some ? `<div class="nm-tools"><label class="check"><input type="checkbox" data-nm-guests ${guests ? "checked" : ""}><span>VMs und Container zeigen</span></label></div>` : ""}
-          ${html}
-          ${data.nodes.some((n) => n.loose) ? `<p class="hint nm-hint">Gestrichelt: Der Weg vom Monitoring zu diesem Gerät ist noch nicht festgelegt.</p>` : ""}</div>
+      box.innerHTML = `${data.nodes.some((n) => n.router) || !(data.nodes.length + un.length) ? "" : `<div class="need-admin">${callout("blue", "Welches Gerät ist dein Router?", "Es steht dann direkt unter dem Internet, alles Weitere hängt dahinter.", `<button class="btn sm" type="button" data-nm-router>Festlegen</button>`)}</div>`}
+        ${data.location.device || !data.nodes.length ? "" : `<div class="need-admin">${callout("blue", "Wo läuft das Monitoring?", "Leg fest, auf welchem Gerät es läuft, z. B. als VM auf einem Proxmox-Host. Die Karte zeigt es dann dort an.", `<button class="btn sm" type="button" data-nm-loc>Festlegen</button>`)}</div>`}
+        <div class="panel nm-panel"><div class="nm-tools">${L ? seg("Ausrichtung", "flow", NM_FLOWS) + (hosts.length ? seg("VMs", "guests", NM_PLACES) : "") : ""}
+            ${hosts.length ? `<button class="btn ghost sm" type="button" data-nm-all data-fk="nm-all">${anyOpen ? "Alle VMs einklappen" : "Alle VMs ausklappen"}</button>` : ""}<span class="spacer"></span>
+            ${L ? `<div class="nm-opt"><div class="seg" role="group" aria-label="Größe der Karte"><button type="button" data-nm-zoom="-" data-fk="nm-zoom:-" title="Verkleinern" aria-label="Verkleinern">${icon("minus")}</button><button type="button" data-nm-zoom="1" data-fk="nm-zoom:1" title="Auf 100 % setzen">${fmtPct(view.zoom * 100)}</button><button type="button" data-nm-zoom="+" data-fk="nm-zoom:+" title="Vergrößern" aria-label="Vergrößern">${icon("plus")}</button><button type="button" data-nm-zoom="fit" data-fk="nm-zoom:fit" title="Die ganze Karte zeigen">Einpassen</button></div></div>` : ""}
+            ${data.ordered ? `<button class="btn ghost sm need-admin" type="button" data-nm-reset>${icon("sync")} Anordnung zurücksetzen</button>` : ""}</div>
+          ${netMapHTML(root, L, false, view.zoom)}
+          ${order ? `<p class="hint nm-hint need-admin">Ziehe ein Gerät, um die Reihenfolge zu ändern. Ziehst du VMs oder ein Gerät neben oder unter ihren Server, steht alles hinter ihm auf dieser Seite. Die Verbindungen bleiben.</p>` : ""}
+          ${L ? `<p class="hint nm-hint">Zoomen: Strg oder ⌘ und Mausrad. Zieh an einer freien Stelle, um die Karte zu schieben.</p>` : ""}
+          ${data.location.device ? `<p class="hint nm-hint">${nmMonitor} Hier läuft das Monitoring.</p>` : ""}
+          ${data.nodes.some((n) => n.loose) ? `<p class="hint nm-hint">Gestrichelt: Es ist noch nicht festgelegt, hinter welchem Router dieses Gerät hängt.</p>` : ""}</div>
         ${un.length ? `<div class="panel"><div class="panel-head"><div><div class="panel-title">Noch ohne Platz</div><p class="panel-intro" style="margin:4px 0 0">Bei diesen Geräten ist nicht festgelegt, wovon sie abhängen.</p></div>
             <div class="actions"><button class="btn sm need-admin" type="button" data-nm-assign disabled>${icon("link")} Auswahl zuordnen</button></div></div>
-          <ul class="nm-free">${un.map((n) => `<li><input class="need-admin" type="checkbox" data-nm-sel="${esc(n.id)}" ${sel.has(n.id) ? "checked" : ""} aria-label="${esc(n.name)} auswählen">${netMapNode({ n, kids: [] }, data)}
+          <ul class="nm-free">${un.map((n) => `<li><input class="need-admin" type="checkbox" data-nm-sel="${esc(n.id)}" ${sel.has(n.id) ? "checked" : ""} aria-label="${esc(n.name)} auswählen">${netMapNode({ n, kids: [] })}
             ${n.on ? `<button class="btn ghost sm need-admin" type="button" data-nm-on="${esc(n.id)}" title="${esc(n.name)} hängt ab von ${esc(n.on.name)}">VM auf ${esc(n.on.name)}? Übernehmen</button>` : ""}</li>`).join("")}</ul></div>` : ""}`;
     });
-    let sc = qs(".nm-scroll", box);
-    if (sc && sc.scrollWidth > sc.clientWidth) { // the scrollbar of the page may have come with the map
-      sc.outerHTML = netMapHTML(data, guests, sc.clientWidth);
-      sc = qs(".nm-scroll", box);
+    const sc = qs(".nm-scroll", box);
+    if (sc) {
+      if (at) {
+        [sc.scrollLeft, sc.scrollTop] = at;
+        const now = at[2] && place(anchor);
+        if (now) { sc.scrollLeft += now[0] - at[2][0]; sc.scrollTop += now[1] - at[2][1]; }
+      } else sc.scrollLeft = L.mid * view.zoom - sc.clientWidth / 2;
+      bindView(sc);
     }
-    if (sc) { if (at) [sc.scrollLeft, sc.scrollTop] = at; else sc.scrollLeft = +sc.dataset.mid - sc.clientWidth / 2; }
+    anchor = "";
+    moving = netMapDrag(box, root, L, () => view.zoom, token, (ch) => (ch ? change(ch) : load().catch(() => {})));
+    qsa("[data-nm-zoom]", box).forEach((b) => b.onclick = () => {
+      const k = b.dataset.nmZoom, z = view.zoom;
+      if (k === "fit") zoomFit(); else zoomTo(k === "1" ? 1 : k === "+" ? NM_ZOOMS.find((x) => x > z + 0.01) || z : [...NM_ZOOMS].reverse().find((x) => x < z - 0.01) || z);
+    });
     const node = (id) => [...data.nodes, ...un].find((n) => n.id === id);
     qsa("[data-nm-loc]", el).forEach((b) => b.onclick = () => locationDialog(data, load));
-    qsa("[data-nm-dep]", box).forEach((b) => b.onclick = () => { const n = node(b.dataset.nmDep); dependDialog([n.id], n.depends_on || "", load, n.name); });
+    qsa("[data-nm-router]", box).forEach((b) => b.onclick = () => routerDialog(data, load));
+    qsa("[data-nm-reset]", box).forEach((b) => b.onclick = () => change({ reset: true }));
+    qsa("[data-nm-side]", box).forEach((b) => b.onclick = () => {
+      const t = L.all.find((x) => x.n && x.n.id === b.dataset.nmSide);
+      anchor = t.k;
+      change({ sides: { [t.n.id]: t.to === "right" ? "below" : "right" } });
+    });
+    qsa("[data-nm-dep]", box).forEach((b) => b.onclick = () => { const n = node(b.dataset.nmDep); dependDialog([n.id], n.depends_on || "", load, n.name, n.place || "", { set: n.icon_set || "", auto: devIcon({ icon: n.icon_auto, type: n.type }) }); });
     qsa("[data-nm-on]", box).forEach((b) => b.onclick = () => run(b, async () => { const n = node(b.dataset.nmOn); await POST("/api/devices/depends", { ids: [n.id], depends_on: n.on.id }); await load(); }, "Gespeichert."));
     qsa("[data-nm-sel]", box).forEach((c) => c.onchange = () => { if (c.checked) sel.add(c.dataset.nmSel); else sel.delete(c.dataset.nmSel); syncSel(); });
-    const as = qs("[data-nm-assign]", box), gb = qs("[data-nm-guests]", box);
-    if (as) as.onclick = () => dependDialog([...sel], "", async () => { sel.clear(); await load(); });
-    if (gb) gb.onchange = () => { guests = gb.checked; lsSet(NM_GUESTS_KEY, guests ? "on" : "off"); draw(); };
+    const as = qs("[data-nm-assign]", box), all = qs("[data-nm-all]", box);
+    if (as) as.onclick = () => dependDialog([...sel], "", async () => { sel.clear(); await load(); }, "", "");
+    if (all) all.onclick = () => setView({ open: !anyOpen, flip: [] });
+    qsa("[data-nm-view]", box).forEach((b) => b.onclick = () => {
+      const [k, v] = b.dataset.nmView.split(":");
+      shown = "";
+      if (k === "flow") { setView({ flow: v }); return; }
+      if (!can("admin")) { guests = v; draw(); return; }
+      const on = data.nodes.filter((n) => n.guests.length);
+      on.forEach((n) => { n.side = v; });
+      draw(); // at once, the server follows
+      change({ sides: Object.fromEntries(on.map((n) => [n.id, v])) });
+    });
+    qsa("[data-nm-fold]", box).forEach((b) => b.onclick = () => { const id = b.dataset.nmFold; anchor = "n:" + id; setView({ flip: view.flip.includes(id) ? view.flip.filter((x) => x !== id) : [...view.flip, id] }); });
+    qs("[data-nm-board]", el).onclick = () => mapBoardDialog({ flow: view.flow, guests: anyOpen || !hosts.length ? guests || "map" : "closed" });
     syncSel();
     shown = String(box.clientWidth);
   };
   const load = async () => {
     const r = await GET("/api/map");
-    if (token !== pageToken) return;
+    if (token !== pageToken || moving() || pending) return; // a device is being moved: the next round brings it
     const now = JSON.stringify(r);
     data = r;
     if (now !== seen) { seen = now; draw(); }
@@ -1753,7 +2189,7 @@ PAGES["/map"] = async (el, token) => {
   // not only the window: folding the navigation changes the width too
   const sizes = new ResizeObserver(() => {
     if (token !== pageToken) sizes.disconnect();
-    else if (String(box.clientWidth) !== shown) draw();
+    else if (String(box.clientWidth) !== shown && !moving()) draw();
   });
   sizes.observe(box);
   onPolled = () => { load().catch(() => {}); };
@@ -1918,14 +2354,23 @@ proxmox-backup-manager acl update / Audit --auth-id 'pk95mon@pbs!monitoring'`;
 
 // deviceForm adds (dev = null; pre prefills fields, e.g. from the network scan) or edits a device.
 // fillDepends loads the devices another one can depend on into a select and keeps its choice.
-// dependDialog sets the device others are reached through; on = the present one, name = the only device.
-function dependDialog(ids, on, done, name = "") {
+// dependDialog sets the device others are reached through; on = the present one, name = the only
+// device, place = its place on the network map, null = the dialog is not about the map.
+const MAP_PLACES = [["", "Automatisch"], ["router", "Direkt am Internet (Router, Firewall)"], ["internet", "Im Internet (Webseite, Cloud-Dienst)"], ["network", "Im Netzwerk"]];
+function dependDialog(ids, on, done, name = "", place = null, sym = null) {
   formDialog({
-    title: `Abhängigkeit für ${name || plural(ids.length, "Gerät", "Geräte")}`, ic: "link", cls: "", button: "Speichern",
+    title: `${sym ? "Platz und Symbol" : "Abhängigkeit"} für ${name || plural(ids.length, "Gerät", "Geräte")}`, ic: "link", cls: "", button: "Speichern",
     text: `Wähle das Gerät, über das ${name ? "dieses" : "die ausgewählten"} erreicht ${name ? "wird" : "werden"}, z. B. den Switch, die Firewall oder den Host. Ist es ausgefallen, meldet sich nur dieses eine Gerät.`,
-    fields: [{ name: "depends_on", label: "Hängt ab von", type: "select", value: on, options: [["", "Keinem Gerät"], ...(on ? [[on, "…"]] : [])], wide: true }],
+    fields: [{ name: "depends_on", label: "Hängt ab von", type: "select", value: on, options: [["", "Keinem Gerät"], ...(on ? [[on, "…"]] : [])], wide: true },
+      ...(place === null ? [] : [{ name: "place", label: "Platz auf der Karte", type: "select", value: place, options: MAP_PLACES, wide: true, hint: "Ändert nur die Zeichnung, nicht die Alarme." }]),
+      ...(sym ? [{ ...symbolField(sym.set, sym.auto), wide: true }] : [])],
     onMount: (dlg) => fillDepends(qs('[name="depends_on"]', dlg), ids),
     submit: async (v) => {
+      const moved = place !== null && v.place !== place;
+      if (moved) await PUT("/api/map", { places: Object.fromEntries(ids.map((id) => [id, v.place])) });
+      const redrawn = sym && v.icon !== sym.set;
+      if (redrawn) await POST("/api/devices/icon", { ids, icon: v.icon });
+      if ((moved || redrawn) && v.depends_on === on) { toast("Gespeichert."); await done(); return; }
       const r = await POST("/api/devices/depends", { ids, depends_on: v.depends_on });
       toast(`Bei ${plural(r.changed || 0, "Gerät", "Geräten")} geändert.`);
       await done();
@@ -1941,7 +2386,12 @@ async function fillDepends(sel, without) {
     sel.value = cur;
   } catch (e) { toastErr(e); }
 }
-function deviceForm(dev, type, done, pre) {
+async function editDevice(id, done) {
+  const r = await GET(`/api/devices/${enc(id)}`);
+  deviceForm(r.device, r.device.type, done, null, devIcon({ icon: r.icon_auto, type: r.device.type }));
+}
+// autoIc is the drawing of an existing device without a symbol of its own.
+function deviceForm(dev, type, done, pre, autoIc) {
   const edit = !!dev;
   const d0 = dev ? structuredClone(dev) : { type, enabled: true, checks: [], thresholds: [], rules: [], ...(pre || {}) };
   type = d0.type || type;
@@ -1965,6 +2415,7 @@ function deviceForm(dev, type, done, pre) {
     { name: "group", label: "Gruppe", value: d0.group, list: "dl-groups", placeholder: "z. B. Server, Netzwerk" },
     { name: "interval", label: type === "agent" ? "Meldeintervall (s)" : "Intervall (s)", type: "number", min: 0, value: d0.interval || "", placeholder: type === "m365" ? "300" : "60", hint: type === "m365" ? "Leer = 300 Sekunden. Lizenzen, Apps und Domains liest der Server nur alle 30 Minuten neu." : "Leer = 60 Sekunden." },
     { name: "depends_on", label: "Hängt ab von", type: "select", value: d0.depends_on || "", options: [["", "Keinem Gerät"], ...(d0.depends_on ? [[d0.depends_on, "…"]] : [])], hint: "Der Switch, die Firewall oder der Host davor. Ist er ausgefallen, meldet sich nur er." },
+    symbolField(d0.icon, autoIc || TYPE_ICONS[type]),
     { name: "notes", label: "Notizen", type: "textarea", value: d0.notes, wide: true, rows: 2, placeholder: "z. B. Standort, Ansprechpartner, Besonderheiten" },
     { name: "enabled", label: "Aktiv", type: "checkbox", value: d0.enabled !== false, hint: "Ausgeschaltet wird nichts abgefragt." },
     { name: "no_alerts", label: "Keine Alarme", type: "checkbox", value: d0.no_alerts, hint: "Zustände werden angezeigt, aber es gibt keine Alarme und Benachrichtigungen." },
@@ -2377,6 +2828,7 @@ function deviceForm(dev, type, done, pre) {
       out.host = (v.host || "").trim();
       out.group = (v.group || "").trim();
       out.depends_on = v.depends_on || "";
+      out.icon = v.icon || "";
       out.notes = v.notes || "";
       out.interval = Number(v.interval) || 0;
       out.enabled = !!v.enabled;
@@ -2509,7 +2961,7 @@ PAGES["/devices/:id"] = async (el, token) => {
     const os = dv.type === "agent" && ag.platform ? [ag.platform, ag.platform_version].filter(Boolean).join(" ") : "";
     const wins = data.windows || [], dep = data.depends || {}, behind = dep.behind || [];
     const sub = `<ul class="dev-meta">${[
-      mi(TYPE_ICONS[dv.type] || "box", "Typ", esc(TYPE_LABELS[dv.type] || dv.type)),
+      mi(devIcon({ icon: data.icon, type: dv.type }), "Typ", esc(TYPE_LABELS[dv.type] || dv.type)),
       dv.host ? mi("globe", "Adresse", `<span class="mono">${esc(dv.host)}</span>`) : "",
       dv.group ? mi("folder", "Gruppe", esc(dv.group)) : "",
       os ? mi(/windows/i.test(os) ? "desktop" : "terminal", "Betriebssystem", esc(os)) : "",
@@ -2564,7 +3016,7 @@ PAGES["/devices/:id"] = async (el, token) => {
     bindPoll(head);
     qs("[data-maint]", head).onclick = () => maintenanceDialog(data.device, reload);
     qsa("[data-maint-end]", head).forEach((me) => me.onclick = () => run(me, async () => { await POST(`/api/devices/${enc(me.dataset.maintEnd || id)}/maintenance`, { until: 0, note: "" }); await reload(); }, "Wartung beendet."));
-    qs("[data-edit]", head).onclick = (e) => run(e.currentTarget, async () => deviceForm((await GET(`/api/devices/${enc(id)}`)).device, dv.type, reload));
+    qs("[data-edit]", head).onclick = (e) => run(e.currentTarget, async () => editDevice(id, reload));
     qs("[data-del]", head).onclick = () => deleteDevice({ ...data.device, attached: att.length }, async () => go("/devices"));
     const ab = qs("[data-attach]", head);
     if (ab) ab.onclick = () => attachDialog(data.device, view(), reload);
@@ -2609,7 +3061,7 @@ PAGES["/devices/:id"] = async (el, token) => {
     if (a) {
       bindPoll(body);
       const changed = async () => { await reload(); if (tab === "settings") await drawTab(); };
-      qs("[data-src-edit]", body).onclick = (e) => run(e.currentTarget, async () => deviceForm((await GET(`/api/devices/${enc(dv.id)}`)).device, dv.type, changed));
+      qs("[data-src-edit]", body).onclick = (e) => run(e.currentTarget, async () => editDevice(dv.id, changed));
       qs("[data-src-del]", body).onclick = () => deleteDevice(dv, changed);
       const db = qs("[data-src-detach]", body);
       db.onclick = async () => {
@@ -3303,7 +3755,7 @@ function showOpt(list, opt) {
   if (o.top < l.top) list.scrollTop -= l.top - o.top;
   else if (o.bottom > l.bottom) list.scrollTop += o.bottom - l.bottom;
 }
-const optHTML = (o, i, lid, on, words) => `<div class="ss-opt" role="option" id="${lid}-${i}" aria-selected="${on}"${o.dis ? ' aria-disabled="true"' : ""} data-i="${i}"><span class="ss-v"><b>${markHit(o.l, words)}</b>${o.sub ? `<small>${markHit(o.sub, words)}</small>` : ""}</span>${on ? icon("check", "mm-on") : ""}</div>`;
+const optHTML = (o, i, lid, on, words) => `<div class="ss-opt" role="option" id="${lid}-${i}" aria-selected="${on}"${o.dis ? ' aria-disabled="true"' : ""} data-i="${i}">${o.ic ? icon(o.ic, "ss-ic") : ""}<span class="ss-v"><b>${markHit(o.l, words)}</b>${o.sub ? `<small>${markHit(o.sub, words)}</small>` : ""}</span>${on ? icon("check", "mm-on") : ""}</div>`;
 const foldText = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 // markHit wraps the parts of text that match one of the words in <mark> (escaped).
 function markHit(text, words) {
@@ -3318,7 +3770,7 @@ function markHit(text, words) {
 const SS_SEARCH_FROM = 9; // shorter lists need no search field
 // searchSelect: the <select> stays (hidden) as the value, so forms read and set it as usual; a pick
 // fires "input" and "change" like the browser. Option text is the label, data-sub a second line
-// (e.g. the metric key). Called again for the same field it only takes the new title and placeholder.
+// (e.g. the metric key), data-ic a drawing in front of it. Called again for the same field it only takes the new title and placeholder.
 function searchSelect(sel, opts = {}) {
   if (sel._ss) { Object.assign(sel._ss.cfg, opts); return sel._ss.btn; }
   const cfg = { title: "", placeholder: "Suchen …", ...opts };
@@ -3336,7 +3788,7 @@ function searchSelect(sel, opts = {}) {
   if (sel.getAttribute("aria-label")) btn.setAttribute("aria-label", sel.getAttribute("aria-label"));
   const show = () => {
     const o = sel.selectedOptions[0];
-    btn.innerHTML = o ? `<span class="ss-v"><b>${esc(o.textContent.trim())}</b>${o.dataset.sub ? `<small>${esc(o.dataset.sub)}</small>` : ""}</span>` : `<span class="ss-v ss-ph">Auswählen …</span>`;
+    btn.innerHTML = o ? `${o.dataset.ic ? icon(o.dataset.ic, "ss-ic") : ""}<span class="ss-v"><b>${esc(o.textContent.trim())}</b>${o.dataset.sub ? `<small>${esc(o.dataset.sub)}</small>` : ""}</span>` : `<span class="ss-v ss-ph">Auswählen …</span>`;
     btn.disabled = sel.disabled;
     if (sel.getAttribute("aria-invalid") === "true") btn.setAttribute("aria-invalid", "true");
     else btn.removeAttribute("aria-invalid");
@@ -3352,7 +3804,7 @@ function searchSelect(sel, opts = {}) {
   if (hadFocus) btn.focus();
   const open = (seed = "") => {
     if (ssOpen && ssOpen.btn === btn) { closeSearchSelect(true); return; }
-    const all = [...sel.options].map((o) => ({ v: o.value, l: o.textContent, sub: o.dataset.sub || "", dis: o.disabled }));
+    const all = [...sel.options].map((o) => ({ v: o.value, l: o.textContent, sub: o.dataset.sub || "", ic: o.dataset.ic || "", dis: o.disabled }));
     const search = all.length >= SS_SEARCH_FROM;
     const lab = btn.id ? qs(`label[for="${CSS.escape(btn.id)}"]`, btn.closest("form, dialog") || document) : null;
     const name = cfg.title || btn.getAttribute("aria-label") || (lab ? lab.textContent.replace(/\*$/, "").trim() : "") || "Auswahl";
@@ -4324,7 +4776,7 @@ const alertWord = (a) => (a.check_key === "reach" ? "Offline" : alertWorst(a).se
 // check false leave out these columns; scroll keeps a long list inside the table; foot (the pages) goes below it.
 function alertsTable(list, opts) {
   const now = nowSec(), mode = opts.mode || "all", hasDev = !!opts.device, hasCheck = opts.check !== false;
-  const types = new Map(((state.ov && state.ov.devices) || []).map((d) => [d.id, d.type]));
+  const devs = new Map(((state.ov && state.ov.devices) || []).map((d) => [d.id, d]));
   const cols = [["st", "Status"], hasDev && ["dev", "Gerät"], hasCheck && ["name", "Dienst"], ["msg", "Meldung"],
     ...(mode === "all" ? [["when", "Zeit"], ["dur", "Dauer"]] : [["when", "Seit"]]), mode === "acked" && ["ack", "Quittiert"]].filter(Boolean);
   const line = (a) => {
@@ -4333,7 +4785,7 @@ function alertsTable(list, opts) {
     const acked = a.acked_by ? `<div>${esc(a.acked_by)}</div><div class="t-sub">${esc(ackWhen(a))}</div>${ackNoteHTML(a)}` : "";
     const cell = {
       st: pill(alertWord(a), off || alertWorst(a).severity === "crit" ? "rose" : "amber", running, running),
-      dev: `<a href="/devices/${enc(a.device_id)}" data-go class="dash-dev">${icon(TYPE_ICONS[types.get(a.device_id)] || "box", "sm")}<b>${esc(a.device_name)}</b></a>`,
+      dev: `<a href="/devices/${enc(a.device_id)}" data-go class="dash-dev">${icon(devIcon(devs.get(a.device_id) || {}), "sm")}<b>${esc(a.device_name)}</b></a>`,
       name: `<a class="t-main row-main" href="${href}" data-go>${esc(name)}</a>`,
       msg: `<div class="ds-clamp" title="${esc(alertWorst(a).message || "")}">${esc(alertWorst(a).message || "")}</div>${mode === "all" && a.acked_by ? `<div class="t-sub">Quittiert von ${esc(a.acked_by)} am ${esc(fmtTime(a.acked_at, true))}</div>${ackNoteHTML(a)}` : ""}`,
       when: `<span title="${esc(`Beginn ${fmtTime(a.started, true)}${a.ended ? `, Ende ${fmtTime(a.ended, true)}` : ""}`)}">${esc(mode === "all" ? alertSpan(a) : fmtSince(a.started))}</span>`,
@@ -6466,7 +6918,7 @@ PAGES["/backups"] = async (el, token) => {
     });
     qsa("[data-bf]", el).forEach((b) => b.onclick = () => { filter = b.dataset.bf; lsSet(BF_KEY, filter); draw(); });
     qsa("[data-bs-add]", el).forEach((b) => b.onclick = () => deviceForm(null, b.dataset.bsAdd, reload));
-    qsa("[data-vbr-edit]", el).forEach((b) => b.onclick = () => run(b, async () => { const dv = (await GET(`/api/devices/${enc(b.dataset.vbrEdit)}`)).device; deviceForm(dv, dv.type, reload); }));
+    qsa("[data-vbr-edit]", el).forEach((b) => b.onclick = () => run(b, async () => editDevice(b.dataset.vbrEdit, reload)));
     qsa("[data-vbr-poll]", el).forEach((b) => b.onclick = () => run(b, async () => { await POST(`/api/devices/${enc(b.dataset.vbrPoll)}/poll`); await reload(); }, "Abgefragt."));
     qsa("[data-vbr-del]", el).forEach((b) => b.onclick = () => {
       const v = servers.find((x) => x.id === b.dataset.vbrDel);
@@ -6769,25 +7221,27 @@ PAGES["/eventlog"] = async (el, token) => {
 // internal/core/boards.go). Tiles lie where the user puts them; they never overlap.
 // Saving is immediate: every change in edit mode sends the whole dashboard; rev keeps two people
 // from overwriting each other.
-const TILE_KINDS = [["bar", "Balken"], ["column", "Säulen"], ["pie", "Torte"], ["donut", "Ring"], ["gauge", "Tacho"], ["line", "Verlauf"], ["number", "Zahl"], ["problems", "Probleme"], ["status", "Zustand"], ["outlook", "Hinweise"], ["events", "Ereignisse"], ["text", "Text"], ["clock", "Uhr"]];
+const TILE_KINDS = [["bar", "Balken"], ["column", "Säulen"], ["pie", "Torte"], ["donut", "Ring"], ["gauge", "Tacho"], ["scale", "Ampelbalken"], ["line", "Verlauf"], ["number", "Zahl"], ["problems", "Probleme"], ["status", "Zustand"], ["outlook", "Hinweise"], ["events", "Ereignisse"], ["map", "Netzwerkkarte"], ["text", "Text"], ["clock", "Uhr"]];
 const TILE_KIND_ART = { // small pictures for the choice of the kind, 32 × 24
   bar: '<path d="M4 5h22M4 12h15M4 19h9" stroke-width="4"/>',
   column: '<path d="M7 21V11M16 21V4M25 21v-6" stroke-width="5"/>',
   pie: '<circle cx="16" cy="12" r="9.5" stroke-width="1.5"/><path d="M16 12V2.5A9.5 9.5 0 0125.5 12z" fill="currentColor" stroke-width="1.5"/>',
   donut: '<circle cx="16" cy="12" r="8" stroke-width="4" opacity="0.35"/><path d="M16 4a8 8 0 010 16" stroke-width="4"/>',
   gauge: '<path d="M6.5 19a11 11 0 1119 0" stroke-width="3"/><path d="M16 14.5l5-6" stroke-width="2"/><circle cx="16" cy="14.5" r="1.8" fill="currentColor" stroke="none"/>',
+  scale: '<path d="M3 13h13" stroke-width="5"/><path d="M16.8 13h6" stroke-width="5" opacity="0.6"/><path d="M23.6 13h5.4" stroke-width="5" opacity="0.3"/><path d="M12 6v14" stroke="var(--ink)" stroke-width="2.4"/>',
   line: '<path d="M3 18l7-7 6 4 12-11" stroke-width="2.5"/>',
   number: '<text x="16" y="18" text-anchor="middle" font-size="17" font-weight="700" fill="currentColor" stroke="none">42</text>',
   problems: '<path d="M11 5h16M11 12h16M11 19h10" stroke-width="2"/><path d="M5 5h.01M5 12h.01M5 19h.01" stroke-width="4"/>',
   status: '<rect x="3" y="6" width="11" height="12" rx="1.5" stroke-width="1.5"/><path d="M6 12l2 2 3-4" stroke-width="1.8"/><rect x="18" y="6" width="11" height="12" rx="1.5" stroke-width="1.5"/><path d="M21.5 10l4 4M25.5 10l-4 4" stroke-width="1.8"/>',
   outlook: '<rect x="5" y="5" width="22" height="16" rx="1.5" stroke-width="1.5"/><path d="M5 10h22M11 2.5v5M21 2.5v5M16 13v3" stroke-width="1.8"/><path d="M16 18.6h.01" stroke-width="2.2"/>',
   events: '<circle cx="10" cy="12" r="7" stroke-width="1.8"/><path d="M10 8v4l2.5 1.5M21 6h7M22 12h6M21 18h7" stroke-width="1.8"/>',
+  map: '<rect x="12" y="2.5" width="8" height="5" rx="1" stroke-width="1.8"/><path d="M16 7.5V12M6 16v-4h20v4M16 12v4" stroke-width="1.8"/><rect x="2.5" y="16" width="7" height="5" rx="1" stroke-width="1.8"/><rect x="12.5" y="16" width="7" height="5" rx="1" stroke-width="1.8"/><rect x="22.5" y="16" width="7" height="5" rx="1" stroke-width="1.8"/>',
   text: '<path d="M5 5h22M5 10h22M5 15h22M5 20h12" stroke-width="2"/>',
   clock: '<circle cx="16" cy="12" r="9.5" stroke-width="2"/><path d="M16 6.5V12l4 2.5" stroke-width="2"/>',
 };
 const GRID = 24, GRID_ROW = 24; // columns, and height of a row in px (as in style.css)
 const GRID_MIN = 720; // px: below, the tiles stand one below the other
-const TILE_SIZE = { number: [6, 10], line: [24, 16], text: [12, 6], clock: [6, 6], problems: [24, 18], status: [24, 5], outlook: [24, 5], events: [24, 14] }; // of a new tile, else 12 × 16
+const TILE_SIZE = { number: [6, 10], line: [24, 16], text: [12, 6], clock: [6, 6], problems: [24, 18], status: [24, 5], outlook: [24, 5], events: [24, 14], map: [24, 30] }; // of a new tile, else 12 × 16
 const tileSize = (kind) => TILE_SIZE[kind] || [12, 16];
 // INFO_TILES show parts of the overview instead of a metric (internal/core/infotile.go): title, what is said about them.
 const INFO_TILES = {
@@ -6795,11 +7249,14 @@ const INFO_TILES = {
   status: ["Zustand", "Wie viele Geräte und Dienste in Ordnung sind und wie viele nicht. Quittierte Probleme zählen nicht mit."],
   outlook: ["Hinweise", "Ob die Sicherungen gelaufen sind und was als Nächstes voll wird, abläuft oder Updates braucht."],
   events: ["Letzte 12 Stunden", "Was bei deinen Geräten zuletzt passiert ist. Anmeldungen und geänderte Einstellungen stehen nicht darin."],
+  map: ["Netzwerkkarte", "Was hinter was hängt, vom Internet bis zum letzten Gerät. Die Karte wächst mit der Kachel und passt immer ganz hinein. Reihenfolge und Verbindungen änderst du auf der Seite Netzwerkkarte."],
 };
 const isInfo = (t) => !!INFO_TILES[t.kind], isList = (t) => t.kind === "problems" || t.kind === "events";
 const isChart = (t) => !isInfo(t) && t.kind !== "text" && t.kind !== "clock";
-const hasHead = (t) => isChart(t) || isList(t) || !!t.title;
-const tileMin = (t) => (isChart(t) ? [4, 7] : isList(t) ? [6, 6] : isInfo(t) ? [4, 4] : [3, 3]);
+const isMap = (t) => t.kind === "map";
+const hasScale = (t) => t.kind === "gauge" || t.kind === "scale"; // with ends and limits of its own
+const hasHead = (t) => isChart(t) || isList(t) || isMap(t) || !!t.title;
+const tileMin = (t) => (isChart(t) ? [4, 7] : isMap(t) ? [6, 8] : isList(t) ? [6, 6] : isInfo(t) ? [4, 4] : [3, 3]);
 const TEXT_SIZES = [["s", "Klein"], ["m", "Normal"], ["l", "Groß"], ["xl", "Sehr groß"]];
 const TEXT_ALIGNS = [["left", "Links"], ["center", "Mittig"], ["right", "Rechts"]];
 // what can be switched on and off in a tile: name, label, whether a new tile has it
@@ -6872,6 +7329,7 @@ function tileSub(t, d) {
     if (d.total > (d.problems || []).length) return `${d.problems.length} von ${d.total}`;
     return [off && `${off} offline`, crit && `${crit} kritisch`, warn && plural(warn, "Warnung", "Warnungen"), info && `${info} Info`].filter(Boolean).join(" · ");
   }
+  if (isMap(t) && d && d.total) return `${plural(d.total, "Gerät", "Geräte")} noch ohne Platz`;
   if (!isChart(t)) return "";
   const parts = [];
   if (t.title && t.title !== metricLabel(t.metric)) parts.push(metricLabel(t.metric));
@@ -6895,7 +7353,7 @@ const stateMark = (st) => (st === "warn" || st === "crit" ? `<span class="tone-$
 // drawTile draws the data d of tile t into box (which must be in the page: the charts follow its size).
 function drawTile(box, t, d) {
   const free = !!box.closest(".board.free"); // there the tile has a fixed height, else the content may be higher
-  const tall = Math.max(isChart(t) || isList(t) ? 110 : 40, t.h * GRID_ROW - (hasHead(t) ? 108 : 58));
+  const tall = Math.max(isChart(t) || isList(t) || isMap(t) ? 110 : 40, t.h * GRID_ROW - (hasHead(t) ? 108 : 58));
   box.style.height = free ? "" : t.kind === "text" ? "auto" : tall + "px";
   const H = free ? box.clientHeight : tall;
   box.onpointermove = box.onpointerleave = null;
@@ -6920,6 +7378,7 @@ function drawTile(box, t, d) {
     box.innerHTML = `<div class="tv-bars${narrow ? " narrow" : ""}" style="${narrow ? "" : `grid-auto-rows:${rh}px;`}--bh:${narrow ? 10 : Math.round(rh * 0.45)}px">${items.map((x, i) => link(x, "tv-bar", `<span class="tv-l">${esc(label(x))}</span><span class="tv-track"><span class="tv-fill ${cls[i]}" style="left:${Math.min(at(0), at(x.value)).toFixed(2)}%;width:${Math.abs(at(x.value) - at(0)).toFixed(2)}%"></span></span><span class="tv-v">${stateMark(x.state)}${esc(val(x.value))}</span>`, `data-tip="${i}"`)).join("")}</div>`;
   } else if (t.kind === "column") tileColumns(box, d, items, cls, label, W, H);
   else if (t.kind === "gauge") tileGauges(box, t, d, items, cls, label, link, W, H);
+  else if (t.kind === "scale") tileScales(box, t, d, items, cls, label, link, W, H, free);
   else if (t.kind === "number") {
     box.innerHTML = `<div class="tv-nums${items.length === 1 ? " one" : ""}">${items.map((x, i) => link(x, "tv-num", `<b>${t.color === "state" ? "" : `<i class="sw ${cls[i]}"></i>`}${esc(val(x.value))}${stateMark(x.state)}</b><span>${esc(items.length === 1 && x.key === "all" ? (x.count > 1 ? `aus ${x.count} Werten` : "") : label(x))}</span>`, `data-tip="${i}"`)).join("")}</div>`;
   } else if (isShare(t, d.unit)) tileShare(box, t, d, items, cls, label, W, H);
@@ -6947,6 +7406,7 @@ const INFO_ZOOM = { s: 0.85, m: 1, l: 1.25, xl: 1.6 }; // size of the letters in
 function drawInfo(box, t, d, H, free) {
   if (!d) { box.innerHTML = `<div class="tile-empty"><span class="spinner"></span></div>`; return; }
   const W = box.clientWidth || 400, z = INFO_ZOOM[t.size] || 1;
+  if (isMap(t)) { drawMapTile(box, t, d.map, W, H, free); return; }
   if (!free && !isList(t)) box.style.height = "auto";
   if (t.kind === "status") {
     const s = d.status || {}, all = [["online", "ok", "check", "Online", "/devices"], ["offline", "crit", "power", "Offline", "/devices"], ["ok", "ok", "check", "OK", "/devices"], ["warn", "warn", "warn", "Warnung", "/alerts"], ["crit", "crit", "x", "Kritisch", "/alerts"]].filter(([k]) => isNum(s[k]));
@@ -6999,6 +7459,16 @@ function drawInfo(box, t, d, H, free) {
     foot = `Seite ${i + 1} von ${n}${foot ? " · " + foot : ""}`;
   }
   box.innerHTML = `<div class="tv-list${narrow ? " narrow" : ""}${narrow && mid ? " mid" : ""}${ack ? " ack" : ""}" style="zoom:${z}">${list.join("")}</div>${foot ? `<div class="tv-foot" style="zoom:${z}">${foot}</div>` : ""}`;
+}
+
+// drawMapTile draws the network map as large as it fits, in a narrow tile as a list.
+function drawMapTile(box, t, m, W, H, free) {
+  if (!m || !m.nodes.length) { box.innerHTML = `<div class="tile-empty">${icon("link")}<span>Noch kein Gerät hat einen Platz auf der Karte.</span></div>`; return; }
+  const root = netMapTree(m, { flow: t.flow || "down", guests: t.guests === "right" || t.guests === "below" ? t.guests : "", open: () => t.guests !== "closed" });
+  if (box.closest("dialog")) { H = Math.round(W * 0.65); box.style.height = H + "px"; } // the preview shows the picture, however small
+  else if (W < 420) { if (!free) box.style.height = "auto"; box.innerHTML = netMapHTML(root, null, true); return; }
+  const { L, scale } = netMapBest(root, W - 4, H - 4);
+  box.innerHTML = `<div class="nm-tile"><div style="width:${Math.floor(L.w * scale)}px;height:${Math.floor(L.h * scale)}px"><div style="transform:scale(${scale.toFixed(4)});transform-origin:0 0">${netMapCanvas(L, true)}</div></div></div>`;
 }
 
 // drawText shows a text as it was typed; addresses become links.
@@ -7086,6 +7556,46 @@ function tileGauges(box, t, d, items, cls, label, link, W, H) {
     const v = fmtVal(x.value, d.unit), bad = ["warn", "crit"].includes(x.state) ? ", " + STATES[x.state][0] : "";
     return link(x, "tv-pie tv-gauge", `<svg viewBox="0 0 ${VW} ${VH}" width="${w}" height="${Math.round((w * VH) / VW)}" aria-hidden="true">${band}${scale}<path class="tg-needle" d="M${pt(f, 66)}L${pt(f, -12)}"/><circle class="tg-hub" cx="100" cy="94" r="6"/><text class="tg-val" x="100" y="130" text-anchor="middle">${esc(v)}</text></svg><span class="tv-l">${stateMark(x.state)}${esc(x.key === "all" ? `aus ${plural(x.count, "Wert", "Werten")}` : label(x))}</span>`, `data-tip="${i}" style="width:${w}px" aria-label="${esc(`${label(x)}: ${v}${bad}`)}"`);
   }).join("")}</div>`;
+}
+
+// tileScales draws a straight bar per entry with the ranges of tileGauges, the limits below it and a
+// mark at the value, which slides there from where it was.
+function tileScales(box, t, d, items, cls, label, link, W, H, free) {
+  const [lo, hi] = gaugeScale(t, d.unit, items), n = items.length, gap = 28;
+  // as many beside each other as makes them largest; k = size of the letters
+  let k = 0, cols = 1;
+  for (let c = 1; c <= n; c++) {
+    const x = Math.min((W - 8 - gap * (c - 1)) / c / 250, H / Math.ceil(n / c) / 74);
+    if (x > k + 0.01 && (c === 1 || (W - 8 - gap * (c - 1)) / c >= 200)) { k = x; cols = c; }
+  }
+  k = Math.max(0.85, Math.min(2.2, k));
+  if (!free && Math.ceil(n / cols) * 74 * k > H) box.style.height = "auto";
+  const w = (W - 8 - gap * (cols - 1)) / cols, at = (v) => Math.max(0, Math.min(1, (v - lo) / (hi - lo))) * 100, pc = (v) => v.toFixed(2) + "%";
+  const zone = (a, b, c) => (b - a < 0.1 ? "" : `<i class="${c}" style="left:${pc(a)};width:${pc(b - a)}"></i>`);
+  const wide = (text) => text.length * 6.6 * k + 8; // px a number takes
+  const was = new Map(qsa("[data-ts]", box).map((x) => [x.dataset.ts, x.style.left]));
+  box.innerHTML = `<div class="tv-scales" style="grid-template-columns:repeat(${cols},minmax(0,1fr));font-size:${(13 * k).toFixed(1)}px">${items.map((x, i) => {
+    const zones = t.color === "state" && (isNum(x.warn) || isNum(x.crit)), yel = zones && isNum(x.warn) ? at(x.warn) : null, red = zones && isNum(x.crit) ? at(x.crit) : null, f = at(x.value);
+    const band = !zones ? zone(0, 100, "rest") + zone(0, f, cls[i])
+      : x.below ? zone(0, red ?? 0, "qcrit") + zone(red ?? 0, yel ?? red, "qwarn") + zone(yel ?? red, 100, "qok")
+        : zone(0, yel ?? red, "qok") + (yel === null ? "" : zone(yel, Math.max(yel, red ?? 100), "qwarn")) + (red === null ? "" : zone(red, 100, "qcrit"));
+    // the numbers: the limits, moved apart when they are close together, and the ends where there is room
+    const num = (p, v, name) => { const text = fmtVal(v, d.unit), half = wide(text) / 2; return { text, half, name, x: Math.max(half, Math.min(w - half, (p / 100) * w)) }; };
+    const lim = [[yel, x.warn, "Gelb"], [red, x.crit, "Rot"]].filter(([p]) => p !== null).sort((a, b) => a[0] - b[0]).map((a) => num(...a));
+    if (lim.length > 1) {
+      const [a, b] = lim, miss = a.half + b.half - (b.x - a.x);
+      if (miss > 0) {
+        b.x = Math.min(w - b.half, Math.max(b.x + miss / 2, 2 * a.half + b.half));
+        a.x = b.x - a.half - b.half;
+      }
+    }
+    const ends = [num(0, lo), num(100, hi)].filter((e) => !lim.some((l) => Math.abs(l.x - e.x) < l.half + e.half));
+    const nums = [...ends, ...lim].map((l) => `<span${l.name ? ` class="lim" title="${l.name} ${x.below ? "unter" : "ab"} ${esc(l.text)}"` : ""} style="left:${pc((l.x / w) * 100)}">${esc(l.text)}</span>`).join("");
+    const bad = ["warn", "crit"].includes(x.state) ? ", " + STATES[x.state][0] : "";
+    return link(x, "tv-scale", `<span class="ts-head"><span class="tv-l">${esc(label(x))}</span><span class="tv-v">${stateMark(x.state)}${esc(fmtVal(x.value, d.unit))}</span></span><span class="ts-bar">${band}<b data-ts="${esc(x.key)}" style="left:${pc(f)}"></b></span><span class="ts-nums" aria-hidden="true">${nums}</span>`, `data-tip="${i}" aria-label="${esc(`${label(x)}: ${fmtVal(x.value, d.unit)}${bad}`)}"`);
+  }).join("")}</div>`;
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  qsa("[data-ts]", box).forEach((x) => { const old = was.get(x.dataset.ts); if (old && old !== x.style.left) x.animate([{ left: old }, { left: x.style.left }], { duration: 700, easing: "ease-out" }); });
 }
 
 // tileShare draws the parts of the sum: the largest entries and the rest as "Weitere".
@@ -7260,16 +7770,16 @@ async function newBoardDialog(devices, groups, done) {
 function tileDialog(t, metrics, devices, groups, submit) {
   const isNew = !t;
   const metric0 = (metrics.find((m) => m.name === "cpu.usage") || metrics[0] || { name: "cpu.usage" }).name;
-  if (t && !isChart(t)) t = { id: t.id, title: t.title, kind: t.kind, x: t.x, y: t.y, w: t.w, h: t.h, text: t.text, size: t.size || "m", align: t.align || "left", show: t.show || [], ...(isInfo(t) ? { devices: t.devices, folders: t.folders } : {}), ...(isList(t) ? { limit: t.limit } : {}) }; // the rest starts with the defaults
-  t = { title: "", kind: "bar", metric: metric0, devices: [], folders: [], exclude: [], group: "series", agg: "max", stat: "last", range: "24h", sort: "value", limit: 8, color: "state", w: 12, h: 16, min: null, max: null, warn: null, crit: null, text: "", size: "m", align: "left", ...t };
+  if (t && !isChart(t)) t = { id: t.id, title: t.title, kind: t.kind, x: t.x, y: t.y, w: t.w, h: t.h, text: t.text, size: t.size || "m", align: t.align || "left", show: t.show || [], ...(isInfo(t) ? { devices: t.devices, folders: t.folders } : {}), ...(isList(t) ? { limit: t.limit } : {}), ...(isMap(t) ? { flow: t.flow, guests: t.guests } : {}) }; // the rest starts with the defaults
+  t = { title: "", kind: "bar", metric: metric0, devices: [], folders: [], exclude: [], group: "series", agg: "max", stat: "last", range: "24h", sort: "value", limit: 8, color: "state", w: 12, h: 16, min: null, max: null, warn: null, crit: null, text: "", size: "m", align: "left", flow: "down", guests: "map", ...t };
   const showOf = (kind) => (kind === t.kind && t.show) || newShow(kind);
-  let exclude = new Set(t.exclude), data = null, seq = 0, timer = null, offered = t.kind === "gauge";
+  let exclude = new Set(t.exclude), data = null, seq = 0, timer = null, offered = hasScale(t);
   const unitOf = (n) => (metrics.find((m) => m.name === n) || { unit: metricUnitOf(n) }).unit;
   const opts = metrics.slice().sort((a, b) => metricLabel(a.name).localeCompare(metricLabel(b.name), "de"));
   if (!opts.some((m) => m.name === t.metric)) opts.unshift({ name: t.metric, series: 0, devices: 0 });
   const read = (dl) => {
     const v = formValues(qs("form", dl)), num = (n) => { const x = qs(`[name="${n}"]`, dl).value; return x === "" ? null : Number(x); };
-    return { ...t, min: num("min"), max: num("max"), warn: num("warn"), crit: num("crit"), title: v.title, kind: v.kind, metric: v.metric, group: v.group, agg: v.agg, stat: v.stat, range: v.range, sort: v.sort, limit: v.limit, color: v.color, own: !v.attached, text: v.text, size: v.size, align: v.align, show: (TILE_SHOW[v.kind] || []).map(([k]) => k).filter((k) => v[`show_${v.kind}_${k}`]), ...pickedTargets(dl), exclude: [...exclude] };
+    return { ...t, min: num("min"), max: num("max"), warn: num("warn"), crit: num("crit"), title: v.title, kind: v.kind, metric: v.metric, group: v.group, agg: v.agg, stat: v.stat, range: v.range, sort: v.sort, limit: v.limit, color: v.color, own: !v.attached, text: v.text, size: v.size, align: v.align, flow: v.flow, guests: v.guests, show: (TILE_SHOW[v.kind] || []).map(([k]) => k).filter((k) => v[`show_${v.kind}_${k}`]), ...pickedTargets(dl), exclude: [...exclude] };
   };
   const drawPreview = (dl) => {
     const c = read(dl), box = qs("[data-pv-body]", dl);
@@ -7295,7 +7805,7 @@ function tileDialog(t, metrics, devices, groups, submit) {
       if (my !== seq || !dl.open) return;
       if (isInfo(c)) { data = { ...d, info: true }; showErrors(dl, null); drawPreview(dl); return; }
       const lim = d.items.find((x) => isNum(x.warn) || isNum(x.crit));
-      if (c.kind === "gauge" && !offered) {
+      if (hasScale(c) && !offered) {
         offered = true; // temperatures have no threshold of their own by default: suggest limits to start with
         if (!lim && d.unit === "°C") { qs('[name="warn"]', dl).value = 70; qs('[name="crit"]', dl).value = 85; load(dl); return; }
       }
@@ -7309,25 +7819,26 @@ function tileDialog(t, metrics, devices, groups, submit) {
     const c = read(dl), share = isShare(c, unitOf(c.metric)), show = (n, on) => { qs(`[data-field="${n}"]`, dl).hidden = !on; };
     const chart = isChart(c), info = isInfo(c);
     for (const n of ["metric", "attached", "group", "sort", "exclude"]) show(n, chart);
-    show("targets", chart || info); show("limit", chart || isList(c));
+    for (const n of ["flow", "guests"]) show(n, isMap(c));
+    show("targets", chart || (info && !isMap(c))); show("limit", chart || isList(c));
     for (const n of ["text", "align"]) show(n, c.kind === "text");
     show("size", c.kind === "text" || isList(c));
     show("show", !!TILE_SHOW[c.kind]);
     qsa("[data-show]", dl).forEach((x) => { x.hidden = x.dataset.show !== c.kind; });
-    qs('[name="title"]', dl).placeholder = chart ? "Leer = Name des Messwerts" : isList(c) ? `Leer = „${INFO_TILES[c.kind][0]}“` : "Leer = ohne Überschrift";
+    qs('[name="title"]', dl).placeholder = chart ? "Leer = Name des Messwerts" : isList(c) || isMap(c) ? `Leer = „${INFO_TILES[c.kind][0]}“` : "Leer = ohne Überschrift";
     show("agg", chart && c.group !== "series");
     show("stat", chart && c.kind !== "line");
     show("range", chart && (c.kind === "line" || c.stat !== "last"));
     show("color", chart && c.kind !== "line" && !share);
     const u = unitOf(c.metric);
     for (const n of ["min", "max", "warn", "crit"]) {
-      show(n, c.kind === "gauge");
+      show(n, hasScale(c));
       qs(`label[for="f-${n}"]`, dl).textContent = { min: "Skala von", max: "Skala bis", warn: "Gelb ab", crit: "Rot ab" }[n] + (u ? ` (${u})` : "");
     }
     const lim = qs('[name="limit"]', dl), top = c.kind === "line" ? 8 : isList(c) ? 100 : 50;
     lim.max = top;
     if (+lim.value > top) lim.value = top;
-    qs("[data-kind-hint]", dl).textContent = info ? INFO_TILES[c.kind][1] : c.kind === "text" ? "Freier Text, zum Beispiel eine Überschrift, ein Hinweis oder eine Telefonnummer. Internetadressen werden zu Links." : c.kind === "clock" ? "Die Uhrzeit dieses Geräts. Auf Wunsch steht darunter, ob das Dashboard aktuelle Werte zeigt." : c.kind === "line" ? "Eine Linie je Eintrag, höchstens 8." : c.kind === "gauge" ? "Ein Tacho je Eintrag. Grün, Gelb und Rot folgen den Schwellwerten des Geräts oder den Grenzen, die du hier einträgst. Ist Rot kleiner als Gelb, sind niedrige Werte schlecht." : !isPie(c) ? "" : share ? "Zeigt, wer welchen Anteil an der Summe hat. Sinnvoll für Mengen wie belegten Speicher oder Datenverkehr." : "Bei Prozentwerten bekommt jeder Eintrag ein eigenes Diagramm: belegt und frei.";
+    qs("[data-kind-hint]", dl).textContent = info ? INFO_TILES[c.kind][1] : c.kind === "text" ? "Freier Text, zum Beispiel eine Überschrift, ein Hinweis oder eine Telefonnummer. Internetadressen werden zu Links." : c.kind === "clock" ? "Die Uhrzeit dieses Geräts. Auf Wunsch steht darunter, ob das Dashboard aktuelle Werte zeigt." : c.kind === "line" ? "Eine Linie je Eintrag, höchstens 8." : c.kind === "scale" ? "Ein Balken je Eintrag mit grünem, gelbem und rotem Bereich, der Strich zeigt den Wert. Die Bereiche folgen den Schwellwerten, oder du legst eigene Grenzen fest. Ist Rot kleiner als Gelb, sind niedrige Werte schlecht (z. B. beim Akku)." : c.kind === "gauge" ? "Ein Tacho je Eintrag. Grün, Gelb und Rot folgen den Schwellwerten des Geräts oder den Grenzen, die du hier einträgst. Ist Rot kleiner als Gelb, sind niedrige Werte schlecht." : !isPie(c) ? "" : share ? "Zeigt, wer welchen Anteil an der Summe hat. Sinnvoll für Mengen wie belegten Speicher oder Datenverkehr." : "Bei Prozentwerten bekommt jeder Eintrag ein eigenes Diagramm: belegt und frei.";
   };
   const sel = (name, label, options, value, hint) => ({ name, label, type: "select", options, value, hint });
   formDialog({
@@ -7336,6 +7847,7 @@ function tileDialog(t, metrics, devices, groups, submit) {
       { type: "html", name: "kind", wide: true, html: `<span class="fl">Darstellung</span><div class="kind-cards" role="radiogroup" aria-label="Darstellung">${TILE_KINDS.map(([k, l]) => `<label class="radio-card"><input class="sr-only" type="radio" name="kind" value="${k}" ${k === t.kind ? "checked" : ""}><svg viewBox="0 0 32 24" aria-hidden="true">${TILE_KIND_ART[k]}</svg><b>${l}</b></label>`).join("")}</div><span class="hint" data-kind-hint></span><span class="err" hidden></span>` },
       { name: "text", label: "Text", type: "textarea", rows: 6, wide: true, value: t.text },
       sel("size", "Schriftgröße", TEXT_SIZES, t.size), sel("align", "Ausrichtung", TEXT_ALIGNS, t.align),
+      sel("flow", "Ausrichtung", NM_FLOWS, t.flow), sel("guests", "VMs und Container", NM_AS_MAP, t.guests),
       { type: "html", name: "show", wide: true, html: Object.entries(TILE_SHOW).map(([kind, list]) => `<div data-show="${kind}" hidden><span class="fl">${kind === "clock" || kind === "events" ? "Außerdem zeigen" : "Anzeigen"}</span>${list.map(([k, l]) => `<label class="check"><input type="checkbox" name="show_${kind}_${k}" ${showOf(kind).includes(k) ? "checked" : ""}><span>${l}</span></label>`).join("")}</div>`).join("") + '<span class="err" hidden></span>' },
       { type: "html", name: "metric", wide: true, html: `<label class="fl" for="f-metric">Messwert</label><select id="f-metric" name="metric">${opts.map((m) => `<option value="${esc(m.name)}" data-sub="${esc(m.devices ? `${plural(m.devices, "Gerät", "Geräte")} · ${plural(m.series, "Wert", "Werte")}` : "zurzeit keine Werte")}" ${m.name === t.metric ? "selected" : ""}>${esc(metricLabel(m.name))}</option>`).join("")}</select><span class="err" hidden></span>` },
       { type: "html", name: "targets", wide: true, html: targetPicker(devices, groups, targetSet(t), "Geräte", { optional: true, hint: "Ohne Auswahl gilt die Kachel für alle Geräte. Ein Ordner gilt auch für Geräte, die später hineinkommen." }) },
@@ -7361,7 +7873,7 @@ function tileDialog(t, metrics, devices, groups, submit) {
         if (["metric", "group"].includes(n) && e.type === "change") exclude = new Set(); // the entries are other ones now
         if (n === "kind" && e.type === "change" && isNew) { const k = qs('[name="kind"]:checked', dl).value, l = qs('[name="limit"]', dl); if (isList({ kind: k })) l.value = 100; else if (+l.value === 100) l.value = 8; }
         sync(dl);
-        if (["title", "color", "text", "size", "align"].includes(n) || n.startsWith("show_clock_")) { drawPreview(dl); return; }
+        if (["title", "color", "text", "size", "align", "flow", "guests"].includes(n) || n.startsWith("show_clock_")) { drawPreview(dl); return; }
         clearTimeout(timer);
         timer = setTimeout(() => load(dl), 250);
       };
@@ -7377,7 +7889,7 @@ function tileDialog(t, metrics, devices, groups, submit) {
 }
 
 // tileSection is the frame of a tile, fillTile draws its values (failed: why there are none).
-const tileSection = (t, tools = "") => `<section class="panel tile${isInfo(t) && !hasHead(t) ? " bare" : ""}" data-tile="${esc(t.id)}">${hasHead(t) ? `<div class="tile-head${isChart(t) || isList(t) ? "" : " only"}"><div class="grow"><h2 title="${esc(tileTitle(t))}">${esc(tileTitle(t))}</h2><div class="muted small" data-t-sub></div></div><span class="tone-warn" data-t-note hidden>${icon("warn")}</span></div>` : ""}${tools}<div class="tile-body"></div></section>`;
+const tileSection = (t, tools = "") => `<section class="panel tile${isInfo(t) && !hasHead(t) ? " bare" : ""}" data-tile="${esc(t.id)}">${hasHead(t) ? `<div class="tile-head${isChart(t) || isList(t) || isMap(t) ? "" : " only"}"><div class="grow"><h2 title="${esc(tileTitle(t))}">${esc(tileTitle(t))}</h2><div class="muted small" data-t-sub></div></div><span class="tone-warn" data-t-note hidden>${icon("warn")}</span></div>` : ""}${tools}<div class="tile-body"></div></section>`;
 function fillTile(sec, t, d, failed) {
   const box = qs(".tile-body", sec);
   if (isChart(t) || isInfo(t)) {

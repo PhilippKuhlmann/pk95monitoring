@@ -275,17 +275,56 @@ in der Geräteliste auswählen und **Abhängigkeit setzen**. Auch Ketten gehen, 
 
 ## Netzwerkkarte
 
-Die **Netzwerkkarte** zeigt, welches Gerät hinter welchem hängt, vom Monitoring aus durch das Netzwerk. Sie entsteht aus den
+Die **Netzwerkkarte** zeigt, was hinter was hängt: zuerst, was im Internet ist (z. B. Microsoft 365 oder
+eine Webseite), dann das Internet, dann der Router oder die Firewall und dahinter alles Weitere. Sie entsteht aus den
 [Abhängigkeiten](#abhängigkeiten-zwischen-geräten) und den gefundenen VMs und Containern. An den Alarmen ändert sie nichts.
 
-1. **Standort des Monitorings:** Wähle das Gerät, auf dem es läuft, z. B. den Proxmox-Host, und dort die VM oder den
-   Container. Die Karte beginnt dann an dieser Stelle.
+1. **Router:** Firewalls (Sophos, Securepoint, OPNsense) und UniFi-Gateways erkennt die Karte selbst. Bei einem anderen Router,
+   z. B. einer FRITZ!Box, wählst du ihn über den Hinweis oben aus.
 2. **Noch ohne Platz:** Unten stehen Geräte ohne Abhängigkeit. Auswählen, **zuordnen** und das Gerät davor angeben. Heißt ein
    Gerät wie eine VM, schlägt die Karte den Host dazu vor.
-3. **Ändern:** Das Ketten-Symbol an einem Gerät ändert seine Abhängigkeit.
+3. **Reihenfolge:** Ziehe ein Gerät mit der Maus an eine andere Stelle, am Handy am Verschieben-Symbol. Die Verbindungen bleiben,
+   und alles dahinter wandert mit. Verschieben geht unter Geräten, die am selben Gerät hängen.
+4. **Rechts daneben oder darunter:** Ziehst du die VMs oder ein Gerät neben das Gerät, an dem sie hängen, steht alles dahinter
+   rechts davon, zum Beispiel die VMs und der Backup-Server neben ihrem Hyper-V-Host. Ziehst du es darunter, steht es wieder dort. Dasselbe macht der
+   Pfeil an jedem Gerät, hinter dem etwas hängt. So lässt sich jeder Server einzeln einstellen. Alle auf einmal stellt der Schalter **VMs** über der Karte um.
+   Reihenfolge und Seite gelten für alle Benutzer, „Anordnung zurücksetzen“ nimmt beides zurück.
+5. **Ändern:** Das Ketten-Symbol an einem Gerät ändert seine Abhängigkeit und seinen **Platz auf der Karte**, falls es zum
+   Beispiel nicht von selbst beim Internet steht. Dort wählst du auch sein [Symbol](#symbole-der-geräte).
+6. **Standort des Monitorings:** Wähle das Gerät, auf dem es läuft, und dort die VM oder den Container. Die Karte markiert es.
 
-Die Farbe am Rand ist der Zustand, ein Klick öffnet das Gerät. Gestrichelte Linien heißen: Der Weg vom Monitoring dorthin ist
-noch nicht festgelegt. VMs und Container lassen sich ausblenden. Am Handy erscheint die Karte als eingerückte Liste.
+**Ansicht:** Oben stellst du ein, wie die Karte aussieht.
+
+- **Ausrichtung:** von oben nach unten oder von links nach rechts. Der Browser merkt sich das, andere Benutzer betrifft es nicht.
+- **VMs:** stellt bei allen Servern die VMs und alles, was sonst dahinter hängt, darunter oder rechts daneben, auch bei einzeln
+  verschobenen. Das gilt für alle Benutzer. Stehen sie nicht überall gleich, ist keiner der beiden Knöpfe markiert. Wer kein
+  Administrator ist, ändert damit nur seine eigene Anzeige, bis er die Seite verlässt.
+- **Zoom:** mit Minus und Plus, oder mit Strg (am Mac ⌘) und dem Mausrad dort, wo die Maus steht. „Einpassen“ zeigt die ganze
+  Karte, ein Klick auf die Prozentzahl stellt 100 % ein. Alle Geräte einer Ebene stehen nebeneinander. Ist die Karte breiter als das
+  Fenster, scrollst du seitwärts oder ziehst sie an einer freien Stelle. Der Browser merkt sich die Größe.
+- **Ein- und ausklappen:** Ein Klick auf „11 VMs“ blendet die VMs dieses Servers aus oder wieder ein, „Alle VMs einklappen“ die
+  aller Server. Eingeklappt bleiben ihre Anzahl, der schlechteste Zustand und die VM mit dem Monitoring stehen.
+
+**Auf dem Dashboard und dem Fernseher:** „Auf ein Dashboard“ legt die Karte in dieser Ansicht als Kachel in ein neues oder
+vorhandenes [Dashboard](#eigene-dashboards). Dort wird nicht gescrollt: Damit alles gut lesbar in die Kachel passt, stehen Geräte bei
+wenig Platz auch untereinander. Das Dashboard lässt sich dann auf dem [Fernseher](#dashboards-auf-dem-fernseher) zeigen.
+
+Das Feld links zeigt den Zustand: Grün, Blau (Info oder Wartung), Gelb, Rot oder Grau (unbekannt). Bei einer Warnung und bei
+„Kritisch“ ist auch das ganze Kästchen getönt, bei eingeklappten VMs das der Gruppe. Ein Klick öffnet das Gerät. Eine gestrichelte Linie heißt: Es ist noch nicht festgelegt,
+hinter welchem Router das Gerät hängt. Am Handy erscheint die Karte als eingerückte
+Liste. Verschieben und ändern dürfen nur Administratoren.
+
+## Symbole der Geräte
+
+Jedes Gerät hat ein Symbol, zum Beispiel Server, Switch, WLAN, Drucker, NAS, USV, Kamera oder Telefon. Es steht auf der
+Netzwerkkarte, in der Geräteliste, bei Problemen und Alarmen und auf Dashboards.
+
+- **Automatisch:** Ohne Auswahl nimmt das Monitoring selbst eines. Switches, Drucker, NAS, USVs und Firewalls erkennt es bei SNMP
+  am Gerät, alle anderen an ihrem Typ.
+- **Selbst wählen:** unter **Bearbeiten → Symbol** oder auf der Netzwerkkarte über das Ketten-Symbol am Gerät. „Automatisch“
+  nimmt die Auswahl zurück.
+
+An der Überwachung und den Alarmen ändert das Symbol nichts.
 
 ## Lebenszeichen: wenn das Monitoring selbst ausfällt
 
@@ -328,7 +367,7 @@ Knopf „Verschieben“ und die Pfeiltasten, mit Umschalt ändert sich die Grö�
 Kacheln untereinander und lassen sich nicht anordnen. Beim Hinzufügen und Bearbeiten zeigt eine Vorschau
 das Ergebnis:
 
-- **Darstellung:** Balken, Säulen, Torte, Ring, Tacho, Verlauf, Zahl, Text oder Uhr. Bei Prozentwerten (CPU, Festplattenbelegung) zeigen
+- **Darstellung:** Balken, Säulen, Torte, Ring, Tacho, Ampelbalken, Verlauf, Zahl, Netzwerkkarte, Text oder Uhr. Bei Prozentwerten (CPU, Festplattenbelegung) zeigen
   Torte und Ring je Eintrag belegt und frei, bei Mengen (belegter Speicher, Datenverkehr) die Anteile an der Summe.
 - **Messwert und Geräte:** jeder Wert, den Monitoring aufzeichnet, für einzelne Geräte, Ordner oder alle, auf Wunsch ohne
   angehängte Agents (sonst erscheint ein Proxmox-Knoten mit Agent doppelt). Einzelne
@@ -343,6 +382,9 @@ das Ergebnis:
   Bereiche folgen den Schwellwerten des Geräts oder eigenen Grenzen („Gelb ab“, „Rot ab“); ist Rot kleiner als Gelb,
   sind niedrige Werte schlecht (Akku). Eigene Grenzen gelten nur für die Anzeige und lösen keinen Alarm aus. Anfang
   und Ende der Skala wählt Monitoring selbst, wenn nichts eingetragen ist.
+- **Ampelbalken:** ein waagerechter Balken je Eintrag mit grünem, gelbem und rotem Bereich. Der Strich steht beim aktuellen
+  Wert und wandert mit ihm nach links oder rechts, darunter steht, ab wann Gelb und Rot beginnen. Bereiche und eigene Grenzen
+  wie beim Tacho.
 - **Probleme:** was gerade nicht in Ordnung ist, wie auf der Übersicht: nicht erreichbare Geräte, kritische Fehler und
   Warnungen, auf Wunsch auch quittierte. Was davon erscheint, für welche Geräte und in welcher Schriftgröße, ist
   wählbar. Quittieren geht direkt in der Liste (nicht auf dem Fernseher).
@@ -352,6 +394,9 @@ das Ergebnis:
   Updates brauchen.
 - **Ereignisse:** was bei den Geräten in den letzten 12 Stunden passiert ist. Anmeldungen und geänderte Einstellungen
   stehen nicht darin.
+- **Netzwerkkarte:** die ganze [Netzwerkkarte](#netzwerkkarte), von oben nach unten oder von links nach rechts, die VMs wie auf
+  der Karte, darunter, daneben oder eingeklappt. Sie wächst mit der Kachel und passt immer ganz hinein. Je größer die Kachel, desto besser
+  lesbar; eingeklappte VMs machen viel Platz.
 - **Text:** eine Überschrift, ein Hinweis oder eine Telefonnummer in vier Schriftgrößen; Internetadressen werden zu
   Links.
 - **Uhr:** die Uhrzeit des Geräts, auf dem das Dashboard läuft, auf Wunsch mit Sekunden und Datum. „Live“ mit grünem

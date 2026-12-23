@@ -1,23 +1,51 @@
 package core
 
 import (
+	"net"
+	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
 
+	"pk95monitoring/internal/collect/snmp"
 	"pk95monitoring/internal/hyperv"
 	"pk95monitoring/internal/model"
 )
 
-// Network map: the devices as a tree that starts at the monitoring itself. The lines are the
-// dependencies (model.Device.DependsOn, see depend.go) without their direction: a dependency says
-// what a device is behind, seen from the internet or from the core of the network, the map shows
-// the same lines from where the monitoring runs (LocationSettings).
+// Network map: the devices as a tree that starts at the internet. The lines are the dependencies
+// (model.Device.DependsOn, see depend.go), which say what a device is behind: first the router, then
+// what is behind it. Devices that are in the internet themselves (Microsoft 365, a website) are
+// marked and drawn next to it. MapLayout keeps what users change about the picture; neither it nor
+// the map has an effect on alerts.
 
-// LocationSettings say where the monitoring runs. They only place it on the map; a device that no
+// LocationSettings say where the monitoring runs. They only mark it on the map; a device that no
 // longer exists counts as none.
 type LocationSettings struct {
 	Device string `json:"device"`          // the device it runs on, "" = not set
 	Guest  string `json:"guest,omitempty"` // check key of its VM or container there, "" = on the device itself
+}
+
+// Places of a device on the map; without one it is worked out (mapPlace).
+const (
+	PlaceInternet = "internet" // in the internet itself, e.g. a website or a cloud service
+	PlaceRouter   = "router"   // directly at the internet: router or firewall
+	PlaceNetwork  = "network"  // within the network, also when it looks like one of the others
+)
+
+// Sides on which everything behind a device is drawn, its VMs too; without one the way the map runs.
+const (
+	SideRight = "right"
+	SideBelow = "below"
+)
+
+// MapLayout is what users changed about the map. Devices that no longer exist are ignored and
+// dropped with the next change.
+type MapLayout struct {
+	// Order holds device ids; those with the same line up are drawn in this order, before the
+	// others.
+	Order  []string          `json:"order"`
+	Places map[string]string `json:"places"` // device id → Place…
+	Sides  map[string]string `json:"sides"`  // device id → Side…
 }
 
 // MapGuest is a VM or container of a device on the map.
@@ -31,20 +59,30 @@ type MapGuest struct {
 
 // MapNode is a device on the map (attached ones are part of their parent).
 type MapNode struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Type        string `json:"type"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Type string `json:"type"`
+	// IconSet is the chosen symbol, "" = none; IconAuto the one it has without a choice.
+	IconSet     string `json:"icon_set,omitempty"`
+	IconAuto    string `json:"icon_auto"`
 	Group       string `json:"group"`
 	State       string `json:"state"`
 	Message     string `json:"message"`
 	Enabled     bool   `json:"enabled"`
 	Maintenance bool   `json:"maintenance"`
-	// Up is the node before this one on the way from the monitoring, "" = the monitoring itself.
+	// Up is the device it depends on, "" = directly at the internet.
 	Up string `json:"up"`
-	// DependsOn is the dependency itself: Up, or the other way round when the monitoring is behind it.
+	// Internet: the device is in the internet itself. Its dependency (DependsOn) is the way the
+	// monitoring takes there and no line on the map.
+	Internet  bool   `json:"internet,omitempty"`
 	DependsOn string `json:"depends_on,omitempty"`
-	// Loose: the way from the monitoring to this node is not known, it only starts a part of the map.
-	Loose bool `json:"loose,omitempty"`
+	// Router: it is a firewall or router, or users said so.
+	Router bool `json:"router,omitempty"`
+	// Loose: neither a router nor behind one, although the map has a router.
+	Loose   bool   `json:"loose,omitempty"`
+	Place   string `json:"place,omitempty"`   // MapLayout.Places
+	Side    string `json:"side,omitempty"`    // MapLayout.Sides
+	Monitor bool   `json:"monitor,omitempty"` // the monitoring runs on it, or it is the VM with the monitoring
 	// Guest is the name of the VM or container of the neighbour on the map that this device is.
 	Guest  string     `json:"guest,omitempty"`
 	Guests []MapGuest `json:"guests"`
@@ -58,6 +96,7 @@ type NetworkMap struct {
 	GuestName string           `json:"guest_name"` // name of Location.Guest
 	Nodes     []MapNode        `json:"nodes"`      // each one after its Up
 	Unplaced  []MapNode        `json:"unplaced"`   // devices without any dependency
+	Ordered   bool             `json:"ordered"`    // users changed the order or a side
 }
 
 // guestHost returns the host name part of a guest check ("VM 105 sql01" → "sql01"), ok = false for
@@ -77,7 +116,7 @@ func guestHost(key, name string) (string, bool) {
 
 // NetworkMap returns the map.
 func (c *Core) NetworkMap() NetworkMap {
-	rows := c.Rows() // by folder and name, which is the order within the map
+	rows := c.Rows() // by folder and name, the order as long as nobody changes it
 	loc := c.Settings().Location
 	now := c.Now().Unix()
 
@@ -87,8 +126,8 @@ func (c *Core) NetworkMap() NetworkMap {
 	byID, order := map[string]MapNode{}, []string{}
 	for _, r := range rows {
 		if d, ok := c.devices[r.ID]; ok && !c.attached(d) {
-			byID[r.ID] = MapNode{ID: r.ID, Name: r.Name, Type: r.Type, Group: r.Group, State: r.State, Message: r.Message,
-				Enabled: r.Enabled, Maintenance: r.MaintenanceUntil > now, Guests: c.mapGuests(d, kids[d.ID])}
+			byID[r.ID] = MapNode{ID: r.ID, Name: r.Name, Type: r.Type, IconSet: d.Icon, IconAuto: c.autoIcon(d, kids[d.ID]), Group: r.Group, State: r.State, Message: r.Message,
+				Enabled: r.Enabled, Maintenance: r.MaintenanceUntil > now, Guests: c.mapGuests(d, kids[d.ID]), Place: c.mapLayout.Places[r.ID], Side: c.mapLayout.Sides[r.ID]}
 			order = append(order, r.ID)
 		}
 	}
@@ -102,71 +141,93 @@ func (c *Core) NetworkMap() NetworkMap {
 		return id
 	}
 
-	// the lines, and the devices that nothing is in front of
-	next, tops := map[string][]string{}, []string{}
+	behind := map[string][]string{} // the lines, from the internet on
 	for _, id := range order {
-		up := mainOf(c.devices[id].DependsOn)
+		n := byID[id]
+		n.DependsOn = mainOf(c.devices[id].DependsOn)
 		for _, k := range kids[id] {
-			if up == "" || up == id {
-				up = mainOf(k.DependsOn)
+			if n.DependsOn == "" || n.DependsOn == id {
+				n.DependsOn = mainOf(k.DependsOn)
 			}
 		}
-		if up == "" || up == id {
-			tops = append(tops, id)
-			continue
+		if n.DependsOn == id {
+			n.DependsOn = ""
 		}
-		next[id], next[up] = append(next[id], up), append(next[up], id)
-		n := byID[id]
-		n.DependsOn = up
+		if n.DependsOn != "" {
+			behind[n.DependsOn] = append(behind[n.DependsOn], id)
+		}
 		byID[id] = n
 	}
-	for _, l := range next {
-		slices.SortFunc(l, func(a, b string) int { return slices.Index(order, a) - slices.Index(order, b) })
+	var tops []string
+	routers := false
+	for _, id := range order {
+		n := byID[id]
+		place := c.mapPlace(c.devices[id], kids[id], n.Place)
+		// with something behind it, it is on the way there
+		if n.Internet = place == PlaceInternet && len(behind[id]) == 0; n.Internet && n.DependsOn != "" {
+			up := n.DependsOn
+			behind[up] = slices.DeleteFunc(behind[up], func(x string) bool { return x == id })
+		}
+		n.Router = place == PlaceRouter
+		routers = routers || n.Router && n.DependsOn == ""
+		byID[id] = n
 	}
-
-	out := NetworkMap{Nodes: []MapNode{}, Unplaced: []MapNode{}}
-	if loc.Device = mainOf(loc.Device); loc.Device != "" {
-		out.Location = loc
+	for _, id := range order {
+		if n := byID[id]; n.Internet || n.DependsOn == "" && (n.Router || len(behind[id]) > 0) {
+			n.Loose = routers && !n.Internet && !n.Router
+			byID[id] = n
+			tops = append(tops, id)
+		}
 	}
-	if n := byID[out.Location.Device]; out.Location.Guest != "" {
-		for i, g := range n.Guests {
-			if g.Key == out.Location.Guest {
-				n.Guests[i].Monitor, out.GuestName = true, g.Name
+	// what others are behind comes first, so that the rest can be drawn as a block
+	rank := map[string]int{}
+	for i, id := range slices.Concat(c.mapLayout.Order, order) {
+		if _, ok := rank[id]; !ok {
+			rank[id] = i
+			if i >= len(c.mapLayout.Order) && len(behind[id]) == 0 {
+				rank[id] += len(order)
 			}
 		}
 	}
-	placed := map[string]bool{}
-	walk := func(start string, loose bool) {
-		if placed[start] {
-			return
+	sorted := func(l []string) []string {
+		slices.SortFunc(l, func(a, b string) int { return rank[a] - rank[b] })
+		return l
+	}
+
+	out := NetworkMap{Nodes: []MapNode{}, Unplaced: []MapNode{}, Ordered: len(c.mapLayout.Order)+len(c.mapLayout.Sides) > 0}
+	if loc.Device = mainOf(loc.Device); loc.Device != "" {
+		out.Location = loc
+		n := byID[loc.Device]
+		n.Monitor = true
+		for i, g := range n.Guests {
+			if g.Key == loc.Guest {
+				n.Guests[i].Monitor, n.Monitor, out.GuestName = true, false, g.Name
+			}
 		}
-		placed[start] = true
-		n := byID[start]
-		n.Loose = loose
-		for queue := []MapNode{n}; len(queue) > 0; queue = queue[1:] {
-			n := queue[0]
-			out.Nodes = append(out.Nodes, n)
-			for _, id := range next[n.ID] {
+		byID[loc.Device] = n
+	}
+	placed := map[string]bool{}
+	walk := func(starts []string) {
+		var queue []MapNode
+		add := func(ids []string, up string) {
+			for _, id := range ids {
 				if !placed[id] {
 					placed[id] = true
-					x := byID[id]
-					x.Up = n.ID
-					queue = append(queue, x)
+					n := byID[id]
+					n.Up = up
+					queue = append(queue, n)
 				}
 			}
 		}
-	}
-	if out.Location.Device != "" {
-		walk(out.Location.Device, false)
-	}
-	for _, id := range tops {
-		if len(next[id]) > 0 {
-			walk(id, out.Location.Device != "")
+		for add(starts, ""); len(queue) > 0; queue = queue[1:] {
+			out.Nodes = append(out.Nodes, queue[0])
+			add(sorted(behind[queue[0].ID]), queue[0].ID)
 		}
 	}
+	walk(sorted(tops))
 	for _, id := range order { // a loop has no top
-		if len(next[id]) > 0 {
-			walk(id, out.Location.Device != "")
+		if byID[id].DependsOn != "" {
+			walk([]string{id})
 		}
 	}
 	for _, id := range order {
@@ -176,6 +237,142 @@ func (c *Core) NetworkMap() NetworkMap {
 	}
 	c.matchGuests(&out)
 	return out
+}
+
+// mapPlace returns where a device belongs: as set by users, otherwise by what it is, "" = unknown.
+// Caller holds c.mu.
+func (c *Core) mapPlace(d model.Device, kids []model.Device, set string) string {
+	if set != "" {
+		return set
+	}
+	if inInternet(d) {
+		return PlaceInternet
+	}
+	for _, x := range append([]model.Device{d}, kids...) {
+		if x.Type == model.TypeOPNsense || x.SNMP != nil && snmp.IsFirewall(x.SNMP.Profile) {
+			return PlaceRouter
+		}
+		rt := c.rt[x.ID]
+		if rt == nil {
+			continue
+		}
+		for _, cs := range rt.st.Checks {
+			if cs.Key == "snmp:system" && snmp.IsFirewall(cs.Facts["Profil"]) || strings.HasPrefix(cs.Key, "unifi:wan:") {
+				return PlaceRouter
+			}
+		}
+	}
+	return ""
+}
+
+// inInternet reports whether a device is a cloud service, or a network check with nothing but
+// public addresses.
+func inInternet(d model.Device) bool {
+	if d.Type == model.TypeM365 {
+		return true
+	}
+	if d.Type != model.TypeNet {
+		return false
+	}
+	hosts := []string{}
+	if d.Host != "" {
+		hosts = append(hosts, d.Host)
+	}
+	for _, ch := range d.Checks {
+		if ch.Target != "" && ch.Type != model.NetDNS && ch.Type != model.NetDomain { // names, not servers
+			hosts = append(hosts, targetHost(ch.Target))
+		}
+	}
+	return len(hosts) > 0 && !slices.ContainsFunc(hosts, func(h string) bool { return !publicHost(h) })
+}
+
+// targetHost returns the host of a URL, host:port or host.
+func targetHost(t string) string {
+	if u, err := url.Parse(t); err == nil && u.Host != "" {
+		return u.Hostname()
+	}
+	if h, _, err := net.SplitHostPort(t); err == nil {
+		return h
+	}
+	return strings.Trim(t, "[]")
+}
+
+// localDomains are endings of names that exist only within a network.
+var localDomains = []string{"local", "localdomain", "localhost", "lan", "home", "internal", "intern", "intranet", "corp", "private", "arpa", "fritz.box"}
+
+// publicHost reports whether an address is one of the internet. A name is judged by its ending; it
+// is not looked up.
+func publicHost(h string) bool {
+	h = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h), "."))
+	if a, err := netip.ParseAddr(h); err == nil {
+		a = a.Unmap()
+		return a.IsGlobalUnicast() && !a.IsPrivate() && !carrierNAT.Contains(a)
+	}
+	return strings.Contains(h, ".") && !slices.ContainsFunc(localDomains, func(d string) bool { return h == d || strings.HasSuffix(h, "."+d) })
+}
+
+var carrierNAT = netip.MustParsePrefix("100.64.0.0/10")
+
+// MapChange is a change of the map; what is missing stays as it is.
+type MapChange struct {
+	// Order are devices with the same line up in their new order.
+	Order []string `json:"order"`
+	Reset bool     `json:"reset"` // back to the order by folder and name, and no sides
+	// Places by device id, "" = work it out.
+	Places map[string]string `json:"places"`
+	// Sides by device id, "" = the way the map runs.
+	Sides map[string]string `json:"sides"`
+}
+
+// ChangeMap saves a change of the map; errs has a message for an invalid one.
+func (c *Core) ChangeMap(ch MapChange) (errs map[string]string, err error) {
+	for _, p := range ch.Places {
+		if p != "" && p != PlaceInternet && p != PlaceRouter && p != PlaceNetwork {
+			return map[string]string{"place": "Diesen Platz gibt es nicht."}, nil
+		}
+	}
+	for _, p := range ch.Sides {
+		if p != "" && p != SideRight && p != SideBelow {
+			return map[string]string{"side": "Diese Seite gibt es nicht."}, nil
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	known := func(id string) bool { _, ok := c.devices[id]; return ok }
+	next := MapLayout{Order: []string{}, Places: map[string]string{}, Sides: map[string]string{}}
+	seen := map[string]bool{}
+	add := func(ids []string) {
+		for _, id := range ids {
+			if known(id) && !seen[id] {
+				seen[id] = true
+				next.Order = append(next.Order, id)
+			}
+		}
+	}
+	// Only the order among devices with the same line up counts, so the changed ones may go first.
+	add(ch.Order)
+	if !ch.Reset {
+		add(c.mapLayout.Order)
+	}
+	merge := func(to map[string]string, from ...map[string]string) {
+		for _, m := range from {
+			for id, v := range m {
+				if delete(to, id); v != "" && known(id) {
+					to[id] = v
+				}
+			}
+		}
+	}
+	merge(next.Places, c.mapLayout.Places, ch.Places)
+	if !ch.Reset {
+		merge(next.Sides, c.mapLayout.Sides)
+	}
+	merge(next.Sides, ch.Sides)
+	if err := c.St.SetSetting(keyMap, next); err != nil {
+		return nil, err
+	}
+	c.mapLayout = next
+	return nil, nil
 }
 
 // mapGuests lists the VMs and containers of a device and of those attached to it. Caller holds c.mu.
@@ -230,6 +427,9 @@ func (c *Core) matchGuests(m *NetworkMap) {
 		if g, ok := find(n); ok && (g.node == n.Up || up[g.node] == n.ID) {
 			m.Nodes[i].Guest = g.name
 			shown[guest{g.node, g.key}] = true
+			if g.key == m.Location.Guest && g.node == m.Location.Device {
+				m.Nodes[i].Monitor = true
+			}
 		}
 	}
 	for i, n := range m.Nodes {

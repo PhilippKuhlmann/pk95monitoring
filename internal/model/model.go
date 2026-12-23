@@ -84,6 +84,8 @@ type Device struct {
 	// is down, only it is notified. Not ParentID, which joins several sources of one device. An
 	// attached device without a value uses the one of its parent. See internal/core/depend.go.
 	DependsOn string `json:"depends_on,omitempty"`
+	// Icon is the symbol users chose for the device, "" = worked out (internal/core/icon.go).
+	Icon string `json:"icon,omitempty"`
 
 	Proxmox  *ProxmoxConfig  `json:"proxmox,omitempty"`
 	SNMP     *SNMPConfig     `json:"snmp,omitempty"`

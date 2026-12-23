@@ -240,16 +240,20 @@ func createWindows(c *core.Core) {
 	}
 }
 
-// createLocation puts the monitoring into a container of the cluster, which has to be polled first.
-// It reports whether that worked.
+// createLocation puts the monitoring into a container of the cluster, which has to be polled first,
+// and the website into the internet: here it is a server of the demo itself. It reports whether
+// that worked.
 func createLocation(c *core.Core) bool {
+	if errs, err := c.ChangeMap(core.MapChange{Places: map[string]string{"demo-web": core.PlaceInternet}}); err != nil || len(errs) > 0 {
+		return false
+	}
 	s := c.Settings()
 	s.Location = core.LocationSettings{Device: "demo-pve", Guest: "pve:ct:204"}
 	errs, err := c.SaveSettings(s)
 	return err == nil && len(errs) == 0
 }
 
-// createBoards adds three dashboards on the first demo start.
+// createBoards adds four dashboards on the first demo start.
 func createBoards(c *core.Core) {
 	if list, err := c.Boards(); err != nil || len(list) > 0 {
 		return
@@ -269,6 +273,7 @@ func createBoards(c *core.Core) {
 			{Title: "Temperaturen", Kind: core.TileGauge, Metric: "temp", Devices: hardware, X: 0, Y: 53, W: 12, H: 14, Warn: &warn, Crit: &crit},
 			{Title: "Höchste CPU-Auslastung heute", Kind: core.TileNumber, Metric: "cpu.usage", Devices: servers, Group: core.GroupAll, Stat: "max", X: 12, Y: 53, W: 6, H: 14},
 			{Title: "Leistungsaufnahme", Kind: core.TileNumber, Metric: "power.watts", Devices: hardware, X: 18, Y: 53, W: 6, H: 14},
+			{Title: "Abstand zur Grenze", Kind: core.TileScale, Metric: "disk.usage", Devices: servers, Limit: 6, X: 0, Y: 67, W: 24, H: 14},
 		}},
 		{Name: "Netzwerk", Tiles: []core.Tile{
 			{Title: "Antwortzeiten", Kind: core.TileBar, Metric: "ping.rtt", X: 0, Y: 0, W: 10, H: 16},
@@ -281,6 +286,7 @@ func createBoards(c *core.Core) {
 			{Kind: core.TileProblems, Show: []string{"offline", "crit", "warn"}, Y: 10, W: 24, H: 18},
 			{Kind: core.TileEvents, Show: []string{"info"}, Y: 28, W: 24, H: 14},
 		}},
+		{Name: "Netzwerkkarte", Tiles: []core.Tile{{Kind: core.TileMap, W: 24, H: 30}}},
 	} {
 		if _, errs, err := c.SaveBoard(b); err != nil || len(errs) > 0 {
 			log.Printf("demo: dashboard %s: %v %v", b.Name, errs, err)
@@ -567,6 +573,7 @@ var demoDepends = map[string]string{
 	"demo-opnsense":    "demo-sophos",
 	"demo-web":         "demo-sophos",
 	"demo-unifi":       "demo-switch",
+	"demo-udm":         "demo-switch",
 	"demo-nas":         "demo-switch",
 	"demo-ups":         "demo-switch",
 	"demo-pve":         "demo-switch",

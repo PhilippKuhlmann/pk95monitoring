@@ -9,7 +9,8 @@ import (
 )
 
 // Tiles that show parts of the overview instead of a metric (see dashboard.go and outlook.go):
-// how many devices and services are fine, the open problems, what runs out next, the last events.
+// how many devices and services are fine, the open problems, what runs out next, the last events. Also
+// the network map (netmap.go).
 
 // tileShows are the parts of a tile that can be chosen (Tile.Show).
 var tileShows = map[string][]string{
@@ -22,7 +23,7 @@ var tileShows = map[string][]string{
 
 // isInfo reports whether the tile shows a part of the overview.
 func (t Tile) isInfo() bool {
-	return t.Kind == TileStatus || t.Kind == TileProblems || t.Kind == TileOutlook || t.Kind == TileEvents
+	return t.Kind == TileStatus || t.Kind == TileProblems || t.Kind == TileOutlook || t.Kind == TileEvents || t.Kind == TileMap
 }
 
 // isList reports whether the tile lists lines, up to Limit.
@@ -50,6 +51,10 @@ func (c *Core) infoTile(t Tile) (TileData, error) {
 		keep = func(d model.Device) bool { return c.targetMatches(t.Devices, t.Folders, d) }
 	}
 	switch t.Kind {
+	case TileMap:
+		m := c.NetworkMap()
+		out.Total, m.Unplaced = len(m.Unplaced), []MapNode{}
+		out.Map = &m
 	case TileStatus, TileProblems:
 		n, offline, problems, infos := c.dashboard(now, keep)
 		if t.Kind == TileProblems {

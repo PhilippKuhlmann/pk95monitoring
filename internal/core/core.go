@@ -38,6 +38,7 @@ const (
 	keySettings    = "settings"           // Settings
 	keyEnrollKey   = "enroll_key"         // agent enrollment key
 	keyCentral     = "central_thresholds" // centralThresholds
+	keyMap         = "network_map"        // MapLayout
 	keyVersion     = "version"            // server version of the last start (inventory baseline)
 	maxPolls       = 16                   // concurrent polls
 	maxPollTimeout = 45 * time.Second
@@ -100,6 +101,9 @@ func New(st *store.Store, opt Options) (*Core, error) {
 	}
 	if err := st.GetSetting(keyEnrollKey, &c.enroll); err != nil {
 		return nil, fmt.Errorf("enroll key: %w", err)
+	}
+	if err := st.GetSetting(keyMap, &c.mapLayout); err != nil {
+		return nil, fmt.Errorf("network map: %w", err)
 	}
 	devs, err := store.List[model.Device](st, KindDevice)
 	if err != nil {

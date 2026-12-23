@@ -408,6 +408,9 @@ func (c *Core) validateDevice(d *model.Device, old *model.Device) map[string]str
 	validateRemovable(d.Removable, errs)
 	validateImpact(d.Impact, errs)
 	c.validateParent(d, old, errs)
+	if !validIcon(d.Icon) {
+		errs["icon"] = badIcon
+	}
 	d.DependsOn = strings.TrimSpace(d.DependsOn)
 	if old == nil || d.DependsOn != old.DependsOn {
 		c.mu.Lock()

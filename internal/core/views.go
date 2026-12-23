@@ -117,7 +117,7 @@ func (c *Core) rows(all bool) []DeviceRow {
 // row builds the list entry of a device (with its attached agents kids). vals are the latest
 // cpu/mem/disk values per device. Caller holds c.mu.
 func (c *Core) row(d model.Device, vals map[string]map[string]float64, kids []model.Device, now int64) DeviceRow {
-	r := DeviceRow{ID: d.ID, Name: d.Name, Type: d.Type, Host: d.Host, Group: d.Group, Enabled: d.Enabled,
+	r := DeviceRow{ID: d.ID, Name: d.Name, Type: d.Type, Icon: c.iconOf(d, map[string][]model.Device{d.ID: kids}), Host: d.Host, Group: d.Group, Enabled: d.Enabled,
 		NoAlerts: d.NoAlerts, State: model.StateUnknown, Attached: len(kids)}
 	r.CPU, r.Mem, r.Disk = loadOf(d, vals, kids)
 	if d.Maintenance != nil {
