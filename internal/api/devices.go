@@ -62,7 +62,7 @@ func (s *Server) changeMap(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	if len(req.Order) > 10000 || len(req.Places) > 10000 || len(req.Sides) > 10000 {
+	if len(req.Order) > 10000 || len(req.Places) > 10000 || len(req.Sides) > 10000 || len(req.Guests) > 10000 {
 		writeErr(w, http.StatusBadRequest, "Zu viele Geräte auf einmal.")
 		return
 	}

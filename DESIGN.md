@@ -651,10 +651,16 @@ which joins several sources of one device. An attached device without a value us
 - Setting `location` `{device, guest?}`: where the monitoring runs, `guest` = check key of its VM or container there. An
   attached device becomes its parent. 422 on `location.device` / `location.guest`; checked only when changed. The device or
   guest gets `monitor`, the lines do not depend on it.
-- `guests` are the VMs and containers from the checks of a node. A neighbour on the map that has the same host name as one of
-  them is that VM (`guest`), which is then not listed twice. For an unplaced device `on` proposes the host.
+- `guests` are the VMs and containers from the checks of a node. A device with the host name of one of them is that VM (`guest`),
+  which is then not listed twice; with several of that name the one on the host it depends on. `MapLayout.guests` {device id:
+  check key | `none`} (`guest_set`) overrides the name. With nothing behind it and neither router nor internet, the device is
+  drawn in the group of the host itself (`guest_of`, `guest_check` = the VM there), whatever it depends on; otherwise only a
+  neighbour on the map is matched and stays a box. For an unplaced device `on` proposes the host.
+- Drawn states differ from the real ones in one point (`calm`): an acknowledged warn/crit is `ok`, one of a test system
+  (`Device.Critical` = false) `info`; `was` and `why` (`acked`|`test`) keep the reason. What holds for a VM holds for the
+  device in it.
 - UI `/map` "Netzwerkkarte": `netMapLayout` draws from top to bottom (`flow: down`) or from left to right (`right`). The VMs of
-  a host are one group (`t.p`). Where everything behind a device is on the side the map runs to, it is the next level, otherwise
+  a host are one group (`t.p`), those that are devices of their own too (`dev`, opens the device). Where everything behind a device is on the side the map runs to, it is the next level, otherwise
   one stack next to or below the device. The switch "VMs" saves the side of every device with VMs (`sides`), dragging that of
   one; for viewers and operators it only changes the picture until they leave the page. The page always draws `NM_PAGE`:
   everything on a level side by side, in an area that scrolls both ways. Zoom 20–200 % (buttons, wheel with Ctrl/⌘ around the
@@ -1186,6 +1192,7 @@ Authenticated:
 - `POST /api/devices/icon {ids:[id], icon}` (admin) → `{changed}` sets the symbol (`""` = work it out), 422 on `icon` for an unknown one
 - `PUT /api/map {order?: [id], reset?, places?: {id: "internet"|"router"|"network"|""}}` (admin) → the new map; `order` = devices
   with the same line up, `reset` drops the own order, `""` = work the place out; unknown ids are skipped, 422 on `place`.
+  `guests?: {id: check key|"none"|""}` = which VM a device is (422 on `guest`).
   `sides?: {id: "right"|"below"|""}` = where everything behind a device stands (422 on `side`); `reset` drops them too
 - `PUT /api/settings` takes `location: {device, guest}`
 - `PUT /api/settings` takes `heartbeat`; `GET` adds its `status: {last_ok, error?}`

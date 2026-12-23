@@ -300,6 +300,91 @@ func TestNetworkMapGuests(t *testing.T) {
 	}
 }
 
+// A device that is a VM is drawn in the list of its host, wherever it hangs, unless something is behind it.
+func TestNetworkMapGuestOf(t *testing.T) {
+	e := newEnv(t, Options{})
+	e.dev(t, "sw", "", nil)
+	e.dev(t, "pve", "sw", nil)
+	e.dev(t, "pve2", "sw", nil)
+	e.dev(t, "sql01", "pve", nil)
+	e.dev(t, "mail", "sw", nil)
+	e.dev(t, "docker", "pve", nil)
+	e.dev(t, "app", "docker", nil)
+	e.dev(t, "twin", "pve2", nil)
+	e.dev(t, "crm", "pve", nil)
+	e.poll("pve", nil, guestChk("pve:vm:100", "VM 100 sql01", model.StateOK), guestChk("pve:vm:101", "VM 101 mail", model.StateOK),
+		guestChk("pve:ct:102", "CT 102 docker", model.StateOK), guestChk("pve:vm:103", "VM 103 twin", model.StateOK), guestChk("pve:vm:104", "VM 104 srv-crm", model.StateOK))
+	e.poll("pve2", nil, guestChk("pve:vm:103", "VM 103 twin", model.StateOK))
+	of := func() string {
+		var out []string
+		for _, n := range e.c.NetworkMap().Nodes {
+			if n.Guest != "" {
+				s := n.ID + "=" + n.Guest + "@" + n.GuestOf
+				if (n.GuestOf != "") != (n.GuestCheck != nil && n.GuestCheck.Name == n.Guest) {
+					s += "!"
+				}
+				out = append(out, s)
+			}
+		}
+		slices.Sort(out)
+		return strings.Join(out, ",")
+	}
+	if got, want := of(), "docker=CT 102 docker@,mail=VM 101 mail@pve,sql01=VM 100 sql01@pve,twin=VM 103 twin@pve2"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	// chosen by users, also against the name
+	e.change(t, MapChange{Guests: map[string]string{"crm": "pve:vm:104", "mail": GuestNone, "gone": "pve:vm:1"}})
+	e.change(t, MapChange{Order: []string{"crm"}})
+	if got, want := of(), "crm=VM 104 srv-crm@pve,docker=CT 102 docker@,sql01=VM 100 sql01@pve,twin=VM 103 twin@pve2"; got != want {
+		t.Errorf("chosen: %q, want %q", got, want)
+	}
+	if errs, _ := e.c.ChangeMap(MapChange{Guests: map[string]string{"crm": "cpu"}}); errs["guest"] == "" {
+		t.Error("a check that is no VM accepted")
+	}
+	e.change(t, MapChange{Guests: map[string]string{"crm": "", "mail": ""}})
+	var stored MapLayout
+	if err := e.c.St.GetSetting(keyMap, &stored); err != nil || len(stored.Guests) != 0 {
+		t.Errorf("stored %v %v", stored, err)
+	}
+}
+
+// Acknowledged problems and those of test systems are not drawn as problems.
+func TestNetworkMapCalm(t *testing.T) {
+	e := newEnv(t, Options{})
+	e.dev(t, "pve", "", func(d *model.Device) {
+		d.Impact = []model.ImpactRule{{Match: "pve:vm:10*", Impact: model.ImpactLow}}
+	})
+	e.dev(t, "test01", "pve", nil)
+	e.dev(t, "lab", "pve", func(d *model.Device) { d.Test = true })
+	e.poll("pve", nil, guestChk("pve:vm:100", "VM 100 play", model.StateCrit), guestChk("pve:vm:101", "VM 101 test01", model.StateCrit),
+		guestChk("pve:vm:200", "VM 200 web", model.StateCrit), guestChk("pve:vm:201", "VM 201 old", model.StateCrit))
+	e.poll("test01", nil, chk("svc:x", model.StateCrit))
+	e.poll("lab", nil, chk("svc:x", model.StateCrit))
+	active, err := e.c.St.ActiveAlerts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range active {
+		if a.CheckKey == "pve:vm:201" {
+			if err := e.c.AckAlert(a.ID, "anna", AckOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	got := map[string]string{}
+	for _, n := range e.c.NetworkMap().Nodes {
+		got[n.ID] = n.State + "/" + n.Was + "/" + n.Why
+		for _, g := range n.Guests {
+			got[g.Name] = g.State + "/" + g.Was + "/" + g.Why
+		}
+	}
+	for k, want := range map[string]string{"VM 100 play": "info/crit/test", "VM 200 web": "crit//", "VM 201 old": "ok/crit/acked", "test01": "info/crit/test", "lab": "info/crit/test"} {
+		if got[k] != want {
+			t.Errorf("%s: %q, want %q", k, got[k], want)
+		}
+	}
+}
+
 // A firewall that runs as a VM on the host behind it stands for that VM.
 func TestNetworkMapFirewallVM(t *testing.T) {
 	e := newEnv(t, Options{})

@@ -291,7 +291,11 @@ eine Webseite), dann das Internet, dann der Router oder die Firewall und dahinte
    Reihenfolge und Seite gelten für alle Benutzer, „Anordnung zurücksetzen“ nimmt beides zurück.
 5. **Ändern:** Das Ketten-Symbol an einem Gerät ändert seine Abhängigkeit und seinen **Platz auf der Karte**, falls es zum
    Beispiel nicht von selbst beim Internet steht. Dort wählst du auch sein [Symbol](#symbole-der-geräte).
-6. **Standort des Monitorings:** Wähle das Gerät, auf dem es läuft, und dort die VM oder den Container. Die Karte markiert es.
+6. **VMs mit eigenem Gerät:** Überwachst du eine VM auch selbst, zum Beispiel mit dem Agent, steht sie trotzdem nur einmal auf
+   der Karte: im Kasten ihres Servers bei den anderen VMs, mit dem Symbol des Geräts. Ein Klick öffnet das Gerät. Erkannt wird
+   sie am Namen. Heißt das Gerät anders als die VM, wählst du die VM über das Ketten-Symbol aus. Hängt hinter der VM noch
+   etwas, bleibt sie ein eigenes Kästchen.
+7. **Standort des Monitorings:** Wähle das Gerät, auf dem es läuft, und dort die VM oder den Container. Die Karte markiert es.
 
 **Ansicht:** Oben stellst du ein, wie die Karte aussieht.
 
@@ -310,7 +314,8 @@ vorhandenes [Dashboard](#eigene-dashboards). Dort wird nicht gescrollt: Damit al
 wenig Platz auch untereinander. Das Dashboard lässt sich dann auf dem [Fernseher](#dashboards-auf-dem-fernseher) zeigen.
 
 Das Feld links zeigt den Zustand: Grün, Blau (Info oder Wartung), Gelb, Rot oder Grau (unbekannt). Bei einer Warnung und bei
-„Kritisch“ ist auch das ganze Kästchen getönt, bei eingeklappten VMs das der Gruppe. Ein Klick öffnet das Gerät. Eine gestrichelte Linie heißt: Es ist noch nicht festgelegt,
+„Kritisch“ ist auch das ganze Kästchen getönt, bei eingeklappten VMs das der Gruppe. Quittierte Probleme sind grün, Probleme von
+[Testsystemen](#betriebskritisch-oder-nicht-für-berichte) blau; was dahinter steckt, steht im Hinweis unter der Maus. Ein Klick öffnet das Gerät. Eine gestrichelte Linie heißt: Es ist noch nicht festgelegt,
 hinter welchem Router das Gerät hängt. Am Handy erscheint die Karte als eingerückte
 Liste. Verschieben und ändern dürfen nur Administratoren.
 
