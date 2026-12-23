@@ -194,13 +194,14 @@ type settingsOut struct {
 	Profiles   []core.ThresholdProfile `json:"threshold_profiles"`
 	Defaults   []model.Threshold       `json:"defaults"`
 	// FromCentral are the thresholds of the central instance in use (read-only).
-	FromCentral []model.Threshold    `json:"central_thresholds"`
-	Central     centralOut           `json:"central"`
-	Heartbeat   heartbeatOut         `json:"heartbeat"`
-	Agent       core.AgentSettings   `json:"agent"`
-	Report      core.ReportSettings  `json:"report"`
-	Updates     core.UpdateSettings  `json:"updates"`
-	Sessions    core.SessionSettings `json:"sessions"`
+	FromCentral []model.Threshold     `json:"central_thresholds"`
+	Central     centralOut            `json:"central"`
+	Heartbeat   heartbeatOut          `json:"heartbeat"`
+	Location    core.LocationSettings `json:"location"`
+	Agent       core.AgentSettings    `json:"agent"`
+	Report      core.ReportSettings   `json:"report"`
+	Updates     core.UpdateSettings   `json:"updates"`
+	Sessions    core.SessionSettings  `json:"sessions"`
 }
 
 func redactSettings(s core.Settings) settingsOut {
@@ -217,6 +218,7 @@ func redactSettings(s core.Settings) settingsOut {
 		FromCentral: append([]model.Threshold{}, s.CentralThresholds()...),
 		Central:     centralOut{Enabled: s.Central.Enabled, URL: s.Central.URL, HasToken: s.Central.Token != "", Interval: s.Central.Interval, Thresholds: s.Central.Thresholds},
 		Heartbeat:   heartbeatOut{HeartbeatSettings: s.Heartbeat},
+		Location:    s.Location,
 		Agent:       s.Agent,
 		Report:      s.Report,
 		Updates:     s.Updates,
@@ -275,6 +277,12 @@ func mergeSettings(cur core.Settings, body []byte) (core.Settings, error) {
 	if raw, ok := present("heartbeat"); ok {
 		if err := json.Unmarshal(raw, &cur.Heartbeat); err != nil {
 			return cur, fmt.Errorf("heartbeat: %w", err)
+		}
+	}
+	if raw, ok := present("location"); ok {
+		cur.Location = core.LocationSettings{} // one value: the VM belongs to the device
+		if err := json.Unmarshal(raw, &cur.Location); err != nil {
+			return cur, fmt.Errorf("location: %w", err)
 		}
 	}
 	if raw, ok := present("agent"); ok {

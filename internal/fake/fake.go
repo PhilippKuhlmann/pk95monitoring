@@ -78,6 +78,7 @@ const keyBackfill = "demo.backfill" // settings key: time of the back-fill
 // Call it after core.New and before c.Run; stop ends the simulations.
 func Setup(c *core.Core) (stop func(), err error) {
 	pve := fakepve.New()
+	pve.AddGuest(204, "monitoring", "pve1", "lxc")  // where the monitoring runs, see createLocation
 	pve.SetReplicationStopped("105-0", 5*time.Hour) // late without any error
 	devs := map[string]*fakesnmp.Device{
 		hostSwitch:  fakesnmp.NewSwitch(24),
@@ -151,12 +152,15 @@ func Setup(c *core.Core) (stop func(), err error) {
 	if err := c.UpdateForecasts(); err != nil {
 		log.Printf("demo: forecast: %v", err)
 	}
+	firstStart := false
 	if c.Opt.Public {
 		replayPast(c, agents, pve, now)
 		if err := demoBackups(c, now); err != nil {
 			log.Printf("demo: backups: %v", err)
 		}
 	} else {
+		boards, err := c.Boards()
+		firstStart = err == nil && len(boards) == 0
 		createWindows(c)
 		createStatusPage(c, now)
 		createBoards(c)
@@ -181,6 +185,15 @@ func Setup(c *core.Core) (stop func(), err error) {
 				return
 			case <-t.C:
 				report()
+			}
+		}
+	})
+	wg.Go(func() {
+		for i := 0; firstStart && i < 60 && !createLocation(c); i++ {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(2 * time.Second):
 			}
 		}
 	})
@@ -225,6 +238,15 @@ func createWindows(c *core.Core) {
 			log.Printf("demo: window %s: %v %v", w.Name, errs, err)
 		}
 	}
+}
+
+// createLocation puts the monitoring into a container of the cluster, which has to be polled first.
+// It reports whether that worked.
+func createLocation(c *core.Core) bool {
+	s := c.Settings()
+	s.Location = core.LocationSettings{Device: "demo-pve", Guest: "pve:ct:204"}
+	errs, err := c.SaveSettings(s)
+	return err == nil && len(errs) == 0
 }
 
 // createBoards adds three dashboards on the first demo start.
@@ -355,6 +377,7 @@ func createDevices(c *core.Core, pve *fakepve.Server, ups *fakenut.Server, vbr *
 	// status page history cover it.
 	created := now.AddDate(0, 0, -max(historyDays(c), 0)).Unix()
 	keep := func(id string, d model.Device) model.Device {
+		d.DependsOn = demoDepends[id]
 		// Keep what the user changed in the UI (name, group, thresholds …).
 		if old, err := c.Device(id); err == nil {
 			if old.Proxmox != nil && d.Proxmox != nil {
@@ -536,16 +559,25 @@ func createDevices(c *core.Core, pve *fakepve.Server, ups *fakenut.Server, vbr *
 	return nil
 }
 
-// demoDepends says which demo devices are reached through another one (model.Device.DependsOn).
+// demoDepends says which demo devices are reached through another one (model.Device.DependsOn). Some
+// have none, so the network map shows devices without a place too.
 var demoDepends = map[string]string{
-	"demo-switch":  "demo-sophos",
-	"demo-unifi":   "demo-switch",
-	"demo-nas":     "demo-switch",
-	"demo-printer": "demo-unifi",
-	"demo-dc01":    "demo-switch",
-	"demo-fs01":    "demo-switch",
-	"demo-hv01":    "demo-switch",
-	"demo-sql01":   "demo-hv01",
+	"demo-switch":      "demo-sophos",
+	"demo-securepoint": "demo-sophos",
+	"demo-opnsense":    "demo-sophos",
+	"demo-web":         "demo-sophos",
+	"demo-unifi":       "demo-switch",
+	"demo-nas":         "demo-switch",
+	"demo-ups":         "demo-switch",
+	"demo-pve":         "demo-switch",
+	"demo-hv01":        "demo-switch",
+	"demo-idrac":       "demo-switch",
+	"demo-fs01":        "demo-switch",
+	"demo-pbs":         "demo-switch",
+	"demo-printer":     "demo-unifi",
+	"demo-dc01":        "demo-pve",
+	"demo-sql01":       "demo-pve",
+	"demo-veeam":       "demo-hv01",
 }
 
 // demoLinkPorts are the switch ports with "Alarm bei Link-Ausfall" (fakesnmp names; the

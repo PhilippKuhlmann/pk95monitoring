@@ -26,6 +26,7 @@ var roleNames = map[string]string{store.RoleViewer: "Nur lesen", store.RoleOpera
 var routeRole = map[string]string{
 	"GET /api/overview":             store.RoleViewer,
 	"GET /api/devices":              store.RoleViewer,
+	"GET /api/map":                  store.RoleViewer,
 	"GET /api/devices/{id}":         store.RoleViewer,
 	"GET /api/devices/{id}/series":  store.RoleViewer,
 	"GET /api/devices/{id}/metrics": store.RoleViewer,

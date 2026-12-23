@@ -36,6 +36,7 @@ var demoOpen = map[string]bool{
 	"GET /api/status/{token}":       true,
 	"GET /api/overview":             true,
 	"GET /api/devices":              true,
+	"GET /api/map":                  true,
 	"GET /api/devices/{id}":         true,
 	"GET /api/devices/{id}/series":  true,
 	"GET /api/devices/{id}/metrics": true,

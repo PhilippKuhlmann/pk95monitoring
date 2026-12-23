@@ -3,6 +3,7 @@
 "use strict";
 
 const ICONS = {
+  "sitemap": "M9 3.75h6v4.5H9v-4.5zM3 15.75h6v4.5H3v-4.5zM15 15.75h6v4.5h-6v-4.5zM12 8.25V12M6 15.75V12h12v3.75",
 "home": "M2.25 12l8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.250c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25",
 "apps": "M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z",
 "server": "M21.75 17.25v-.228a4.5 4.5 0 00-.12-1.03l-2.268-9.64a3.375 3.375 0 00-3.285-2.602H7.923a3.375 3.375 0 00-3.285 2.602l-2.268 9.64a4.5 4.5 0 00-.12 1.03v.228m19.5 0a3 3 0 01-3 3H5.25a3 3 0 01-3-3m19.5 0a3 3 0 00-3-3H5.25a3 3 0 00-3 3m16.5 0h.008v.008h-.008v-.008zm-3 0h.008v.008h-.008v-.008z",
@@ -467,6 +468,7 @@ function openDialog(html, cls = "") {
   const title = qs(".dlg-title", d);
   if (title) { title.id = "dlg-" + rid(); d.setAttribute("aria-labelledby", title.id); }
   d.addEventListener("close", () => { placeToasts(); setTimeout(() => d.remove(), 0); });
+  enhanceFields(d); // before showModal picks the field to focus
   d.showModal();
   placeToasts();
   return d;
@@ -634,6 +636,7 @@ const NAV = [
   { path: "/dashboards", label: "Dashboards", icon: "apps" },
   { head: "Überwachung" },
   { path: "/devices", label: "Geräte", icon: "server" },
+  { path: "/map", label: "Netzwerkkarte", icon: "sitemap" },
   { path: "/alerts", label: "Alarme", icon: "bell" },
   { path: "/events", label: "Ereignisse", icon: "list" },
   { path: "/updates", label: "Updates", icon: "shield" },
@@ -1517,18 +1520,7 @@ PAGES["/devices"] = async (el, token) => {
     const depend = qs("[data-depend]", box);
     if (depend) depend.onclick = () => {
       const ids = [...sel];
-      formDialog({
-        title: `Abhängigkeit für ${plural(ids.length, "Gerät", "Geräte")}`, ic: "link", cls: "", button: "Speichern",
-        text: "Wähle das Gerät, über das die ausgewählten erreicht werden, z. B. den Switch, die Firewall oder den Host. Ist es ausgefallen, meldet sich nur dieses eine Gerät.",
-        fields: [{ name: "depends_on", label: "Hängt ab von", type: "select", options: [["", "Keinem Gerät"]], wide: true }],
-        onMount: (dlg) => fillDepends(qs('[name="depends_on"]', dlg), ids),
-        submit: async (v) => {
-          const r = await POST("/api/devices/depends", { ids, depends_on: v.depends_on });
-          sel.clear();
-          toast(`Bei ${plural(r.changed || 0, "Gerät", "Geräten")} geändert.`);
-          await load();
-        },
-      });
+      dependDialog(ids, "", async () => { sel.clear(); await load(); });
     };
     const move = qs("[data-move]", box);
     if (move) move.onclick = () => {
@@ -1579,9 +1571,9 @@ PAGES["/devices"] = async (el, token) => {
     if (token !== pageToken) return;
     const first = !data, oldGroups = data ? JSON.stringify(data.groups || []) : "";
     data = r; state.groups = r.groups || state.groups;
-    // redraw the filters only when new groups appeared and nobody is typing in them
+    // redraw the filters only when new groups appeared and nobody uses them
     const tb = qs("[data-toolbar]", el);
-    if (first || (oldGroups !== JSON.stringify(r.groups || []) && !tb.contains(document.activeElement))) drawToolbar();
+    if (first || (oldGroups !== JSON.stringify(r.groups || []) && !tb.contains(document.activeElement) && !(ssOpen && tb.contains(ssOpen.btn)))) drawToolbar();
     drawList();
   };
   el.innerHTML = pageHead("Geräte", "Alles, was überwacht wird: Proxmox VE, Server mit Agent, SNMP-Geräte und Netzwerk-Checks.",
@@ -1589,6 +1581,177 @@ PAGES["/devices"] = async (el, token) => {
   qs("[data-add]", el).onclick = () => addDevice(load);
   await load();
   if (token === pageToken) onPolled = () => { load().catch(() => {}); };
+  every(30000, token, load);
+};
+
+// ---------- network map ----------
+// The server sends the devices as a tree that starts at the monitoring (core/netmap.go). On a wide
+// page the way through the network runs down the middle: from every node on to the neighbour with
+// the most behind it; the other neighbours branch off to the left and right. A narrow page shows
+// the same tree as an indented list.
+const NM = { w: 212, min: 150, h: 46, gh: 28, gapX: 44, gapY: 10, row: 34, narrow: 760 }; // px; gh = height of a VM, min = narrowest box
+const NM_GUESTS_KEY = "pk95mon-map-guests";
+
+// netMapTree: the nodes as {n: node, kids}, guests as {g: guest, kids: []}; the root is the monitoring.
+function netMapTree(data, guests) {
+  const root = { kids: [], root: true }, by = new Map([["", root]]);
+  for (const n of data.nodes) {
+    const t = { n, kids: [] };
+    by.set(n.id, t);
+    by.get(n.up).kids.push(t); // up comes first, see NetworkMap.Nodes
+  }
+  if (guests) for (const t of by.values()) if (t.n) t.kids.push(...t.n.guests.filter((g) => !g.monitor).map((g) => ({ g, kids: [] })));
+  const count = (t) => (t.size = 1 + t.kids.reduce((a, k) => a + count(k), 0));
+  count(root);
+  return root;
+}
+// netMapLayout sets x, y (middle) of every node and returns the size and the lines. The boxes get
+// narrower until the map fits into the width.
+function netMapLayout(root, width) {
+  const own = (t) => (t.g ? NM.gh : NM.h);
+  const stack = (kids) => kids.reduce((a, k) => a + k.block, 0) + Math.max(0, kids.length - 1) * NM.gapY;
+  const measure = (t) => { t.kids.forEach(measure); t.block = Math.max(own(t), stack(t.kids)); t.deep = t.kids.length ? 1 + Math.max(...t.kids.map((k) => k.deep)) : 0; };
+  measure(root);
+  const all = [], lines = [];
+  const side = (kids, from, dir, mid) => {
+    let y = mid - stack(kids) / 2;
+    for (const k of kids) {
+      k.col = from.col + dir; k.y = y + k.block / 2;
+      y += k.block + NM.gapY;
+      all.push(k); lines.push({ from, to: k, dir });
+      side(k.kids, k, dir, k.y);
+    }
+  };
+  let y = 0, left = 0, right = 0;
+  for (let t = root, prev = null; t;) {
+    const next = t.kids.filter((k) => k.kids.length && !(k.n && k.n.loose)).sort((a, b) => b.size - a.size)[0] || null;
+    const sides = [[], []];
+    for (const k of t.kids) if (k !== next) sides[stack(sides[1]) < stack(sides[0]) ? 1 : 0].push(k);
+    // a single one goes to the right, where reading goes on
+    if (!sides[1].length) sides.reverse();
+    const h = Math.max(NM.h, stack(sides[0]), stack(sides[1]));
+    t.col = 0; t.y = y + h / 2;
+    y += h + NM.row;
+    all.push(t);
+    if (prev) lines.push({ from: prev, to: t, dir: 0 });
+    side(sides[0], t, -1, t.y); side(sides[1], t, 1, t.y);
+    left = Math.max(left, ...sides[0].map((k) => k.deep + 1)); right = Math.max(right, ...sides[1].map((k) => k.deep + 1));
+    prev = t; t = next;
+  }
+  const cols = left + right + 1, gap = (cols * NM.w + (cols - 1) * NM.gapX <= width) ? NM.gapX : 30;
+  const w = Math.max(NM.min, Math.min(NM.w, Math.floor((width - (cols - 1) * gap) / cols)));
+  all.forEach((t) => { t.x = (left + t.col) * (w + gap) + w / 2; });
+  return { all, lines, box: w, w: cols * w + (cols - 1) * gap, h: y - NM.row, mid: left * (w + gap) + w / 2 };
+}
+function netMapNode(t, data) {
+  if (t.root) {
+    const where = data.location.device ? (data.guest_name ? data.guest_name : "direkt auf dem Gerät") : "Standort nicht festgelegt";
+    return `<div class="nm-node nm-root"><span class="nm-l">${icon("pulse")}<span class="nm-t"><b>Monitoring</b><small title="${esc(where)}">${esc(where)}</small></span></span><button class="ib sm-ib need-admin" type="button" data-nm-loc title="Standort festlegen" aria-label="Standort des Monitorings festlegen">${icon("pencil")}</button></div>`;
+  }
+  if (t.g) return `<a class="nm-node nm-guest" href="${checkPath(t.g.device_id, t.g.key)}" data-go title="${esc(t.g.name)}: ${esc((STATES[t.g.state] || STATES.unknown)[0])}"><span class="sdot ${SDOT[t.g.state] || ""}" aria-hidden="true"></span><span class="nm-t">${esc(t.g.name)}</span><span class="sr-only"> (${esc((STATES[t.g.state] || STATES.unknown)[0])})</span></a>`;
+  const n = t.n, st = !n.enabled ? "disabled" : n.maintenance ? "maintenance" : n.state;
+  const word = !n.enabled ? "Deaktiviert" : n.maintenance ? "In Wartung" : (STATES[n.state] || STATES.unknown)[0];
+  const sub = st === "crit" || st === "warn" ? n.message || word : [n.guest, TYPE_LABELS[n.type] || n.type].filter(Boolean).join(" · ");
+  return `<div class="nm-node nm-${esc(st)}"><a class="nm-l" href="/devices/${enc(n.id)}" data-go title="${esc([n.name, word, n.guest, n.message].filter(Boolean).join(" · "))}">${icon(TYPE_ICONS[n.type] || "box")}<span class="nm-t"><b>${esc(n.name)}</b><small>${esc(sub)}</small></span><span class="sr-only"> (${esc(word)})</span></a>
+    <button class="ib sm-ib need-admin" type="button" data-nm-dep="${esc(n.id)}" title="Abhängigkeit ändern" aria-label="Abhängigkeit von ${esc(n.name)} ändern">${icon("link")}</button></div>`;
+}
+function netMapHTML(data, guests, width) {
+  const root = netMapTree(data, guests);
+  if (width < NM.narrow) {
+    const li = (t) => `<li${t.n && t.n.loose ? ' class="loose"' : ""}>${netMapNode(t, data)}${t.kids.length ? `<ul>${t.kids.map(li).join("")}</ul>` : ""}</li>`;
+    return `<ul class="nm-list">${li(root)}</ul>`;
+  }
+  const L = netMapLayout(root, width), f = (v) => Math.round(v * 10) / 10;
+  const path = ({ from, to, dir }) => {
+    if (!dir) return `M${f(from.x)} ${f(from.y + NM.h / 2)}V${f(to.y - NM.h / 2)}`;
+    const x1 = from.x + dir * L.box / 2, x2 = to.x - dir * L.box / 2, m = (x1 + x2) / 2;
+    return `M${f(x1)} ${f(from.y)}C${f(m)} ${f(from.y)} ${f(m)} ${f(to.y)} ${f(x2)} ${f(to.y)}`;
+  };
+  return `<div class="nm-scroll" data-mid="${f(L.mid)}" tabindex="0" role="group" aria-label="Netzwerkkarte"><div class="nm-canvas" style="width:${f(L.w)}px;height:${f(L.h)}px">
+    <svg width="${f(L.w)}" height="${f(L.h)}" aria-hidden="true">${L.lines.map((l) => `<path class="${l.to.n && l.to.n.loose ? "loose" : ""}" d="${path(l)}"/>`).join("")}</svg>
+    ${L.all.map((t) => `<div class="nm-at" style="left:${f(t.x - L.box / 2)}px;top:${f(t.y - (t.g ? NM.gh : NM.h) / 2)}px;width:${L.box}px;height:${t.g ? NM.gh : NM.h}px">${netMapNode(t, data)}</div>`).join("")}</div></div>`;
+}
+// locationDialog sets where the monitoring runs: a device and, if it has any, one of its VMs.
+function locationDialog(data, done) {
+  const devs = [...data.nodes, ...data.unplaced].sort(byName), loc = data.location;
+  formDialog({
+    title: "Wo läuft das Monitoring?", ic: "pulse", cls: "", button: "Speichern",
+    text: "Die Karte beginnt bei diesem Gerät. An den Alarmen ändert das nichts.",
+    fields: [
+      { name: "device", label: "Gerät", type: "select", value: loc.device, options: [["", "Nicht festgelegt"], ...devs.map((d) => [d.id, d.name])], wide: true, hint: "Der Server, auf dem das Monitoring läuft, z. B. der Proxmox-Host." },
+      { name: "guest", label: "VM oder Container", type: "select", options: [["", "Direkt auf dem Gerät"]], wide: true, hint: "Ist die VM selbst als Gerät angelegt, wähle oben gleich dieses Gerät." },
+    ],
+    onMount: (dl) => {
+      const dev = qs('[name="device"]', dl), guest = qs('[name="guest"]', dl);
+      const fill = () => {
+        const d = devs.find((x) => x.id === dev.value), gs = (d && d.guests) || [];
+        guest.innerHTML = `<option value="">Direkt auf dem Gerät</option>` + gs.map((g) => `<option value="${esc(g.key)}">${esc(g.name)}</option>`).join("");
+        guest.value = dev.value === loc.device && gs.some((g) => g.key === loc.guest) ? loc.guest : "";
+        qs('[data-field="guest"]', dl).hidden = !gs.length;
+      };
+      dev.addEventListener("change", fill);
+      fill();
+    },
+    submit: async (v) => {
+      try { await PUT("/api/settings", { location: { device: v.device, guest: v.guest } }); } catch (e) { throw stripErr(e, "location"); }
+      toast("Gespeichert.");
+      await done();
+    },
+  });
+}
+PAGES["/map"] = async (el, token) => {
+  let data = null, seen = "", guests = lsGet(NM_GUESTS_KEY) !== "off", shown = "";
+  const sel = new Set();
+  el.innerHTML = pageHead("Netzwerkkarte", "Vom Monitoring aus durch das Netzwerk: welches Gerät hinter welchem hängt.",
+    `<button class="btn gray need-admin" type="button" data-nm-loc>${icon("pulse")} Standort des Monitorings</button>`) + `<div data-map>${loadingPanel()}</div>`;
+  const box = qs("[data-map]", el);
+  const syncSel = () => {
+    const b = qs("[data-nm-assign]", box);
+    if (b) { b.disabled = !sel.size; b.lastChild.textContent = sel.size ? ` ${plural(sel.size, "Gerät", "Geräte")} zuordnen` : " Auswahl zuordnen"; }
+  };
+  const draw = () => {
+    const width = box.clientWidth - 24 - 32, html = netMapHTML(data, guests, width);
+    const old = qs(".nm-scroll", box), at = old && [old.scrollLeft, old.scrollTop];
+    const some = data.nodes.some((n) => n.guests.length), un = data.unplaced;
+    [...sel].forEach((id) => { if (!un.some((n) => n.id === id)) sel.delete(id); });
+    keepView(box, () => {
+      box.innerHTML = `${data.location.device || !data.nodes.length ? "" : `<div class="need-admin">${callout("blue", "Wo läuft das Monitoring?", "Leg fest, auf welchem Gerät es läuft, z. B. als VM auf einem Proxmox-Host. Die Karte beginnt dann dort.", `<button class="btn sm" type="button" data-nm-loc>Festlegen</button>`)}</div>`}
+        <div class="panel nm-panel">${some ? `<div class="nm-tools"><label class="check"><input type="checkbox" data-nm-guests ${guests ? "checked" : ""}><span>VMs und Container zeigen</span></label></div>` : ""}
+          ${html}
+          ${data.nodes.some((n) => n.loose) ? `<p class="hint nm-hint">Gestrichelt: Der Weg vom Monitoring zu diesem Gerät ist noch nicht festgelegt.</p>` : ""}</div>
+        ${un.length ? `<div class="panel"><div class="panel-head"><div><div class="panel-title">Noch ohne Platz</div><p class="panel-intro" style="margin:4px 0 0">Bei diesen Geräten ist nicht festgelegt, wovon sie abhängen.</p></div>
+            <div class="actions"><button class="btn sm need-admin" type="button" data-nm-assign disabled>${icon("link")} Auswahl zuordnen</button></div></div>
+          <ul class="nm-free">${un.map((n) => `<li><input class="need-admin" type="checkbox" data-nm-sel="${esc(n.id)}" ${sel.has(n.id) ? "checked" : ""} aria-label="${esc(n.name)} auswählen">${netMapNode({ n, kids: [] }, data)}
+            ${n.on ? `<button class="btn ghost sm need-admin" type="button" data-nm-on="${esc(n.id)}" title="${esc(n.name)} hängt ab von ${esc(n.on.name)}">VM auf ${esc(n.on.name)}? Übernehmen</button>` : ""}</li>`).join("")}</ul></div>` : ""}`;
+    });
+    let sc = qs(".nm-scroll", box);
+    if (sc && sc.scrollWidth > sc.clientWidth) { // the scrollbar of the page may have come with the map
+      sc.outerHTML = netMapHTML(data, guests, sc.clientWidth);
+      sc = qs(".nm-scroll", box);
+    }
+    if (sc) { if (at) [sc.scrollLeft, sc.scrollTop] = at; else sc.scrollLeft = +sc.dataset.mid - sc.clientWidth / 2; }
+    const node = (id) => [...data.nodes, ...un].find((n) => n.id === id);
+    qsa("[data-nm-loc]", el).forEach((b) => b.onclick = () => locationDialog(data, load));
+    qsa("[data-nm-dep]", box).forEach((b) => b.onclick = () => { const n = node(b.dataset.nmDep); dependDialog([n.id], n.depends_on || "", load, n.name); });
+    qsa("[data-nm-on]", box).forEach((b) => b.onclick = () => run(b, async () => { const n = node(b.dataset.nmOn); await POST("/api/devices/depends", { ids: [n.id], depends_on: n.on.id }); await load(); }, "Gespeichert."));
+    qsa("[data-nm-sel]", box).forEach((c) => c.onchange = () => { if (c.checked) sel.add(c.dataset.nmSel); else sel.delete(c.dataset.nmSel); syncSel(); });
+    const as = qs("[data-nm-assign]", box), gb = qs("[data-nm-guests]", box);
+    if (as) as.onclick = () => dependDialog([...sel], "", async () => { sel.clear(); await load(); });
+    if (gb) gb.onchange = () => { guests = gb.checked; lsSet(NM_GUESTS_KEY, guests ? "on" : "off"); draw(); };
+    syncSel();
+    shown = String(box.clientWidth);
+  };
+  const load = async () => {
+    const r = await GET("/api/map");
+    if (token !== pageToken) return;
+    const now = JSON.stringify(r);
+    data = r;
+    if (now !== seen) { seen = now; draw(); }
+  };
+  await load();
+  if (token !== pageToken) return;
+  onResize = () => { if (String(box.clientWidth) !== shown) draw(); };
+  onPolled = () => { load().catch(() => {}); };
   every(30000, token, load);
 };
 
@@ -1750,6 +1913,20 @@ proxmox-backup-manager acl update / Audit --auth-id 'pk95mon@pbs!monitoring'`;
 
 // deviceForm adds (dev = null; pre prefills fields, e.g. from the network scan) or edits a device.
 // fillDepends loads the devices another one can depend on into a select and keeps its choice.
+// dependDialog sets the device others are reached through; on = the present one, name = the only device.
+function dependDialog(ids, on, done, name = "") {
+  formDialog({
+    title: `Abhängigkeit für ${name || plural(ids.length, "Gerät", "Geräte")}`, ic: "link", cls: "", button: "Speichern",
+    text: `Wähle das Gerät, über das ${name ? "dieses" : "die ausgewählten"} erreicht ${name ? "wird" : "werden"}, z. B. den Switch, die Firewall oder den Host. Ist es ausgefallen, meldet sich nur dieses eine Gerät.`,
+    fields: [{ name: "depends_on", label: "Hängt ab von", type: "select", value: on, options: [["", "Keinem Gerät"], ...(on ? [[on, "…"]] : [])], wide: true }],
+    onMount: (dlg) => fillDepends(qs('[name="depends_on"]', dlg), ids),
+    submit: async (v) => {
+      const r = await POST("/api/devices/depends", { ids, depends_on: v.depends_on });
+      toast(`Bei ${plural(r.changed || 0, "Gerät", "Geräten")} geändert.`);
+      await done();
+    },
+  });
+}
 async function fillDepends(sel, without) {
   try {
     const list = ((await GET("/api/devices")).devices || []).filter((x) => !without.includes(x.id)).sort(byName);
@@ -3072,22 +3249,56 @@ function modeMenu(btn, { title, current, hint = "", onPick, options = RULE_MODES
   (items.find((b) => b.dataset.m === current) || items[0]).focus();
 }
 
-// ---------- search select (styled dropdown with a search field) ----------
-// searchSelect replaces a native <select> by a button in the field style and a popover with a
-// search field and a listbox. The <select> stays (hidden) as the value: a pick sets its value
-// and fires "change". Option text is the label, data-sub a second line (e.g. the metric key).
+// ---------- own dropdown menus ----------
+// No field opens the menu of the browser: enhanceFields gives every <select> a button in the field
+// style with a listbox (searchSelect) and every input with a <datalist> an own list of suggestions
+// (suggestInput). It runs on its own for everything that gets into the page (watchFields).
 let ssOpen = null;
 function closeSearchSelect(focus = true) {
   const s = ssOpen;
   if (!s) return;
   ssOpen = null;
   s.el.remove();
+  s.sizes.disconnect();
   document.removeEventListener("pointerdown", s.outside, true);
   window.removeEventListener("scroll", s.place, true);
-  window.removeEventListener("resize", s.close);
+  window.removeEventListener("resize", s.place);
   s.btn.setAttribute("aria-expanded", "false");
   if (focus && s.btn.isConnected) s.btn.focus();
 }
+// openPop shows el as the only open popover at the field btn, at least as wide as the field.
+function openPop(btn, el, minWidth) {
+  closeSearchSelect(false);
+  closeModeMenu(false);
+  (btn.closest("dialog[open]") || document.body).appendChild(el); // in a modal dialog, or it lies behind it
+  const place = () => {
+    if (!btn.isConnected) { closeSearchSelect(false); return; }
+    const r = btn.getBoundingClientRect(), vw = innerWidth, vh = innerHeight;
+    el.style.minWidth = Math.min(Math.max(r.width, minWidth), vw - 16) + "px";
+    el.style.maxWidth = Math.min(Math.max(r.width, 420), vw - 16) + "px";
+    const w = el.offsetWidth, h = el.offsetHeight;
+    el.style.left = Math.max(8, Math.min(r.left, vw - w - 8)) + "px";
+    el.style.top = (r.bottom + 4 + h > vh - 8 && r.top - 4 - h >= 8 ? r.top - 4 - h : Math.min(r.bottom + 4, Math.max(8, vh - h - 8))) + "px";
+  };
+  const outside = (e) => { if (!el.contains(e.target) && !btn.contains(e.target)) closeSearchSelect(false); };
+  // what loads behind the menu moves the field: a dialog grows and is centred again
+  const sizes = new ResizeObserver(place), box = btn.closest("dialog[open]");
+  ssOpen = { el, btn, place, outside, sizes };
+  btn.setAttribute("aria-expanded", "true");
+  document.addEventListener("pointerdown", outside, true);
+  window.addEventListener("scroll", place, true);
+  place();
+  for (const x of box ? [box, ...box.children] : [document.body]) if (x !== el) sizes.observe(x);
+  window.addEventListener("resize", place); // also the keyboard of a phone: the menu must stay open
+  return place;
+}
+// showOpt scrolls the list to the option; scrollIntoView would move the dialog behind it as well.
+function showOpt(list, opt) {
+  const l = list.getBoundingClientRect(), o = opt.getBoundingClientRect();
+  if (o.top < l.top) list.scrollTop -= l.top - o.top;
+  else if (o.bottom > l.bottom) list.scrollTop += o.bottom - l.bottom;
+}
+const optHTML = (o, i, lid, on, words) => `<div class="ss-opt" role="option" id="${lid}-${i}" aria-selected="${on}"${o.dis ? ' aria-disabled="true"' : ""} data-i="${i}"><span class="ss-v"><b>${markHit(o.l, words)}</b>${o.sub ? `<small>${markHit(o.sub, words)}</small>` : ""}</span>${on ? icon("check", "mm-on") : ""}</div>`;
 const foldText = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 // markHit wraps the parts of text that match one of the words in <mark> (escaped).
 function markHit(text, words) {
@@ -3099,90 +3310,116 @@ function markHit(text, words) {
   while (i < t.length) { let j = i; while (j < t.length && on[j] === on[i]) j++; out += on[i] ? `<mark>${esc(t.slice(i, j))}</mark>` : esc(t.slice(i, j)); i = j; }
   return out;
 }
-function searchSelect(sel, { title = "", placeholder = "Suchen …" } = {}) {
+const SS_SEARCH_FROM = 9; // shorter lists need no search field
+// searchSelect: the <select> stays (hidden) as the value, so forms read and set it as usual; a pick
+// fires "input" and "change" like the browser. Option text is the label, data-sub a second line
+// (e.g. the metric key). Called again for the same field it only takes the new title and placeholder.
+function searchSelect(sel, opts = {}) {
+  if (sel._ss) { Object.assign(sel._ss.cfg, opts); return sel._ss.btn; }
+  const cfg = { title: "", placeholder: "Suchen …", ...opts };
   const btn = document.createElement("button");
+  const hadFocus = document.activeElement === sel;
   btn.type = "button";
   btn.className = "ss-btn";
-  btn.id = sel.id;
+  if (sel.id) btn.id = sel.id; // the label belongs to the button now
   sel.removeAttribute("id");
   sel.hidden = true;
   sel.tabIndex = -1;
+  btn.setAttribute("role", "combobox");
   btn.setAttribute("aria-haspopup", "listbox");
   btn.setAttribute("aria-expanded", "false");
+  if (sel.getAttribute("aria-label")) btn.setAttribute("aria-label", sel.getAttribute("aria-label"));
   const show = () => {
     const o = sel.selectedOptions[0];
-    btn.innerHTML = o ? `<span class="ss-v"><b>${esc(o.textContent)}</b>${o.dataset.sub ? `<small>${esc(o.dataset.sub)}</small>` : ""}</span>` : `<span class="ss-v ss-ph">Auswählen …</span>`;
-    btn.toggleAttribute("aria-invalid", sel.getAttribute("aria-invalid") === "true");
+    btn.innerHTML = o ? `<span class="ss-v"><b>${esc(o.textContent.trim())}</b>${o.dataset.sub ? `<small>${esc(o.dataset.sub)}</small>` : ""}</span>` : `<span class="ss-v ss-ph">Auswählen …</span>`;
+    btn.disabled = sel.disabled;
+    if (sel.getAttribute("aria-invalid") === "true") btn.setAttribute("aria-invalid", "true");
+    else btn.removeAttribute("aria-invalid");
   };
+  // code that sets the value, fills in other options or focuses the field reaches the button too
+  const native = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value");
+  Object.defineProperty(sel, "value", { configurable: true, get() { return native.get.call(sel); }, set(v) { native.set.call(sel, v); show(); } });
+  sel.focus = (o) => btn.focus(o);
+  sel._ss = { cfg, btn };
   show();
-  new MutationObserver(show).observe(sel, { attributes: true, attributeFilter: ["aria-invalid"] });
+  new MutationObserver(show).observe(sel, { attributes: true, attributeFilter: ["aria-invalid", "disabled"], childList: true, subtree: true, characterData: true });
   sel.after(btn);
+  if (hadFocus) btn.focus();
   const open = (seed = "") => {
-    const again = ssOpen && ssOpen.btn === btn;
-    closeSearchSelect(false);
-    closeModeMenu(false);
-    if (again) return;
-    const opts = [...sel.options].map((o) => ({ v: o.value, l: o.textContent, sub: o.dataset.sub || "" }));
+    if (ssOpen && ssOpen.btn === btn) { closeSearchSelect(true); return; }
+    const all = [...sel.options].map((o) => ({ v: o.value, l: o.textContent, sub: o.dataset.sub || "", dis: o.disabled }));
+    const search = all.length >= SS_SEARCH_FROM;
+    const lab = btn.id ? qs(`label[for="${CSS.escape(btn.id)}"]`, btn.closest("form, dialog") || document) : null;
+    const name = cfg.title || btn.getAttribute("aria-label") || (lab ? lab.textContent.replace(/\*$/, "").trim() : "") || "Auswahl";
     const lid = "ss-" + rid();
     const el = document.createElement("div");
     el.className = "ss-pop";
-    el.innerHTML = `${title ? `<div class="mm-title" aria-hidden="true">${esc(title)}</div>` : ""}
-      <input type="search" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="${lid}" aria-label="${esc(title || "Suchen")}" placeholder="${esc(placeholder)}" autocomplete="off" spellcheck="false">
-      <div class="ss-list" role="listbox" id="${lid}"${title ? ` aria-label="${esc(title)}"` : ""}></div>`;
-    (btn.closest("dialog[open]") || document.body).appendChild(el); // in a modal dialog, or it lies behind it
+    el.innerHTML = `${cfg.title ? `<div class="mm-title" aria-hidden="true">${esc(cfg.title)}</div>` : ""}
+      ${search ? `<input type="search" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="${lid}" aria-label="${esc(name)} suchen" placeholder="${esc(cfg.placeholder)}" autocomplete="off" spellcheck="false">` : ""}
+      <div class="ss-list" role="listbox" id="${lid}" tabindex="-1" aria-label="${esc(name)}"></div>`;
     const inp = qs("input", el), list = qs(".ss-list", el);
-    let hits = [], act = -1;
+    let hits = [], act = -1, typed = "", typedAt = 0;
     const mark = (i, scroll = true) => {
       act = i;
       qsa(".ss-opt", list).forEach((b, k) => b.classList.toggle("on", k === i));
-      const cur = list.children[i];
-      if (cur && cur.id) { inp.setAttribute("aria-activedescendant", cur.id); if (scroll) cur.scrollIntoView({ block: "nearest" }); }
-      else inp.removeAttribute("aria-activedescendant");
+      const cur = i >= 0 ? list.children[i] : null;
+      for (const f of [inp, list]) if (f) { if (cur) f.setAttribute("aria-activedescendant", cur.id); else f.removeAttribute("aria-activedescendant"); }
+      if (cur && scroll) showOpt(list, cur);
+    };
+    // step looks from i in direction by for the next option that can be picked
+    const step = (i, by) => {
+      const n = hits.length;
+      for (let k = 0; k < n; k++, i += by) { const j = ((i % n) + n) % n; if (!hits[j].dis) return j; }
+      return -1;
     };
     const render = () => {
-      const words = foldText(inp.value).split(/\s+/).filter(Boolean);
-      hits = opts.filter((o) => { const f = foldText(o.l + " " + o.sub); return words.every((w) => f.includes(w)); });
-      list.innerHTML = hits.length ? hits.map((o, i) => `<div class="ss-opt" role="option" id="${lid}-${i}" aria-selected="${o.v === sel.value}" data-i="${i}"><span class="ss-v"><b>${markHit(o.l, words)}</b>${o.sub ? `<small>${markHit(o.sub, words)}</small>` : ""}</span>${o.v === sel.value ? icon("check", "mm-on") : ""}</div>`).join("")
-        : `<div class="ss-none">Keine Treffer</div>`;
+      const words = foldText(inp ? inp.value : "").split(/\s+/).filter(Boolean);
+      hits = all.filter((o) => { const f = foldText(o.l + " " + o.sub); return words.every((w) => f.includes(w)); });
+      list.innerHTML = hits.length ? hits.map((o, i) => optHTML(o, i, lid, o.v === sel.value, words)).join("") : `<div class="ss-none">${all.length ? "Keine Treffer" : "Keine Einträge"}</div>`;
       const cur = hits.findIndex((o) => o.v === sel.value);
-      mark(words.length || cur < 0 ? (hits.length ? 0 : -1) : cur);
+      mark(words.length || cur < 0 ? step(0, 1) : cur);
     };
     const pick = (i) => {
       const o = hits[i];
-      if (!o) return;
+      if (!o || o.dis) return;
       closeSearchSelect(true);
-      if (o.v !== sel.value) { sel.value = o.v; show(); sel.dispatchEvent(new Event("change", { bubbles: true })); }
+      if (o.v === sel.value) return;
+      sel.value = o.v;
+      for (const t of ["input", "change"]) sel.dispatchEvent(new Event(t, { bubbles: true }));
     };
-    const place = () => {
-      if (!btn.isConnected) { closeSearchSelect(false); return; }
-      const r = btn.getBoundingClientRect(), vw = innerWidth, vh = innerHeight;
-      el.style.width = Math.min(Math.max(r.width, 320), vw - 16) + "px";
-      const w = el.offsetWidth, h = el.offsetHeight;
-      el.style.left = Math.max(8, Math.min(r.left, vw - w - 8)) + "px";
-      el.style.top = (r.bottom + 4 + h > vh - 8 && r.top - 4 - h >= 8 ? r.top - 4 - h : Math.min(r.bottom + 4, Math.max(8, vh - h - 8))) + "px";
-    };
-    const outside = (e) => { if (!el.contains(e.target) && !btn.contains(e.target)) closeSearchSelect(false); };
-    ssOpen = { el, btn, place, outside, close: () => closeSearchSelect(false) };
-    btn.setAttribute("aria-expanded", "true");
-    inp.value = seed;
+    const place = openPop(btn, el, search ? 280 : 0);
+    if (inp) { inp.value = seed; inp.oninput = () => { render(); place(); }; }
     render();
     place();
-    document.addEventListener("pointerdown", outside, true);
-    window.addEventListener("scroll", place, true);
-    window.addEventListener("resize", ssOpen.close);
-    inp.oninput = () => { render(); place(); };
-    inp.onkeydown = (e) => {
-      const n = hits.length;
-      if (e.key === "ArrowDown" && n) { e.preventDefault(); mark((act + 1) % n); }
-      else if (e.key === "ArrowUp" && n) { e.preventDefault(); mark(act <= 0 ? n - 1 : act - 1); }
-      else if ((e.key === "PageDown" || e.key === "PageUp") && n) { e.preventDefault(); mark(Math.max(0, Math.min(n - 1, act + (e.key === "PageDown" ? 8 : -8)))); }
-      else if (e.key === "Enter") { e.preventDefault(); pick(act); }
-      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSearchSelect(true); }
-      else if (e.key === "Tab") closeSearchSelect(false);
+    mark(act); // scroll to the current value now that the list has its size
+    // letters jump to an option when there is no search field
+    const jump = (ch) => {
+      typed = Date.now() - typedAt < 700 ? typed + foldText(ch) : foldText(ch);
+      typedAt = Date.now();
+      const i = hits.findIndex((o) => !o.dis && foldText(o.l).trim().startsWith(typed));
+      if (i >= 0) mark(i);
     };
-    list.onpointermove = (e) => { const b = e.target.closest(".ss-opt"); if (b && +b.dataset.i !== act) mark(+b.dataset.i, false); };
+    el.onkeydown = (e) => {
+      const inList = e.target !== inp;
+      if (e.key === "ArrowDown") { e.preventDefault(); mark(step(act + 1, 1)); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); mark(step(act < 0 ? -1 : act - 1, -1)); }
+      else if (e.key === "Home" && inList) { e.preventDefault(); mark(step(0, 1)); }
+      else if (e.key === "End" && inList) { e.preventDefault(); mark(step(-1, -1)); }
+      else if (e.key === "PageDown" && hits.length) { e.preventDefault(); mark(step(Math.min(hits.length - 1, act + 8), -1)); }
+      else if (e.key === "PageUp" && hits.length) { e.preventDefault(); mark(step(Math.max(0, act - 8), 1)); }
+      else if (e.key === "Enter" || (e.key === " " && inList)) { e.preventDefault(); pick(act); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSearchSelect(true); }
+      else if (e.key === "Tab") closeSearchSelect(true); // back at the field, from there Tab goes on
+      else if (inList && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        if (inp) { inp.value += e.key; inp.focus(); render(); place(); } else jump(e.key);
+      }
+    };
+    list.onpointermove = (e) => { const b = e.target.closest(".ss-opt"); if (b && +b.dataset.i !== act && !hits[+b.dataset.i].dis) mark(+b.dataset.i, false); };
     list.onclick = (e) => { const b = e.target.closest(".ss-opt"); if (b) pick(+b.dataset.i); };
-    inp.focus();
+    // on a phone the keyboard opens only for those who tap the search field
+    (inp && (seed || !matchMedia("(pointer: coarse)").matches) ? inp : list).focus({ preventScroll: true });
+    if (!inp && seed) jump(seed);
   };
   btn.onclick = () => open();
   btn.onkeydown = (e) => {
@@ -3191,6 +3428,87 @@ function searchSelect(sel, { title = "", placeholder = "Suchen …" } = {}) {
   };
   return btn;
 }
+
+// suggestInput: free text with suggestions from the <datalist> the input names; any other text stays allowed.
+function suggestInput(inp) {
+  const src = inp.getAttribute("list");
+  inp.removeAttribute("list"); // or the browser shows its own menu
+  inp.classList.add("sg-inp");
+  inp.setAttribute("role", "combobox");
+  inp.setAttribute("aria-autocomplete", "list");
+  inp.setAttribute("aria-expanded", "false");
+  let hits = [], act = -1, el = null;
+  const isOpen = () => !!el && !!ssOpen && ssOpen.el === el;
+  const close = () => { if (isOpen()) closeSearchSelect(false); el = null; act = -1; inp.removeAttribute("aria-activedescendant"); };
+  const mark = (i, scroll = true) => {
+    act = i;
+    const opts = qsa(".ss-opt", el);
+    opts.forEach((b, k) => b.classList.toggle("on", k === i));
+    if (opts[i]) { inp.setAttribute("aria-activedescendant", opts[i].id); if (scroll) showOpt(opts[i].parentNode, opts[i]); }
+    else inp.removeAttribute("aria-activedescendant");
+  };
+  const pick = (i) => {
+    const o = hits[i];
+    if (!o) return;
+    close();
+    inp.value = o.v;
+    for (const t of ["input", "change"]) inp.dispatchEvent(new Event(t, { bubbles: true }));
+  };
+  const open = (every) => {
+    const dl = document.getElementById(src);
+    // the value is what gets written into the field; a text of its own is the second line
+    const all = dl ? [...dl.options].map((o) => ({ v: o.value, l: o.value, sub: o.textContent.trim() !== o.value ? o.textContent.trim() : "" })) : [];
+    const words = every ? [] : foldText(inp.value).split(/\s+/).filter(Boolean);
+    hits = all.filter((o) => { const f = foldText(o.l + " " + o.sub); return words.every((w) => f.includes(w)); });
+    if (!hits.length || (hits.length === 1 && hits[0].v === inp.value)) { close(); return; }
+    if (!isOpen()) {
+      el = document.createElement("div");
+      el.className = "ss-pop";
+      const lid = "ss-" + rid();
+      el.innerHTML = `<div class="ss-list" role="listbox" id="${lid}" aria-label="Vorschläge"></div>`;
+      el.onpointerdown = (e) => e.preventDefault(); // the field keeps the focus
+      el.onmousedown = (e) => e.preventDefault();
+      el.onclick = (e) => { const b = e.target.closest(".ss-opt"); if (b) pick(+b.dataset.i); };
+      el.onpointermove = (e) => { const b = e.target.closest(".ss-opt"); if (b && +b.dataset.i !== act) mark(+b.dataset.i, false); };
+      openPop(inp, el, 0);
+      inp.setAttribute("aria-controls", lid);
+    }
+    const list = qs(".ss-list", el);
+    list.innerHTML = hits.map((o, i) => optHTML(o, i, list.id, o.v === inp.value, words)).join("");
+    ssOpen.place();
+    mark(-1);
+  };
+  inp.addEventListener("input", (e) => { if (e.isTrusted) open(false); });
+  inp.addEventListener("click", () => { if (!isOpen()) open(true); });
+  inp.addEventListener("blur", close);
+  inp.addEventListener("keydown", (e) => {
+    const n = hits.length;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const down = e.key === "ArrowDown";
+      if (!isOpen()) { open(true); if (isOpen()) mark(down ? 0 : hits.length - 1); return; }
+      mark(down ? (act + 1) % n : act <= 0 ? n - 1 : act - 1);
+    } else if (!isOpen()) return;
+    else if (e.key === "Enter" && act >= 0) { e.preventDefault(); pick(act); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+  });
+}
+
+function enhanceFields(root = document) {
+  qsa("select", root).forEach((s) => { if (!s._ss) searchSelect(s); });
+  qsa("input[list]", root).forEach(suggestInput);
+}
+// watchFields runs once: every field added later gets its menu before the browser paints it, and a
+// menu whose field was redrawn away closes.
+function watchFields() {
+  enhanceFields();
+  new MutationObserver((list) => {
+    if (!list.some((m) => m.addedNodes.length || m.removedNodes.length)) return;
+    if (ssOpen && !ssOpen.btn.isConnected) closeSearchSelect(false);
+    enhanceFields();
+  }).observe(document.body, { childList: true, subtree: true });
+}
+watchFields();
 
 // bindRowLinks: table rows (and toner lines) with data-href open their check page on a click
 // anywhere outside the controls; the real link in the first cell serves keyboard and middle click.

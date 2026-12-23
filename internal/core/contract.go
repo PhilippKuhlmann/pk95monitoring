@@ -166,10 +166,12 @@ type Settings struct {
 	Central  CentralSettings    `json:"central"`
 	// Heartbeat calls an outside service, which notices when the monitoring itself is down.
 	Heartbeat HeartbeatSettings `json:"heartbeat"`
-	Report    ReportSettings    `json:"report"`
-	Agent     AgentSettings     `json:"agent"`
-	Updates   UpdateSettings    `json:"updates"`
-	Sessions  SessionSettings   `json:"sessions"`
+	// Location says where the monitoring runs, for the network map.
+	Location LocationSettings `json:"location"`
+	Report   ReportSettings   `json:"report"`
+	Agent    AgentSettings    `json:"agent"`
+	Updates  UpdateSettings   `json:"updates"`
+	Sessions SessionSettings  `json:"sessions"`
 
 	fromCentral []model.Threshold // set by Core.Settings, never saved with the settings
 }
