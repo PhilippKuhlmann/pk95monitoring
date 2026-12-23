@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"pk95monitoring/internal/collect/httpx"
 	"pk95monitoring/internal/netguard"
 )
 
@@ -336,15 +337,9 @@ func messageID(s Settings, m Message, to []string) string {
 }
 
 // hookRedirect follows a redirect only when the message arrives there and the token stays with its
-// server: 307 and 308 keep the POST (many proxies send them from http to https), after 301 to 303
-// the client would send a GET without the message and take the 200 for it as delivered.
+// server; otherwise the answer itself is judged.
 func hookRedirect(req *http.Request, via []*http.Request) error {
-	from, to := via[len(via)-1].URL, req.URL
-	code := req.Response.StatusCode
-	keeps := code == http.StatusTemporaryRedirect || code == http.StatusPermanentRedirect
-	same := to.Scheme == from.Scheme && strings.EqualFold(to.Host, from.Host)
-	upgrade := from.Scheme == "http" && to.Scheme == "https" && strings.EqualFold(to.Hostname(), from.Hostname())
-	if keeps && (same || upgrade) && len(via) <= 3 {
+	if httpx.KeepsPost(req, via) {
 		return nil
 	}
 	return http.ErrUseLastResponse
@@ -408,8 +403,7 @@ func sendHook(ctx context.Context, s Settings, m Message) error {
 	}
 	defer resp.Body.Close()
 	if to, err := resp.Location(); err == nil && resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		// only scheme and host: the path may be a secret
-		return fmt.Errorf("die Adresse leitet weiter auf %s://%s (HTTP %d) – bitte die endgültige Adresse eintragen", to.Scheme, to.Host, resp.StatusCode)
+		return &httpx.RedirectError{Target: to.Scheme + "://" + to.Host, Code: resp.StatusCode}
 	}
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 300))

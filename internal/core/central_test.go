@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	"pk95monitoring/internal/fake/fakeredirect"
 	"pk95monitoring/internal/model"
 )
 
@@ -307,4 +308,26 @@ func TestLimitsOf(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
+}
+
+// Token, summary and details go only to the configured Zentrale, and only that one answers.
+func TestCentralRedirect(t *testing.T) {
+	keep := centralClient
+	t.Cleanup(func() { centralClient = keep })
+	fakeredirect.Run(t, `{"details":true}`, func(from string, tr *http.Transport) error {
+		c := *keep
+		c.Transport = tr
+		centralClient = &c
+		e := newEnv(t, Options{})
+		cs := CentralSettings{Enabled: true, URL: from + "/api/v1/push", Token: "push-token", Interval: 5, Details: true}
+		err := e.c.postSummary(context.Background(), cs)
+		if asks, _ := e.c.centralAsks.Load().(string); (asks == cs.URL) != (err == nil) {
+			t.Errorf("answer used: %q, %v", asks, err)
+		}
+		return err
+	}, func(t *testing.T, r fakeredirect.Request) {
+		if r.Auth != "Bearer push-token" || !strings.Contains(r.Body, `"generated"`) && !strings.Contains(r.Body, `"instance"`) {
+			t.Errorf("%+v", r)
+		}
+	})
 }

@@ -16,13 +16,15 @@ import (
 	"strings"
 	"time"
 
+	"pk95monitoring/internal/collect/httpx"
 	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/netguard"
 	"pk95monitoring/internal/store"
 )
 
-// centralClient sends the summary; its timeout bounds every push.
-var centralClient = &http.Client{Timeout: 20 * time.Second, Transport: netguard.Transport()}
+// centralClient sends the summary; its timeout bounds every push. Token, summary and details stay on
+// the configured server, and only its answer is used.
+var centralClient = &http.Client{Timeout: 20 * time.Second, Transport: netguard.Transport(), CheckRedirect: httpx.PostOnly}
 
 // pushCentral posts the summary to the central instance when enabled. The first failure
 // becomes a warning event, the first success after failures an info event.
@@ -138,6 +140,10 @@ func (c *Core) sendSummary(ctx context.Context, cs CentralSettings, sum model.Su
 	req.Header.Set("User-Agent", "PK95-Monitoring/"+c.Opt.Version)
 	res, err := centralClient.Do(req)
 	if err != nil {
+		var re *httpx.RedirectError
+		if errors.As(err, &re) {
+			return 0, nil, re
+		}
 		return 0, nil, fmt.Errorf("Zentrale nicht erreichbar: %w", withoutURL(err))
 	}
 	defer res.Body.Close()
