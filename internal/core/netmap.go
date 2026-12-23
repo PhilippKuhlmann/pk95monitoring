@@ -29,6 +29,7 @@ type LocationSettings struct {
 const (
 	PlaceInternet = "internet" // in the internet itself, e.g. a website or a cloud service
 	PlaceRouter   = "router"   // directly at the internet: router or firewall
+	PlaceLine     = "line"     // the internet itself: it only checks whether the connection there works
 	PlaceNetwork  = "network"  // within the network, also when it looks like one of the others
 )
 
@@ -148,6 +149,7 @@ type MapNode struct {
 type NetworkMap struct {
 	Location  LocationSettings `json:"location"`   // Device is "" when it does not exist
 	GuestName string           `json:"guest_name"` // name of Location.Guest
+	Internet  *MapNode         `json:"internet"`   // the device that checks the internet connection, drawn as the internet itself
 	Nodes     []MapNode        `json:"nodes"`      // each one after its Up
 	Unplaced  []MapNode        `json:"unplaced"`   // devices without any dependency
 	Ordered   bool             `json:"ordered"`    // users changed the order or a side
@@ -201,7 +203,23 @@ func (c *Core) NetworkMap() NetworkMap {
 		return id
 	}
 
-	behind := map[string][]string{} // the lines, from the internet on
+	places := map[string]string{}
+	for _, id := range order {
+		places[id] = c.mapPlace(c.devices[id], kids[id], byID[id].Place)
+	}
+	// One device is the internet itself, the chosen one first; others like it are in the internet.
+	line := ""
+	for _, id := range order {
+		if places[id] != PlaceLine {
+			continue
+		}
+		places[id] = PlaceInternet
+		if n := byID[id]; line == "" || n.Place == PlaceLine && byID[line].Place != PlaceLine || n.Place == byID[line].Place && n.Enabled && !byID[line].Enabled {
+			line = id
+		}
+	}
+
+	behind, ups := map[string][]string{}, map[string]string{} // the lines, from the internet on
 	for _, id := range order {
 		n := byID[id]
 		n.DependsOn = mainOf(c.devices[id].DependsOn)
@@ -213,28 +231,40 @@ func (c *Core) NetworkMap() NetworkMap {
 		if n.DependsOn == id {
 			n.DependsOn = ""
 		}
-		if n.DependsOn != "" {
+		if n.DependsOn != "" && n.DependsOn != line && id != line {
+			ups[id] = n.DependsOn
 			behind[n.DependsOn] = append(behind[n.DependsOn], id)
 		}
 		byID[id] = n
+	}
+	// with something of the network behind it, a device is on the way there and not in the internet
+	for again := true; again; {
+		again = false
+		for _, id := range order {
+			if places[id] == PlaceInternet && slices.ContainsFunc(behind[id], func(x string) bool { return places[x] != PlaceInternet }) {
+				places[id], again = "", true
+			}
+		}
 	}
 	var tops []string
 	routers := false
 	for _, id := range order {
 		n := byID[id]
-		place := c.mapPlace(c.devices[id], kids[id], n.Place)
-		// with something behind it, it is on the way there
-		if n.Internet = place == PlaceInternet && len(behind[id]) == 0; n.Internet && n.DependsOn != "" {
-			up := n.DependsOn
-			behind[up] = slices.DeleteFunc(behind[up], func(x string) bool { return x == id })
+		if n.Internet = places[id] == PlaceInternet; n.Internet && ups[id] != "" {
+			behind[ups[id]] = slices.DeleteFunc(behind[ups[id]], func(x string) bool { return x == id })
+			delete(ups, id)
 		}
-		n.Router = place == PlaceRouter
-		routers = routers || n.Router && n.DependsOn == ""
+		n.Router = places[id] == PlaceRouter
+		routers = routers || n.Router && ups[id] == ""
 		byID[id] = n
 	}
 	for _, id := range order {
-		if n := byID[id]; n.Internet || n.DependsOn == "" && (n.Router || len(behind[id]) > 0) {
-			n.Loose = routers && !n.Internet && !n.Router
+		if id == line {
+			continue
+		}
+		direct := line != "" && byID[id].DependsOn == line
+		if n := byID[id]; n.Internet || ups[id] == "" && (n.Router || direct || len(behind[id]) > 0) {
+			n.Loose = routers && !n.Internet && !n.Router && !direct
 			byID[id] = n
 			tops = append(tops, id)
 		}
@@ -285,8 +315,11 @@ func (c *Core) NetworkMap() NetworkMap {
 		}
 	}
 	walk(sorted(tops))
+	if n, ok := byID[line]; ok {
+		out.Internet, placed[line] = &n, true
+	}
 	for _, id := range order { // a loop has no top
-		if byID[id].DependsOn != "" {
+		if ups[id] != "" {
 			walk([]string{id})
 		}
 	}
@@ -306,6 +339,9 @@ func (c *Core) mapPlace(d model.Device, kids []model.Device, set string) string 
 		return set
 	}
 	if inInternet(d) {
+		if d.Type == model.TypeNet && !slices.ContainsFunc(netTargets(d), func(h string) bool { return !slices.Contains(lineHosts, h) }) {
+			return PlaceLine
+		}
 		return PlaceInternet
 	}
 	for _, x := range append([]model.Device{d}, kids...) {
@@ -334,6 +370,18 @@ func inInternet(d model.Device) bool {
 	if d.Type != model.TypeNet {
 		return false
 	}
+	hosts := netTargets(d)
+	return len(hosts) > 0 && !slices.ContainsFunc(hosts, func(h string) bool { return !publicHost(h) })
+}
+
+// lineHosts are what is asked only to see whether the internet can be reached: public DNS servers
+// and the test pages of the operating systems.
+var lineHosts = []string{inetPing1, "1.0.0.1", "one.one.one.one", inetPing2, "8.8.4.4", "dns.google", "9.9.9.9", "149.112.112.112", "dns.quad9.net",
+	"2606:4700:4700::1111", "2606:4700:4700::1001", "2001:4860:4860::8888", "2001:4860:4860::8844", "2620:fe::fe",
+	targetHost(inetTest), "connectivitycheck.gstatic.com", "captive.apple.com", "detectportal.firefox.com"}
+
+// netTargets returns the hosts that the network checks of a device reach.
+func netTargets(d model.Device) []string {
 	hosts := []string{}
 	if d.Host != "" {
 		hosts = append(hosts, d.Host)
@@ -343,7 +391,7 @@ func inInternet(d model.Device) bool {
 			hosts = append(hosts, targetHost(ch.Target))
 		}
 	}
-	return len(hosts) > 0 && !slices.ContainsFunc(hosts, func(h string) bool { return !publicHost(h) })
+	return hosts
 }
 
 // targetHost returns the host of a URL, host:port or host.
@@ -389,7 +437,7 @@ type MapChange struct {
 // ChangeMap saves a change of the map; errs has a message for an invalid one.
 func (c *Core) ChangeMap(ch MapChange) (errs map[string]string, err error) {
 	for _, p := range ch.Places {
-		if p != "" && p != PlaceInternet && p != PlaceRouter && p != PlaceNetwork {
+		if p != "" && p != PlaceInternet && p != PlaceRouter && p != PlaceLine && p != PlaceNetwork {
 			return map[string]string{"place": "Diesen Platz gibt es nicht."}, nil
 		}
 	}

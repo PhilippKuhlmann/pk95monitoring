@@ -173,6 +173,52 @@ func TestNetworkMapPlaces(t *testing.T) {
 	}
 }
 
+// The device that only checks the connection is the internet itself. What depends on it hangs
+// directly at the internet, or is in it.
+func TestNetworkMapInternet(t *testing.T) {
+	e := newEnv(t, Options{})
+	pings := func(targets ...string) func(*model.Device) {
+		return func(d *model.Device) {
+			d.Type, d.SNMP, d.Host = model.TypeNet, nil, ""
+			for _, x := range targets {
+				d.Checks = append(d.Checks, model.NetCheck{ID: "c" + x, Type: model.NetPing, Name: x, Target: x})
+			}
+			d.Checks = append(d.Checks, model.NetCheck{ID: "dns", Type: model.NetDNS, Name: "DNS", Target: "www.microsoft.com"})
+		}
+	}
+	show := func() string {
+		m := e.c.NetworkMap()
+		s := "-"
+		if m.Internet != nil {
+			s = m.Internet.ID
+		}
+		return s + ": " + tree(m) + " / " + unplaced(m)
+	}
+	check := func(what, want string) {
+		t.Helper()
+		if got := show(); got != want {
+			t.Errorf("%s:\n got %q\nwant %q", what, got, want)
+		}
+	}
+	e.dev(t, "fw", "", sophos)
+	e.dev(t, "inet", "fw", pings("1.1.1.1", "8.8.8.8"))
+	e.dev(t, "sw", "fw", nil)
+	e.dev(t, "vps", "inet", pings("203.0.113.7")) // behind it, but not in the network
+	check("found", "inet: fw<! vps<^ sw<fw / ")
+
+	e.dev(t, "ap", "inet", nil) // not a router, but users said what is before it
+	check("directly at it", "inet: fw<! ap< vps<^ sw<fw / ")
+
+	e.dev(t, "line2", "", pings("9.9.9.9"))
+	check("only one", "inet: fw<! ap< line2<^ vps<^ sw<fw / ")
+	e.change(t, MapChange{Places: map[string]string{"vps": PlaceLine}})
+	if got := show(); !strings.HasPrefix(got, "vps: ") || !strings.Contains(got, " line2<^") {
+		t.Errorf("the chosen one goes first: %q", got)
+	}
+	e.change(t, MapChange{Places: map[string]string{"vps": "", "inet": PlaceInternet, "line2": PlaceNetwork}})
+	check("a device again, with something behind it", "-: fw<! vps<^ inet<fw sw<fw ap<inet / line2")
+}
+
 func TestNetworkMapOrder(t *testing.T) {
 	e := newEnv(t, Options{})
 	for _, id := range []string{"a", "b", "c", "d"} {

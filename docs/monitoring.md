@@ -259,7 +259,7 @@ manipulierter Agent) die Benachrichtigungswege nicht fluten.
 
 Fällt ein Switch aus, sind alle Geräte dahinter nicht erreichbar. Damit dann nur eine Nachricht kommt, trägst du bei
 diesen Geräten unter **Bearbeiten → Hängt ab von** den Switch, die Firewall oder den Host ein. Für viele Geräte auf einmal:
-in der Geräteliste auswählen und **Abhängigkeit setzen**. Auch Ketten gehen, z. B. Kamera → Switch → Firewall.
+in der Geräteliste auswählen und **Abhängigkeit setzen**. Oder du ziehst sie auf der [Netzwerkkarte](#netzwerkkarte) mit „Verbinden“. Auch Ketten gehen, z. B. Kamera → Switch → Firewall.
 
 - **Nur die Ursache meldet sich,** mit einer Liste der Geräte dahinter. Diese zeigen „Nicht erreichbar wegen „Switch
   Keller““. Ihre Alarme siehst du trotzdem, es geht nur keine Nachricht hinaus.
@@ -281,17 +281,26 @@ eine Webseite), dann das Internet, dann der Router oder die Firewall und dahinte
 
 1. **Router:** Firewalls (Sophos, Securepoint, OPNsense) und UniFi-Gateways erkennt die Karte selbst. Bei einem anderen Router,
    z. B. einer FRITZ!Box, wählst du ihn über den Hinweis oben aus.
-2. **Noch ohne Platz:** Unten stehen Geräte ohne Abhängigkeit. Auswählen, **zuordnen** und das Gerät davor angeben. Heißt ein
+2. **Verbinden:** Damit legst du direkt auf der Karte fest, was hinter was hängt. Klicke oben auf „Verbinden“ und ziehe mit der
+   Maus eine Linie von einem Gerät zu dem Gerät davor, z. B. vom Server zum Switch. Oder klicke beide nacheinander an, das geht auch am Handy
+   und bei Geräten ohne Platz. Den Router ziehst du auf das Internet. Alles hinter einem Gerät wandert mit. Mit „Fertig“
+   öffnet ein Klick wieder das Gerät. Das ändert dieselbe Abhängigkeit wie „Hängt ab von“ beim Bearbeiten, also auch,
+   welches Gerät sich bei einem Ausfall meldet. Einen Kreis lehnt die Karte ab: Sind zwei Geräte vertauscht, ziehe zuerst das
+   obere auf das Internet oder das Gerät, hinter das es gehört, danach das andere dahinter.
+3. **Internet:** Ein Gerät, das nur die Verbindung prüft (Ping zu 1.1.1.1 oder 8.8.8.8, die Testseite von Microsoft, wie es die Vorlage
+   „Internet“ der Statusseite anlegt), ist kein eigenes Kästchen: Es ist das Internet auf der Karte. Das zeigt dann den Zustand,
+   ein Klick öffnet die Prüfungen. Andere Prüfungen machst du über das Ketten-Symbol dazu: Platz „Das Internet selbst“.
+4. **Noch ohne Platz:** Unten stehen Geräte ohne Abhängigkeit. Auswählen, **zuordnen** und das Gerät davor angeben. Heißt ein
    Gerät wie eine VM, schlägt die Karte den Host dazu vor.
-3. **Reihenfolge:** Ziehe ein Gerät mit der Maus an eine andere Stelle, am Handy am Verschieben-Symbol. Die Verbindungen bleiben,
+5. **Reihenfolge:** Ziehe ein Gerät mit der Maus an eine andere Stelle, am Handy am Verschieben-Symbol. Die Verbindungen bleiben,
    und alles dahinter wandert mit. Verschieben geht unter Geräten, die am selben Gerät hängen.
-4. **Rechts daneben oder darunter:** Ziehst du die VMs oder ein Gerät neben das Gerät, an dem sie hängen, steht alles dahinter
+6. **Rechts daneben oder darunter:** Ziehst du die VMs oder ein Gerät neben das Gerät, an dem sie hängen, steht alles dahinter
    rechts davon, zum Beispiel die VMs und der Backup-Server neben ihrem Hyper-V-Host. Ziehst du es darunter, steht es wieder dort. Dasselbe macht der
    Pfeil an jedem Gerät, hinter dem etwas hängt. So lässt sich jeder Server einzeln einstellen. Alle auf einmal stellt der Schalter **VMs** über der Karte um.
    Reihenfolge und Seite gelten für alle Benutzer, „Anordnung zurücksetzen“ nimmt beides zurück.
-5. **Ändern:** Das Ketten-Symbol an einem Gerät ändert seine Abhängigkeit und seinen **Platz auf der Karte**, falls es zum
+7. **Ändern:** Das Ketten-Symbol an einem Gerät ändert seine Abhängigkeit und seinen **Platz auf der Karte**, falls es zum
    Beispiel nicht von selbst beim Internet steht. Dort wählst du auch sein [Symbol](#symbole-der-geräte).
-6. **VMs mit eigenem Gerät:** Überwachst du eine VM auch selbst, zum Beispiel mit dem Agent, steht sie trotzdem nur einmal auf
+8. **VMs mit eigenem Gerät:** Überwachst du eine VM auch selbst, zum Beispiel mit dem Agent, steht sie trotzdem nur einmal auf
    der Karte: im Kasten ihres Servers bei den anderen VMs, mit dem Symbol des Geräts. Ein Klick öffnet das Gerät. Erkannt wird
    sie am Namen, auch wenn ihr Check am Server ausgeblendet ist. Heißt das Gerät anders als die VM, wählst du die VM über das
    Ketten-Symbol aus. Hängt hinter der VM noch etwas, bleibt sie ein eigenes Kästchen.
@@ -301,10 +310,10 @@ eine Webseite), dann das Internet, dann der Router oder die Firewall und dahinte
    verweist. Zeigst du mit der Maus auf einen der beiden, leuchten beide auf. Trage dafür beim Server die Firewall oder den
    Switch dahinter als Abhängigkeit ein, nicht umgekehrt. Hängt die Firewall von ihrem Server ab und nichts hinter ihr,
    steht sie nur bei den VMs.
-7. **Proxmox-Cluster:** Bei mehreren Knoten hat der Kasten je Knoten eine Spalte mit dessen Zustand und den VMs, die gerade
+9. **Proxmox-Cluster:** Bei mehreren Knoten hat der Kasten je Knoten eine Spalte mit dessen Zustand und den VMs, die gerade
    dort laufen. Zieht eine VM um, steht sie nach der nächsten Abfrage beim neuen Knoten; ihr Verlauf und ihre Alarme bleiben.
    Ein Klick auf den Knoten öffnet seinen Check. Trage ein Cluster nur einmal als Gerät ein, sonst stehen alle VMs mehrfach da.
-8. **Standort des Monitorings:** Wähle das Gerät, auf dem es läuft, und dort die VM oder den Container. Die Karte markiert es.
+10. **Standort des Monitorings:** Wähle das Gerät, auf dem es läuft, und dort die VM oder den Container. Die Karte markiert es.
 
 **Ansicht:** Oben stellst du ein, wie die Karte aussieht.
 

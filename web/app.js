@@ -1628,7 +1628,7 @@ const NM_PAGE = { down: { w: 212, cap: 1, hang: -1, top: 1, rows: 8 }, right: { 
 const NM_GUESTS_KEY = "pk95mon-map-guests", NM_VIEW_KEY = "pk95mon-map-view"; // the first one is of versions before the second
 const NM_FLOWS = [["down", "Von oben nach unten"], ["right", "Von links nach rechts"]], NM_PLACES = [["below", "Darunter"], ["right", "Rechts daneben"]], NM_AS_MAP = [["map", "Wie auf der Netzwerkkarte"], ...NM_PLACES, ["closed", "Eingeklappt (nur die Anzahl)"]];
 
-// netMapTree returns the internet as {root, kids, top, view}, devices as {n: node, kids, up, p}, p =
+// netMapTree returns the internet as {root, kids, top, view, line = the device that checks it}, devices as {n: node, kids, up, p}, p =
 // the group of its VMs {p: device, guests, open}. top = the devices in the internet itself; k names a
 // node on the page. side = where everything behind a device stands, "right", "below" or "" = the way
 // the map runs. view = {flow, guests, open(device id)}, guests = side of all devices with VMs instead
@@ -1637,7 +1637,7 @@ const NM_FLOWS = [["down", "Von oben nach unten"], ["right", "Von links nach rec
 // ref = icon that refers to it: an arrow to a device the host is behind, else a link. The open group of
 // a cluster has its nodes, p.hosts = {host, guests}. root.hosts = ids of the devices with VMs.
 function netMapTree(data, view) {
-  const root = { root: true, k: "", kids: [], top: [], view, hosts: [] }, by = new Map([["", root]]), own = new Map();
+  const root = { root: true, k: "", kids: [], top: [], view, line: data.internet, hosts: [] }, by = new Map([["", root]]), own = new Map();
   for (const n of data.nodes) {
     const t = { n, k: "n:" + n.id, kids: [], up: by.get(n.up), side: n.internet ? "" : n.side || "" };
     by.set(n.id, t);
@@ -1894,20 +1894,27 @@ function netMapGuest(g, plain) {
   const body = `<span class="nm-ic" aria-hidden="true"></span><span class="nm-t">${esc(g.name)}</span>${g.monitor ? nmMonitor : ""}<span class="sr-only"> (${esc(word)})</span>`;
   if (!n) return `<a class="${cls}" href="${checkPath(g.device_id, g.key)}" data-go draggable="false" title="${esc(g.name)}: ${esc(word)}">${body}</a>`;
   const tip = [g.name, g.ref && "steht an eigener Stelle auf der Karte", `${n.name}: ${netMapWord({ ...n, state: !n.enabled ? "disabled" : n.maintenance ? "maintenance" : n.state })}`, n.message, g.was && `VM: ${word}`].filter(Boolean).join(" · ");
-  return `<div class="${cls}${g.ref ? " nm-ref" : ""}"${g.ref ? ` data-nm-same="${esc(n.id)}"` : ""}><a class="nm-l" href="/devices/${enc(n.id)}" data-go draggable="false" title="${esc(tip)}">${body}<span class="nm-own">${icon(g.ref || devIcon({ icon: n.icon_set || n.icon_auto, type: n.type }))}</span></a>${plain || g.ref ? "" : `<span class="nm-btns">${netMapBtn(n, "data-nm-dep", "link", "Platz und Symbol ändern")}</span>`}</div>`;
+  return `<div class="${cls}${g.ref ? " nm-ref" : ""}"${g.ref ? ` data-nm-same="${esc(n.id)}"` : ""} data-nm-id="${esc(n.id)}"><a class="nm-l" href="/devices/${enc(n.id)}" data-go draggable="false" title="${esc(tip)}">${body}<span class="nm-own">${icon(g.ref || devIcon({ icon: n.icon_set || n.icon_auto, type: n.type }))}</span></a>${plain || g.ref ? "" : `<span class="nm-btns">${netMapBtn(n, "data-nm-dep", "link", NM_EDIT)}</span>`}</div>`;
 }
+const NM_EDIT = "Abhängigkeit, Platz und Symbol ändern";
 const netMapBtn = (n, attr, ic, l) => `<button class="ib sm-ib need-admin" type="button" ${attr}="${esc(n.id)}" title="${l}" aria-label="${esc(n.name)}: ${l}">${icon(ic)}</button>`;
 // netMapAt names the host of a device that is a VM, in a cluster with the node it is on now.
 const netMapAt = (n) => (n.guest_check && n.guest_check.node ? `${n.guest_check.node} (${n.guest_at.name})` : n.guest_at.name);
 function netMapNode(t, plain) {
-  if (t.root) return `<div class="nm-node nm-root"><span class="nm-l">${icon("globe")}<span class="nm-t"><b>Internet</b></span></span></div>`;
+  if (t.root && t.line) { // the device that checks the connection is the internet itself
+    const n = t.line, st = !n.enabled ? "disabled" : n.maintenance ? "maintenance" : n.state, word = netMapWord(st === n.state ? n : { state: st });
+    const sub = st === "crit" || st === "warn" || (st === n.state && n.was) ? n.message || word : st === "ok" ? "Verbindung steht" : word;
+    return `<div class="nm-node nm-root nm-line nm-${esc(st)}" data-nm-id=""><a class="nm-l" href="/devices/${enc(n.id)}" data-go draggable="false" title="${esc([n.name, word, n.message].filter(Boolean).join(" · "))}"><span class="nm-ic">${icon("globe")}</span><span class="nm-t"><b>Internet</b><small>${esc(sub)}</small></span><span class="sr-only"> (${esc(word)})</span></a>
+      ${plain ? "" : `<span class="nm-btns">${netMapBtn(n, "data-nm-dep", "link", NM_EDIT)}</span>`}</div>`;
+  }
+  if (t.root) return `<div class="nm-node nm-root" data-nm-id=""><span class="nm-l">${icon("globe")}<span class="nm-t"><b>Internet</b></span></span></div>`;
   if (t.p && !t.n) return netMapGroup(t, plain);
   const n = t.n, st = !n.enabled ? "disabled" : n.maintenance ? "maintenance" : n.state;
   const word = netMapWord(st === n.state ? n : { state: st });
   const sub = st === "crit" || st === "warn" || (st === n.state && n.was) ? n.message || word : n.guest_ref ? `läuft auf ${netMapAt(n)}` : [n.guest, n.router ? "Router" : TYPE_LABELS[n.type] || n.type].filter(Boolean).join(" · ");
   const btn = (attr, ic, l) => netMapBtn(n, attr, ic, l);
-  return `<div class="nm-node nm-${esc(st)}${n.monitor ? " nm-here" : ""}"${n.guest_ref ? ` data-nm-same="${esc(n.id)}"` : ""}><a class="nm-l" href="/devices/${enc(n.id)}" data-go draggable="false" title="${esc([n.name, word, n.guest && n.guest_at ? `${n.guest} auf ${netMapAt(n)}` : n.guest, n.message].filter(Boolean).join(" · "))}"><span class="nm-ic">${icon(devIcon({ icon: n.icon_set || n.icon_auto, type: n.type }))}</span><span class="nm-t"><b>${esc(n.name)}</b><small>${esc(sub)}</small></span>${n.monitor ? nmMonitor : ""}<span class="sr-only"> (${esc(word)})</span></a>
-    ${plain ? "" : `<span class="nm-btns">${t.up && netMapPeers(t).length > 1 ? btn("data-nm-move", "move", "Verschieben: ziehen oder Pfeiltasten") : ""}${t.to && !n.internet && (t.p || t.kids.length) ? btn("data-nm-side", t.to === "right" ? "arrow-down" : "arrow-right", t.to === "right" ? "Alles dahinter darunter anzeigen" : "Alles dahinter rechts daneben anzeigen") : ""}${btn("data-nm-dep", "link", "Platz und Symbol ändern")}</span>`}</div>`;
+  return `<div class="nm-node nm-${esc(st)}${n.monitor ? " nm-here" : ""}"${n.guest_ref ? ` data-nm-same="${esc(n.id)}"` : ""} data-nm-id="${esc(n.id)}"><a class="nm-l" href="/devices/${enc(n.id)}" data-go draggable="false" title="${esc([n.name, word, n.guest && n.guest_at ? `${n.guest} auf ${netMapAt(n)}` : n.guest, n.message].filter(Boolean).join(" · "))}"><span class="nm-ic">${icon(devIcon({ icon: n.icon_set || n.icon_auto, type: n.type }))}</span><span class="nm-t"><b>${esc(n.name)}</b><small>${esc(sub)}</small></span>${n.monitor ? nmMonitor : ""}<span class="sr-only"> (${esc(word)})</span></a>
+    ${plain ? "" : `<span class="nm-btns">${t.up && netMapPeers(t).length > 1 ? btn("data-nm-move", "move", "Verschieben: ziehen oder Pfeiltasten") : ""}${t.to && !n.internet && (t.p || t.kids.length) ? btn("data-nm-side", t.to === "right" ? "arrow-down" : "arrow-right", t.to === "right" ? "Alles dahinter darunter anzeigen" : "Alles dahinter rechts daneben anzeigen") : ""}${btn("data-nm-dep", "link", NM_EDIT)}</span>`}</div>`;
 }
 const nmZoomed = (L, z) => `width:${Math.ceil(L.w * z)}px;height:${Math.ceil(L.h * z)}px`;
 const nmAt = (t) => `left:${Math.round(t.x)}px;top:${Math.round(t.y)}px;width:${Math.round(t.w)}px;height:${t.h}px`;
@@ -1917,7 +1924,7 @@ const netMapCanvas = (L, plain) => `<div class="nm-canvas" style="width:${Math.c
 function netMapHTML(root, L, plain, zoom) {
   if (!L) {
     const li = (t) => `<li data-k="${esc(t.k)}"${t.n && t.n.loose ? ' class="loose"' : ""}>${netMapNode(t, plain)}${t.kids && (t.kids.length || t.p) ? `<ul>${t.kids.map(li).join("")}${t.p ? li(t.p) : ""}</ul>` : ""}</li>`;
-    return `<ul class="nm-list"><li>${netMapNode(root)}<ul>${root.top.map(li).join("")}${root.kids.map(li).join("")}</ul></li></ul>`;
+    return `<ul class="nm-list"><li>${netMapNode(root, plain)}<ul>${root.top.map(li).join("")}${root.kids.map(li).join("")}</ul></li></ul>`;
   }
   return `<div class="nm-scroll" tabindex="0" role="group" aria-label="Netzwerkkarte"><div class="nm-zoomed" style="${nmZoomed(L, zoom)}"><div style="transform:scale(${zoom});transform-origin:0 0">${netMapCanvas(L, plain)}</div></div></div>`;
 }
@@ -2023,6 +2030,82 @@ function netMapDrag(box, root, L, zoom, token, save) {
   part.addEventListener("dragstart", (e) => e.preventDefault());
   return () => busy;
 }
+// netMapWire sets on the map what a device hangs behind: the two are clicked one after the other, or
+// a line is drawn with the mouse from the device to the one before it. While it is on, a click on a
+// device does not open it. connect(id, to) saves, to = "" is the internet; changed() shows how far it is.
+function netMapWire(box, connect, changed) {
+  let on = false, from = "", busy = false, skip = false;
+  const hit = (x) => { const n = x && x.closest && x.closest("[data-nm-id]"); return n && box.contains(n) ? n : null; };
+  const node = (id) => qs(`[data-nm-id="${CSS.escape(id)}"]`, box);
+  const mark = (to) => qsa("[data-nm-id]", box).forEach((x) => {
+    const id = x.dataset.nmId;
+    x.classList.toggle("nm-from", on && !!from && id === from);
+    x.classList.toggle("nm-to", on && !!to && id === to.dataset.nmId && id !== from);
+  });
+  const set = (id) => { from = id; mark(); changed(); };
+  const toggle = (v) => { on = v; box.classList.toggle("nm-wiring", v); set(""); };
+  const finish = (id, to) => { set(""); connect(id, to); };
+  box.addEventListener("click", (e) => {
+    const x = on && hit(e.target);
+    if (!x) return;
+    e.preventDefault(); e.stopPropagation();
+    const id = x.dataset.nmId;
+    if (skip) return; // it belongs to letting go of a line
+    if (!from) { if (id) set(id); } else if (id === from) set(""); else finish(from, id);
+  }, true);
+  box.addEventListener("pointerdown", (e) => {
+    const x = on && hit(e.target);
+    if (!x) return;
+    e.stopPropagation(); // the device is not moved
+    const id = x.dataset.nmId;
+    if (!id || busy || e.button || e.pointerType === "touch") return;
+    const sx = e.clientX, sy = e.clientY, pid = e.pointerId, scroll = qs(".nm-scroll", box);
+    let px = sx, py = sy, line = null, to = null, timer = 0;
+    const step = () => {
+      if (!line) {
+        if (Math.hypot(px - sx, py - sy) < 6) return;
+        busy = true;
+        set(id);
+        document.body.insertAdjacentHTML("beforeend", `<svg class="nm-wire" aria-hidden="true"><path/><circle r="5"/></svg>`);
+        line = document.body.lastElementChild;
+        timer = setInterval(() => {
+          const r = scroll && scroll.getBoundingClientRect(), by = (v, a, b) => (v > b - 30 ? 12 : v < a + 30 ? -12 : 0);
+          if (!r || px < r.left || px > r.right || py < r.top || py > r.bottom) return;
+          const dx = by(px, r.left, r.right), dy = by(py, r.top, r.bottom);
+          if (dx || dy) { scroll.scrollLeft += dx; scroll.scrollTop += dy; step(); }
+        }, 16);
+      }
+      const r = x.getBoundingClientRect();
+      qs("path", line).setAttribute("d", `M${r.left + r.width / 2} ${r.top + r.height / 2}L${px} ${py}`);
+      qs("circle", line).setAttribute("cx", px); qs("circle", line).setAttribute("cy", py);
+      to = hit(document.elementFromPoint(px, py));
+      mark(to);
+    };
+    const move = (ev) => { if (ev.pointerId === pid) { px = ev.clientX; py = ev.clientY; step(); } };
+    const end = (keep) => {
+      for (const [n, f] of evs) removeEventListener(n, f, true);
+      clearInterval(timer);
+      if (!line) return;
+      line.remove();
+      busy = false; skip = true;
+      setTimeout(() => { skip = false; }, 0);
+      if (!on || !box.isConnected) return;
+      if (keep && to && to.dataset.nmId !== id) finish(id, to.dataset.nmId); else set("");
+    };
+    const up = (ev) => { if (ev.pointerId === pid) { move(ev); end(true); } }, cancel = (ev) => { if (ev.pointerId === pid) end(false); }, esc1 = (ev) => { if (line && ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); end(false); } };
+    const evs = [["pointermove", move], ["pointerup", up], ["pointercancel", cancel], ["keydown", esc1]];
+    for (const [n, f] of evs) addEventListener(n, f, true);
+  }, true);
+  box.addEventListener("dragstart", (e) => { if (on) e.preventDefault(); });
+  box.addEventListener("keydown", (e) => {
+    if (!on || busy || e.key !== "Escape") return;
+    e.preventDefault();
+    if (from) set(""); else toggle(false);
+  });
+  // sync goes on after the map was drawn again
+  const sync = () => { if (!node(from)) from = ""; mark(); changed(); };
+  return { toggle, sync, on: () => on, from: () => from, busy: () => busy };
+}
 // routerDialog asks for the device that stands right below the internet.
 function routerDialog(data, done) {
   formDialog({
@@ -2109,6 +2192,28 @@ PAGES["/map"] = async (el, token) => {
     const b = qs("[data-nm-assign]", box);
     if (b) { b.disabled = !sel.size; b.lastChild.textContent = sel.size ? ` ${plural(sel.size, "Gerät", "Geräte")} zuordnen` : " Auswahl zuordnen"; }
   };
+  const node = (id) => [...data.nodes, ...data.unplaced, ...(data.internet ? [data.internet] : [])].find((n) => n.id === id);
+  const wire = netMapWire(box, async (id, to) => {
+    const n = node(id), up = to ? node(to) : null;
+    if (!n || (to && !up)) return;
+    // the picture follows what was drawn: directly at the internet, or no longer there
+    const place = !up ? (n.router || n.internet ? null : n.type === "net" || n.type === "m365" ? "internet" : "router") : n.internet ? "network" : n.place === "router" && !n.up ? "" : null;
+    try {
+      await POST("/api/devices/depends", { ids: [id], depends_on: to });
+      if (place !== null) await PUT("/api/map", { places: { [id]: place } });
+      toast(up ? `„${n.name}“ hängt jetzt hinter „${up.name}“.` : `„${n.name}“ ${n.internet || place === "internet" ? "steht jetzt im Internet" : "hängt jetzt direkt am Internet"}.`);
+    } catch (e) { if (!e.demo) toast(e.fields ? Object.values(e.fields).join(" ") : e.message, "error"); }
+    anchor = to && "n:" + to;
+    await load().catch(toastErr);
+  }, () => {
+    const b = qs("[data-nm-wire]", box), h = qs("[data-nm-wirehint]", box), n = wire.from() && node(wire.from());
+    if (!b) return;
+    b.setAttribute("aria-pressed", wire.on());
+    b.classList.toggle("gray", !wire.on());
+    b.lastChild.textContent = wire.on() ? " Fertig" : " Verbinden";
+    h.hidden = !wire.on();
+    qs("span", h).textContent = n ? `Wohinter hängt „${n.name}“? Wähle das Gerät davor, z. B. den Switch, oder das Internet.` : matchMedia("(hover: hover)").matches ? "Ziehe eine Linie von einem Gerät zu dem Gerät davor. Oder klicke beide nacheinander an." : "Tippe zuerst das Gerät an, danach das Gerät davor.";
+  });
   let pending = 0, queue = Promise.resolve(); // changes are sent one after the other, the last one brings the new map
   const change = (body) => {
     pending++;
@@ -2171,10 +2276,12 @@ PAGES["/map"] = async (el, token) => {
         ${data.location.device || !data.nodes.length ? "" : `<div class="need-admin">${callout("blue", "Wo läuft das Monitoring?", "Leg fest, auf welchem Gerät es läuft, z. B. als VM auf einem Proxmox-Host. Die Karte zeigt es dann dort an.", `<button class="btn sm" type="button" data-nm-loc>Festlegen</button>`)}</div>`}
         <div class="panel nm-panel"><div class="nm-tools">${L ? seg("Ausrichtung", "flow", NM_FLOWS) + (hosts.length ? seg("VMs", "guests", NM_PLACES) : "") : ""}
             ${hosts.length ? `<button class="btn ghost sm" type="button" data-nm-all data-fk="nm-all">${anyOpen ? "Alle VMs einklappen" : "Alle VMs ausklappen"}</button>` : ""}<span class="spacer"></span>
+            ${data.nodes.length + un.length > 1 ? `<button class="btn gray sm need-admin" type="button" data-nm-wire data-fk="nm-wire" aria-pressed="false" title="Abhängigkeiten auf der Karte setzen">${icon("link")} Verbinden</button>` : ""}
             ${L ? `<div class="nm-opt"><div class="seg" role="group" aria-label="Größe der Karte"><button type="button" data-nm-zoom="-" data-fk="nm-zoom:-" title="Verkleinern" aria-label="Verkleinern">${icon("minus")}</button><button type="button" data-nm-zoom="1" data-fk="nm-zoom:1" title="Auf 100 % setzen">${fmtPct(view.zoom * 100)}</button><button type="button" data-nm-zoom="+" data-fk="nm-zoom:+" title="Vergrößern" aria-label="Vergrößern">${icon("plus")}</button><button type="button" data-nm-zoom="fit" data-fk="nm-zoom:fit" title="Die ganze Karte zeigen">Einpassen</button></div></div>` : ""}
             ${data.ordered ? `<button class="btn ghost sm need-admin" type="button" data-nm-reset>${icon("sync")} Anordnung zurücksetzen</button>` : ""}</div>
+          <div class="nm-wirehint need-admin" data-nm-wirehint role="status" hidden>${icon("link")}<span></span></div>
           ${netMapHTML(root, L, false, view.zoom)}
-          ${order ? `<p class="hint nm-hint need-admin">Ziehe ein Gerät, um die Reihenfolge zu ändern. Ziehst du VMs oder ein Gerät neben oder unter ihren Server, steht alles hinter ihm auf dieser Seite. Die Verbindungen bleiben.</p>` : ""}
+          ${order ? `<p class="hint nm-hint need-admin">Ziehe ein Gerät, um die Reihenfolge zu ändern. Ziehst du VMs oder ein Gerät neben oder unter ihren Server, steht alles hinter ihm auf dieser Seite. Die Verbindungen bleiben, die änderst du mit „Verbinden“.</p>` : ""}
           ${L ? `<p class="hint nm-hint">Zoomen: Strg oder ⌘ und Mausrad. Zieh an einer freien Stelle, um die Karte zu schieben.</p>` : ""}
           ${data.location.device ? `<p class="hint nm-hint">${nmMonitor} Hier läuft das Monitoring.</p>` : ""}
           ${data.nodes.some((n) => n.loose) ? `<p class="hint nm-hint">Gestrichelt: Es ist noch nicht festgelegt, hinter welchem Router dieses Gerät hängt.</p>` : ""}</div>
@@ -2193,12 +2300,15 @@ PAGES["/map"] = async (el, token) => {
       bindView(sc);
     }
     anchor = "";
-    moving = netMapDrag(box, root, L, () => view.zoom, token, (ch) => (ch ? change(ch) : load().catch(() => {})));
+    const drag = netMapDrag(box, root, L, () => view.zoom, token, (ch) => (ch ? change(ch) : load().catch(() => {})));
+    moving = () => drag() || wire.busy();
+    const wb = qs("[data-nm-wire]", box);
+    if (wb) wb.onclick = () => wire.toggle(!wire.on());
+    wire.sync();
     qsa("[data-nm-zoom]", box).forEach((b) => b.onclick = () => {
       const k = b.dataset.nmZoom, z = view.zoom;
       if (k === "fit") zoomFit(); else zoomTo(k === "1" ? 1 : k === "+" ? NM_ZOOMS.find((x) => x > z + 0.01) || z : [...NM_ZOOMS].reverse().find((x) => x < z - 0.01) || z);
     });
-    const node = (id) => [...data.nodes, ...un].find((n) => n.id === id);
     // a device and the entry that refers to it light up together
     qsa("[data-nm-same]", box).forEach((x) => {
       const light = (on) => qsa(`[data-nm-same="${CSS.escape(x.dataset.nmSame)}"]`, box).forEach((y) => y.classList.toggle("nm-lit", on));
@@ -2415,7 +2525,7 @@ proxmox-backup-manager acl update / Audit --auth-id 'pk95mon@pbs!monitoring'`;
 // fillDepends loads the devices another one can depend on into a select and keeps its choice.
 // dependDialog sets the device others are reached through; on = the present one, name = the only
 // device, place = its place on the network map, null = the dialog is not about the map.
-const MAP_PLACES = [["", "Automatisch"], ["router", "Direkt am Internet (Router, Firewall)"], ["internet", "Im Internet (Webseite, Cloud-Dienst)"], ["network", "Im Netzwerk"]];
+const MAP_PLACES = [["", "Automatisch"], ["router", "Direkt am Internet (Router, Firewall)"], ["internet", "Im Internet (Webseite, Cloud-Dienst)"], ["line", "Das Internet selbst (Prüfung der Verbindung)"], ["network", "Im Netzwerk"]];
 // dependDialog sets what devices depend on; on the map also place, symbol (sym) and which VM of the
 // host a device is (vm = {data: the map, set: the chosen one}).
 function dependDialog(ids, on, done, name = "", place = null, sym = null, vm = null) {
@@ -2434,7 +2544,7 @@ function dependDialog(ids, on, done, name = "", place = null, sym = null, vm = n
   };
 
   formDialog({
-    title: `${sym ? "Platz und Symbol" : "Abhängigkeit"} für ${name || plural(ids.length, "Gerät", "Geräte")}`, ic: "link", cls: "", button: "Speichern",
+    title: `${sym ? "Abhängigkeit, Platz und Symbol" : "Abhängigkeit"} für ${name || plural(ids.length, "Gerät", "Geräte")}`, ic: "link", cls: "", button: "Speichern",
     text: `Wähle das Gerät, über das ${name ? "dieses" : "die ausgewählten"} erreicht ${name ? "wird" : "werden"}, z. B. den Switch, die Firewall oder den Host. Ist es ausgefallen, meldet sich nur dieses eine Gerät.`,
     fields: [{ name: "depends_on", label: "Hängt ab von", type: "select", value: on, options: [["", "Keinem Gerät"], ...(on ? [[on, "…"]] : [])], wide: true },
       ...(place === null ? [] : [{ name: "place", label: "Platz auf der Karte", type: "select", value: place, options: MAP_PLACES, wide: true, hint: "Ändert nur die Zeichnung, nicht die Alarme." }]),

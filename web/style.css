@@ -1690,6 +1690,19 @@ tr.row-link, .toner.row-link { cursor: pointer; }
 .nm-node.nm-root { border-color: var(--c500); background: color-mix(in srgb, var(--c500) 12%, var(--panel)); }
 .nm-l { display: flex; align-items: center; align-self: stretch; gap: 8px; flex: 1; min-width: 0; padding-right: 8px; color: inherit; text-decoration: none; }
 .nm-root .nm-l { padding: 4px 8px; }
+/* with a device that checks the connection the internet has a state */
+.nm-at > .nm-line { justify-content: flex-start; } .nm-line .nm-l { flex: 1; padding: 0 8px 0 0; }
+.nm-node.nm-line.nm-warn, .nm-node.nm-line.nm-crit { border-color: var(--st); background: color-mix(in srgb, var(--st) 20%, var(--panel-2)); }
+/* setting what a device hangs behind (netMapWire) */
+.nm-wirehint { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 8px 12px; border-radius: var(--r-lg); background: color-mix(in srgb, var(--c500) 12%, var(--panel)); font-size: 13px; }
+.nm-wirehint[hidden] { display: none; } .nm-wirehint .icon { width: 18px; height: 18px; flex: none; color: var(--accent); }
+.nm-wiring [data-nm-id], .nm-wiring [data-nm-id] * { cursor: crosshair; user-select: none; }
+.nm-wiring .nm-btns { display: none; }
+.nm-wiring .nm-group a.nm-guest { opacity: 0.45; }
+.nm-node.nm-from { border-color: var(--c500); box-shadow: 0 0 0 2px var(--c500); }
+.nm-node.nm-to { border-color: var(--green-dot); box-shadow: 0 0 0 3px var(--green-dot); }
+.nm-wire { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 50; pointer-events: none; }
+.nm-wire path { fill: none; stroke: var(--c500); stroke-width: 2.5; stroke-dasharray: 6 5; } .nm-wire circle { fill: var(--c500); }
 .nm-l > .icon { width: 18px; height: 18px; flex: none; color: var(--muted); }
 .nm-ic { display: grid; place-items: center; align-self: stretch; flex: none; width: 36px; border-radius: 2px 0 0 2px; background: var(--st); color: var(--st-ink); }
 .nm-ic .icon { width: 22px; height: 22px; }
