@@ -1657,7 +1657,7 @@ tr.row-link, .toner.row-link { cursor: pointer; }
 .nm-hint { margin: 12px 0 0; }
 .nm-scroll { overflow: auto; max-height: max(420px, calc(100dvh - 250px)); padding: 4px 0 8px; cursor: grab; }
 .nm-scroll.nm-pan { cursor: grabbing; user-select: none; }
-.nm-zoomed { margin: 0 auto; overflow: hidden; } .nm-zoomed .nm-canvas { margin: 0; }
+.nm-zoomed { margin: 0 auto; overflow: hidden; } :is(.nm-zoomed, .nm-tile) .nm-canvas { margin: 0; } /* what is around it has the scaled size already */
 .nm-scroll:focus-visible { outline: 2px solid var(--c500); outline-offset: 2px; }
 .nm-canvas { position: relative; margin: 0 auto; }
 .nm-canvas > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }

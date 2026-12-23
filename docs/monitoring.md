@@ -330,6 +330,9 @@ eine Webseite), dann das Internet, dann der Router oder die Firewall und dahinte
 **Auf dem Dashboard und dem Fernseher:** „Auf ein Dashboard“ legt die Karte in dieser Ansicht als Kachel in ein neues oder
 vorhandenes [Dashboard](#eigene-dashboards). Dort wird nicht gescrollt: Damit alles gut lesbar in die Kachel passt, stehen Geräte bei
 wenig Platz auch untereinander. Das Dashboard lässt sich dann auf dem [Fernseher](#dashboards-auf-dem-fernseher) zeigen.
+Dort füllt eine Karte, die allein auf ihrem Dashboard steht, den ganzen Bildschirm, egal wie groß ihre Kachel ist. Der Zoom stellt
+sich von selbst ein: **Von links nach rechts** ist immer die ganze Karte zu sehen. **Von oben nach unten** auch, solange sie dabei
+lesbar bleibt; eine größere scrollt langsam durch.
 
 Das Feld links zeigt den Zustand: Grün, Blau (Info oder Wartung), Gelb, Rot oder Grau (unbekannt). Bei einer Warnung und bei
 „Kritisch“ ist auch das ganze Kästchen getönt, bei eingeklappten VMs das der Gruppe. Quittierte Probleme sind grün, Probleme von
@@ -447,7 +450,8 @@ wechseln sich ab, ohne Angabe alle 30 Sekunden.
   (auch Bediener), bestimmt damit, was der Fernseher zeigt.
 - Passt ein Dashboard nicht lesbar auf den Bildschirm, **scrollt es von selbst** langsam nach unten und beginnt dann von
   vorn. Bei mehreren Dashboards kommt das nächste erst, wenn das lange einmal ganz zu sehen war, auch wenn das länger
-  dauert als eingestellt.
+  dauert als eingestellt. Steht eine [Netzwerkkarte](#netzwerkkarte) von links nach rechts darauf, wird das Dashboard vorher stärker
+  verkleinert, damit die Karte ganz im Bild bleibt. Erst wenn es sehr lang ist, scrollt auch dieses.
 
 Wie ein Raspberry Pi das beim Einschalten von selbst öffnet, steht unter
 [Fernseher mit Raspberry Pi](installation.md#fernseher-mit-raspberry-pi).
