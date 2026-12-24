@@ -22,6 +22,16 @@ const POST = (p, b) => api("POST", p, b ?? {});
 const PUT = (p, b) => api("PUT", p, b ?? {});
 const DEL = (p) => api("DELETE", p);
 
+// ckHost tells checks.js and charts.js, which PK95 Monitoring Zentrale uses unchanged, where a device
+// and its checks are, whether checks can be changed here and how the keys in localStorage start.
+const ckHost = {
+  edit: true,
+  api: (dev) => `/api/devices/${enc(dev)}`,
+  checkPath: (dev, key) => `/devices/${enc(dev)}/checks/${enc(key).replace(/%3A/gi, ":")}`,
+  setPath: (id, dev) => `/devices/${enc(id)}#settings${dev === id ? "" : "=" + enc(dev)}`,
+  store: "pk95mon",
+};
+
 // ---------- end of a sign-in (as in PK95 ProxBackup) ----------
 // A sign-in ends after a time without use and at the latest after a maximum duration (settings,
 // "Abmeldung"). The pages refresh themselves; only requests shortly after a click, key or scroll

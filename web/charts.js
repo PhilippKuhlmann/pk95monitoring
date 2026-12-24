@@ -334,7 +334,7 @@ function bindChartTable(details, list, unit) {
 // Where two charts fit side by side, each has a button that gives it the full width and more height.
 // The choice is remembered per metric (its first name), so the next switch port opens the same way.
 const CHART_MIN_W = 540; // the column width of .mo-charts in checks.css
-const wideCharts = () => { try { const l = JSON.parse(lsGet("pk95mon-wide") || "[]"); return Array.isArray(l) ? l : []; } catch (e) { return []; } };
+const wideCharts = () => { try { const l = JSON.parse(lsGet(ckHost.store + "-wide") || "[]"); return Array.isArray(l) ? l : []; } catch (e) { return []; } };
 const canWiden = (charts, n) => n > 1 && charts.clientWidth >= 2 * CHART_MIN_W + (parseFloat(getComputedStyle(charts).columnGap) || 0);
 // chartPanelHTML is one chart panel: title, metric names, the button (can: see canWiden), legend, chart box.
 function chartPanelHTML({ title, names, legend, aria, i, can }) {
@@ -346,7 +346,7 @@ function chartPanelHTML({ title, names, legend, aria, i, can }) {
 function bindWide(charts, redraw) {
   qsa("[data-wide]", charts).forEach((b) => b.onclick = () => {
     const k = b.dataset.wide, l = wideCharts();
-    lsSet("pk95mon-wide", JSON.stringify(l.includes(k) ? l.filter((x) => x !== k) : [...l, k]));
+    lsSet(ckHost.store + "-wide", JSON.stringify(l.includes(k) ? l.filter((x) => x !== k) : [...l, k]));
     redraw();
     const n = qs(`[data-wide="${CSS.escape(k)}"]`, charts);
     if (n) { n.focus({ preventScroll: true }); n.closest("[data-chart-panel]").scrollIntoView({ block: "nearest" }); }
@@ -423,7 +423,7 @@ function chartWindow(bar, range, changed, onPreset) {
 async function chartsTab(box, dv, st, alive, att = []) {
   box.innerHTML = loadingPanel();
   const srcs = [{ dev: dv.id, prefix: "", st }, ...att.map((a) => ({ dev: a.device.id, prefix: attLabel(a.device, dv), st: a.status || {} }))];
-  const res = await Promise.all(srcs.map((x, i) => GET(`/api/devices/${enc(x.dev)}/series`).catch((e) => { if (i === 0) throw e; return { series: [] }; })));
+  const res = await Promise.all(srcs.map((x, i) => GET(`${ckHost.api(x.dev)}/series`).catch((e) => { if (i === 0) throw e; return { series: [] }; })));
   if (!alive()) return;
   const series = [], names = {};
   srcs.forEach((src, i) => {
@@ -439,11 +439,11 @@ async function chartsTab(box, dv, st, alive, att = []) {
   }
   const byUid = new Map(series.map((x) => [x.uid, x]));
   const skey = (x) => (x.own ? "" : "@" + x.dev + "|") + x.name + "|" + (x.instance || "");
-  const selKey = "pk95mon-series:" + dv.id;
+  const selKey = ckHost.store + "-series:" + dv.id;
   let sel;
   try { const saved = JSON.parse(lsGet(selKey) || "null"); if (Array.isArray(saved)) sel = new Set(series.filter((x) => saved.includes(skey(x))).map((x) => x.uid)); } catch (e) { /* ignore */ }
   if (!sel || !sel.size) sel = defaultSelection(series);
-  const range = RANGES.some(([k]) => k === lsGet("pk95mon-range")) ? lsGet("pk95mon-range") : "24h";
+  const range = RANGES.some(([k]) => k === lsGet(ckHost.store + "-range")) ? lsGet(ckHost.store + "-range") : "24h";
   const groups = groupBy(series, (x) => x.gk);
   box.innerHTML = `<div class="pk-actions" data-chart-bar>${rangeBarHTML(range)}<span class="pk-muted pk-small" data-ch-info></span></div>
     <details class="pk-panel mo-fold" data-sp><summary>${icon("list")}<b>Werte auswählen</b><span class="pk-muted pk-small" data-sp-count></span></summary>
@@ -452,7 +452,7 @@ async function chartsTab(box, dv, st, alive, att = []) {
     <div class="mo-charts" data-charts></div>`;
   const charts = qs("[data-charts]", box);
   let cache = null, loadTimer = null, loadSeq = 0;
-  const win = chartWindow(qs("[data-chart-bar]", box), range, () => load().catch(toastErr), (k) => lsSet("pk95mon-range", k));
+  const win = chartWindow(qs("[data-chart-bar]", box), range, () => load().catch(toastErr), (k) => lsSet(ckHost.store + "-range", k));
   const count = () => { qs("[data-sp-count]", box).textContent = `${sel.size} von ${series.length}`; };
   const save = () => { lsSet(selKey, JSON.stringify(series.filter((x) => sel.has(x.uid)).map(skey))); };
   const drawCharts = () => {
@@ -488,7 +488,7 @@ async function chartsTab(box, dv, st, alive, att = []) {
       for (const [dev, list] of groupBy(chosen, (x) => x.dev)) {
         for (let i = 0; i < list.length; i += MAX_CHART_SERIES) reqs.push([dev, list.slice(i, i + MAX_CHART_SERIES)]);
       }
-      const parts = await Promise.all(reqs.map(([dev, list]) => GET(`/api/devices/${enc(dev)}/metrics?series=${list.map((x) => enc(x.id)).join(",")}&${win.query()}`)
+      const parts = await Promise.all(reqs.map(([dev, list]) => GET(`${ckHost.api(dev)}/metrics?series=${list.map((x) => enc(x.id)).join(",")}&${win.query()}`)
         .then((r) => ({ ...r, series: (r.series || []).map((m) => { const x = byUid.get(`${dev}:${m.id}`); return x && x.prefix ? { ...m, label: `${x.prefix} · ${m.instance || metricLabel(m.name)}` } : m; }) }))));
       if (!alive() || seq !== loadSeq) return; // a newer load (range or selection change) wins
       const own = parts.find((p, i) => reqs[i][0] === dv.id) || parts[0];

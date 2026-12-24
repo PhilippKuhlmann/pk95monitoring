@@ -9,12 +9,14 @@ const DTABS = [["overview", "Übersicht"], ["charts", "Alle Diagramme"], ["alert
 PAGES["/devices/:id"] = async (el, token) => {
   const id = decodeURIComponent(location.pathname.slice("/devices/".length));
   let data;
+  const settings = GET("/api/settings").catch(() => null); // the bars follow its thresholds, without it 80/90 %
   try { data = await GET(`/api/devices/${enc(id)}`); }
   catch (e) {
     if (e.status !== 404) throw e;
     el.innerHTML = pageHead("Gerät nicht gefunden", "", "", ["/devices", "Geräte"]) + empty("Dieses Gerät gibt es nicht (mehr)", "", `<a class="pk-btn" href="/devices" data-go>Zu den Geräten</a>`, "server");
     return;
   }
+  const set = await settings;
   if (token !== pageToken) return;
   const [hash, hashDev] = location.hash.slice(1).split("=").map((x) => { try { return decodeURIComponent(x); } catch (e) { return x; } });
   // moved: an attached device has no page of its own, its main device shows everything
@@ -47,7 +49,7 @@ PAGES["/devices/:id"] = async (el, token) => {
     const reach = (c, typ) => (c.key === REACH_KEY ? { ...c, name: `${c.name || c.key} (${srcLabel(typ)})` } : c);
     const all = (f) => [...(st[f] || []).map((c) => reach(c, data.device.type)), ...on.flatMap((a) => {
       const lab = attLabel(a.device, data.device);
-      return (a.status[f] || []).map((c) => reach({ ...c, dev: a.device.id, watch: (a.device.snmp || {}).interfaces, name: lab ? `${lab} · ${c.name || c.key}` : c.name }, a.device.type));
+      return (a.status[f] || []).map((c) => reach({ ...c, dev: a.device.id, limits: limitsInEffect(a.device, set), watch: (a.device.snmp || {}).interfaces, name: lab ? `${lab} · ${c.name || c.key}` : c.name }, a.device.type));
     })];
     return { ...st, checks: all("checks"), hidden: all("hidden"), vanished: all("vanished") };
   };
@@ -223,14 +225,15 @@ PAGES["/devices/:id"] = async (el, token) => {
     closeModeMenu(false);
     const ae = document.activeElement;
     const fk = wantFocus || (ae && body.contains(ae) ? ae.getAttribute("data-fk") : null);
+    const cursor = ae && !wantFocus && ae.type === "search" ? [ae.selectionStart, ae.selectionEnd, ae.selectionDirection] : null;
     wantFocus = null;
     const scroll = Object.fromEntries(qsa("[data-keep-scroll]", body).map((x) => [x.dataset.keepScroll, x.scrollTop]));
     const open = Object.fromEntries(qsa("details[data-keep]", body).map((x) => [x.dataset.keep, x.open]));
     const st = fullView();
     const att = attachedViews();
-    const list = ckViewMode() === "list";
+    const list = ckViewMode() === "list", dv = { ...data.device, limits: limitsInEffect(data.device, set) };
     ckAlerts = new Map((data.alerts || []).filter((a) => !a.ended && !a.acked_by).map((a) => [alertUid(a, id), a]));
-    body.innerHTML = list ? svcList(data.device, st, data.alerts || []) : checksView(data.device, st);
+    body.innerHTML = list ? svcList(dv, st, data.alerts || []) : checksView(dv, st);
     ckAlerts = new Map(); // only for this render: other pages show modeBtn, too
     qsa("[data-keep-scroll]", body).forEach((x) => { if (scroll[x.dataset.keepScroll]) x.scrollTop = scroll[x.dataset.keepScroll]; });
     // panels keep the state the user gave them (open by default or closed by default)
@@ -240,7 +243,7 @@ PAGES["/devices/:id"] = async (el, token) => {
       const n = qs(`[data-fk="${CSS.escape(fk)}"]`, body);
       if (n && !n.closest("[hidden]")) {
         n.focus({ preventScroll: true });
-        if (n.type === "search") n.setSelectionRange(n.value.length, n.value.length);
+        if (n.type === "search") n.setSelectionRange(...(cursor || [n.value.length, n.value.length]));
       }
     }
     bindOverview(st);
@@ -289,7 +292,7 @@ PAGES["/devices/:id"] = async (el, token) => {
     // list or cards
     qsa("[data-ckview]", body).forEach((b) => b.onclick = () => {
       if (b.getAttribute("aria-pressed") === "true") return;
-      lsSet(VIEW_KEY, b.dataset.ckview);
+      lsSet(viewKey(), b.dataset.ckview);
       wantFocus = b.dataset.fk;
       drawOverview();
     });
@@ -861,6 +864,17 @@ function thrText(t) {
   if (isNum(t.crit)) parts.push(`Kritisch ${op} ${fmtVal(t.crit, u)}`);
   if (t.count > 1) parts.push(`nach ${t.count} Werten`);
   return parts.join(" · ") || "keine Grenze";
+}
+// limitsInEffect lists the thresholds that apply to a device, for limitsOf: a metric of a level hides
+// it and its instances in the levels below (same order as effThreshold).
+function limitsInEffect(dev, set) {
+  const out = [], hidden = new Set();
+  for (const list of [dev.thresholds, (profileOf(set, dev) || {}).thresholds, set && set.thresholds, set && belowGlobal(set)]) {
+    const level = (list || []).filter((t) => !hidden.has(t.metric) && !hidden.has(splitMetric(t.metric)[0]));
+    out.push(...level);
+    level.forEach((t) => hidden.add(t.metric));
+  }
+  return out;
 }
 // belowGlobal are the thresholds that apply where none is set here: those of the Zentrale, then the defaults.
 const belowGlobal = (set) => [...(set.central_thresholds || []), ...(set.defaults || [])];

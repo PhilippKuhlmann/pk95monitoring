@@ -37,6 +37,7 @@ const ARCH_LABELS = { amd64: "x86-64 (amd64)", arm64: "ARM64", "386": "x86 (32 B
 // devState is the state a device row shows: deactivated and maintenance win over the check state.
 function devState(d) {
   if (d.enabled === false) return "disabled";
+  if (d.maintenance === true) return "maintenance";
   const mu = d.maintenance_until ?? (d.maintenance ? d.maintenance.until : 0);
   if (mu && mu > nowSec()) return "maintenance";
   return ["ok", "warn", "crit", "unknown"].includes(d.state) ? d.state : "unknown";
@@ -156,7 +157,7 @@ function mval(c, name, inst) {
 function checksSummary(c) {
   if (!c) return '<span class="pk-muted">—</span>';
   const n = { ok: int(c.ok), warn: int(c.warn), crit: int(c.crit), unknown: int(c.unknown), info: int(c.info) }; // ok includes info
-  const ok = `${Math.max(0, n.ok - n.info)} OK`;
+  const ok = `<span class="pk-nowrap">${Math.max(0, n.ok - n.info)} OK</span>`;
   return [n.crit ? `<span class="mo-red">${n.crit} Kritisch</span>` : "",
     n.warn ? `<span class="mo-yellow">${n.warn} ${n.warn === 1 ? "Warnung" : "Warnungen"}</span>` : "",
     n.unknown ? `${n.unknown} Unbekannt` : "",
@@ -214,11 +215,13 @@ function reasonHTML(c, fallback = "") {
 // "Quittieren" button next to the mode button of such a check (cards, tables and the list).
 let ckAlerts = new Map();
 function ackBtn(c) {
+  if (!ckHost.edit) return "";
   const a = ckAlerts.get(ckUid(c));
   return a ? `<button class="pk-iconbtn" type="button" data-ack="${esc(a.id)}" data-ack-label="${esc(c.name)}" data-fk="a:${esc(ckUid(c))}" data-pk-tip="Quittieren – bis es schlimmer wird oder für eine Zeit, mit Notiz" aria-label="${esc(c.name)} quittieren">${icon("check")}</button>` : "";
 }
 // modeBtn opens the mode menu of a check (not for the reachability check).
 function modeBtn(c) {
+  if (!ckHost.edit) return "";
   if (c.key === REACH_KEY) return ackBtn(c);
   return ackBtn(c) + `<button class="pk-iconbtn" type="button" data-mode-key="${esc(ckUid(c))}" data-fk="m:${esc(ckUid(c))}" aria-haspopup="menu" aria-expanded="false" data-pk-tip="Überwachung: ${isNew(c) ? "neu, noch nicht entschieden" : isQuiet(c) ? "nur anzeigen" : "überwachen"}" aria-label="Überwachung von ${esc(c.name)} einstellen">${icon("eye")}</button>`;
 }
@@ -227,8 +230,8 @@ const cardTone = (c) => (isQuiet(c) || (c.absent && c.state === "ok") ? "quiet" 
 
 // checkPath is the URL of the check page; ":" stays readable, "/" is encoded.
 // setPath is the settings tab of a device, showing the settings of dev (the device or an attached one).
-const setPath = (id, dev = id) => `/devices/${enc(id)}#settings${dev === id ? "" : "=" + enc(dev)}`;
-const checkPath = (devId, key) => `/devices/${enc(devId)}/checks/${enc(key).replace(/%3A/gi, ":")}`;
+const setPath = (id, dev = id) => ckHost.setPath(id, dev);
+const checkPath = (devId, key) => ckHost.checkPath(devId, key);
 // A device page lists the checks of its attached devices (an agent on a Proxmox host) as its own;
 // they carry dev = the attached device's id, so links, rules and alerts stay that device's.
 // ckDev is the device of a check shown on devId's page, ckUid tells the checks apart (own ones
@@ -273,7 +276,7 @@ async function loadSparks(ids) {
   await Promise.all(todo.map((id) => {
     const p = (async () => {
       try {
-        const r = await GET(`/api/devices/${enc(id)}/sparks?range=${SPARK_RANGE}`);
+        const r = await GET(`${ckHost.api(id)}/sparks?range=${SPARK_RANGE}`);
         const byKey = new Map();
         for (const s of r.series || []) {
           const k = s.check_key || "";
@@ -577,7 +580,7 @@ const seriesCache = new Map(); // device id → {at, series} of GET /api/devices
 async function deviceSeries(id, maxAge = 60000) {
   const c = seriesCache.get(id);
   if (c && Date.now() - c.at < maxAge) return c.series;
-  const r = await GET(`/api/devices/${enc(id)}/series`);
+  const r = await GET(`${ckHost.api(id)}/series`);
   seriesCache.set(id, { at: Date.now(), series: r.series || [] });
   return r.series || [];
 }
@@ -588,15 +591,22 @@ const stateFirst = (a, b) => RANK[b.state] - RANK[a.state] || String(a.name).loc
 const sparkTd = (devId, c, n) => `<td class="pk-col-1280">${isNum(mval(c, n)) ? sparkBox(ckDev(devId, c), c.key, { names: [n], inst: instOf(c, n) }, cardTone(c)) : ""}</td>`;
 const stateTd = (c) => td("Zustand", ckPill(c), "", 9 - (RANK[c.state] || 0)); // problems come first
 const whyHTML = (c) => (reasonText(c) || (isQuiet(c) && MUTED_TITLE[c.muted]) ? `<small>${reasonHTML(c)}</small>` : "");
+// limitsOf: the threshold in effect for a value of a check, for usageTone. A check of an attached
+// device carries the limits of that device.
+function limitsOf(dv, c, n) {
+  const l = c.limits || dv.limits || [], i = instOf(c, n);
+  const t = (i && l.find((x) => x.metric === `${n}:${i}`)) || l.find((x) => x.metric === n);
+  return !t || t.below ? "" : t.disabled ? "ok" : t;
+}
 // usageTd: a percentage with its bar and a line below it.
-const usageTd = (label, p, sub = "") => td(label, isNum(p) ? pctBar(p) + (sub ? `<small>${sub}</small>` : "") : DASH, "", isNum(p) ? p : "");
+const usageTd = (label, p, sub = "", limits = "") => td(label, isNum(p) ? pctBar(p, "", limits) + (sub ? `<small>${sub}</small>` : "") : DASH, "", isNum(p) ? p : "");
 
 const KIND_VIEWS = {
   node: (list, dv) => tableOf("nodes", ["Knoten", "Zustand", "CPU", "Arbeitsspeicher", "Root-Platte", "Laufzeit", "~CPU · 6 Std."], list.map((c) => {
     const mu = mval(c, "mem.used"), mtot = mval(c, "mem.total"), agf = (c.facts || {}).Agent, io = mval(c, "cpu.iowait"), up = mval(c, "uptime");
     return `<tr class="mo-rowlink" ${rowLink(dv.id, c)}><td>${ckLink(dv.id, c, `<b>${esc(c.name)}</b>`)}${c.state === "ok" ? "" : whyHTML(c)}${agf ? `<small data-pk-tip="Zugeordneter Agent">Agent ${esc(agf)}</small>` : ""}</td>
-      ${stateTd(c)}${usageTd("CPU", mval(c, "cpu.usage"), isNum(io) ? `<span data-pk-tip="Anteil der Zeit, in der die CPUs auf Datenträger warten">IO-Wartezeit ${esc(fmtPct(io))}</span>` : "")}
-      ${usageTd("Arbeitsspeicher", mval(c, "mem.usage"), mtot ? `${fmtBytes(mu)} von ${fmtBytes(mtot)}` : "")}${usageTd("Root-Platte", mval(c, "disk.usage"))}
+      ${stateTd(c)}${usageTd("CPU", mval(c, "cpu.usage"), isNum(io) ? `<span data-pk-tip="Anteil der Zeit, in der die CPUs auf Datenträger warten">IO-Wartezeit ${esc(fmtPct(io))}</span>` : "", limitsOf(dv, c, "cpu.usage"))}
+      ${usageTd("Arbeitsspeicher", mval(c, "mem.usage"), mtot ? `${fmtBytes(mu)} von ${fmtBytes(mtot)}` : "", limitsOf(dv, c, "mem.usage"))}${usageTd("Root-Platte", mval(c, "disk.usage"), "", limitsOf(dv, c, "disk.usage"))}
       ${td("Laufzeit", esc(isNum(up) ? fmtUptime(up) : "—"), "pk-nowrap", up ?? "")}${sparkTd(dv.id, c, "cpu.usage")}${actTd(c)}</tr>`;
   })),
   guest: (list, dv) => tableOf("guests", ["Gast", "Zustand", "Status", "CPU", "Arbeitsspeicher", "#Netz ein/aus", "~CPU · 6 Std."], [...list].sort((a, b) => RANK[b.state] - RANK[a.state] || (parseInt(a.key.split(":")[2], 10) || 0) - (parseInt(b.key.split(":")[2], 10) || 0) || String(a.name).localeCompare(String(b.name), "de", { numeric: true })).map((c) => {
@@ -604,14 +614,14 @@ const KIND_VIEWS = {
     const mu = mval(c, "guest.mem_used"), sa = mval(c, "snapshot.age"), sn = +((c.facts || {}).Snapshots || 0), nin = mval(c, "guest.netin");
     const snap = isNum(sa) ? `<small${sa >= 7 ? ' class="mo-yellow"' : ""}>${sn > 1 ? `${sn} Snapshots, ältester` : "Snapshot"}${sa < 1 ? " von heute" : sa < 2 ? " von gestern" : `${sn > 1 ? " " : ", "}${Math.floor(sa)} Tage alt`}</small>` : "";
     return `<tr class="mo-rowlink" ${rowLink(dv.id, c)}><td data-value="${esc(name)}">${pill(kind)} ${ckLink(dv.id, c, `<b>${esc(name)}</b>`)}${pendingTag(c)}${snap}</td>
-      ${stateTd(c)}${td("Status", reasonHTML(c, "—"))}${usageTd("CPU", mval(c, "guest.cpu"))}${usageTd("Arbeitsspeicher", mval(c, "guest.mem"), mu ? fmtBytes(mu) : "")}
+      ${stateTd(c)}${td("Status", reasonHTML(c, "—"))}${usageTd("CPU", mval(c, "guest.cpu"), "", limitsOf(dv, c, "guest.cpu"))}${usageTd("Arbeitsspeicher", mval(c, "guest.mem"), mu ? fmtBytes(mu) : "", limitsOf(dv, c, "guest.mem"))}
       ${td("Netz ein/aus", isNum(nin) ? `${esc(fmtVal(nin, "B/s"))}<small>${esc(fmtVal(mval(c, "guest.netout"), "B/s"))}</small>` : DASH, "pk-table__num", nin ?? "")}${sparkTd(dv.id, c, "guest.cpu")}${actTd(c)}</tr>`;
   })),
   storage: (list, dv) => tableOf("storage", ["Speicher", "Zustand", "Belegung", "#Frei", "~Belegung · 6 Std."], [...list].sort(stateFirst).map((c) => {
     const u = firstMetric(c, (m) => mUnit(m) === "%"), used = firstMetric(c, (m) => /\.used$/.test(m.n)), tot = firstMetric(c, (m) => /\.total$/.test(m.n));
     const free = used && tot ? Math.max(0, tot.v - used.v) : null, full = fullIn(c);
     return `<tr class="mo-rowlink" ${rowLink(dv.id, c)}><td>${ckLink(dv.id, c, `<b>${esc(c.name)}</b>`)}${pendingTag(c)}${whyHTML(c)}</td>
-      ${stateTd(c)}${usageTd("Belegung", u ? u.v : null, used && tot ? `${fmtBytes(used.v)} von ${fmtBytes(tot.v)}` : "")}
+      ${stateTd(c)}${usageTd("Belegung", u ? u.v : null, used && tot ? `${fmtBytes(used.v)} von ${fmtBytes(tot.v)}` : "", u ? limitsOf(dv, c, u.n) : "")}
       ${td("Frei", (free === null ? "—" : esc(fmtBytes(free))) + (full ? `<small${mval(c, "forecast.days") < 30 ? ' class="mo-yellow"' : ""}>${esc(full)}</small>` : ""), "pk-table__num", free ?? "")}${u ? sparkTd(dv.id, c, u.n) : `<td class="pk-col-1280"></td>`}${actTd(c)}</tr>`;
   })),
   port: (list, dv) => portView(list, dv),
@@ -646,7 +656,7 @@ function groupKeys(st, g, own = "") {
 }
 // groupModeBtn opens the mode menu for a whole check group.
 function groupModeBtn(st, g) {
-  if (!groupKeys(st, g).size) return "";
+  if (!ckHost.edit || !groupKeys(st, g).size) return "";
   return `<button class="pk-iconbtn" type="button" data-mode-group="${esc(g)}" data-fk="g:${esc(g)}" aria-haspopup="menu" aria-expanded="false" data-pk-tip="Alle in dieser Gruppe" aria-label="Überwachung aller Checks der Gruppe ${esc(g)} einstellen">${icon("eye")}</button>`;
 }
 
@@ -660,11 +670,11 @@ function hiddenPanel(st) {
   const sub = off.length ? `${off.length === 1 ? "1 Check wird" : `${off.length} Checks werden`} nicht angezeigt und nicht aufgezeichnet` : `${hid.length === 1 ? "1 Check erscheint" : `${hid.length} Checks erscheinen`} mit der nächsten Abfrage wieder`;
   return foldPanel({ id: "hidden", title: "Ausgeblendet", count: off.length, sub, open: false, body: `<ul class="pk-list">${groups.map(([g, list]) => {
     const n = list.filter((h) => !h.pending).length;
-    return `<li><div><b>${esc(g)}</b> <span class="pk-muted">${list.length}</span></div>${n > 1 ? `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-unhide-group="${esc(g)}" data-fk="ug:${esc(g)}">${icon("eye")} Alle wieder anzeigen</button>` : ""}</li>` +
+    return `<li><div><b>${esc(g)}</b> <span class="pk-muted">${list.length}</span></div>${n > 1 && ckHost.edit ? `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-unhide-group="${esc(g)}" data-fk="ug:${esc(g)}">${icon("eye")} Alle wieder anzeigen</button>` : ""}</li>` +
       list.map((h) => `<li><div>${esc(h.name || h.key)}<small class="pk-mono">${esc(h.key)}</small></div>${h.pending ? `<small>Erscheint mit der nächsten Abfrage wieder</small>` : unhideBtn(h)}</li>`).join("");
   }).join("")}</ul>` });
 }
-const unhideBtn = (h) => `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-unhide="${esc(ckUid(h))}" data-fk="u:${esc(ckUid(h))}" aria-label="${esc(h.name || h.key)} wieder anzeigen">${icon("eye")} Wieder anzeigen</button>`;
+const unhideBtn = (h) => !ckHost.edit ? "" : `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-unhide="${esc(ckUid(h))}" data-fk="u:${esc(ckUid(h))}" aria-label="${esc(h.name || h.key)} wieder anzeigen">${icon("eye")} Wieder anzeigen</button>`;
 // foldPanel: a card that opens and closes; it keeps its state over a refresh (data-keep).
 const foldPanel = ({ id, title, count, sub = "", body, open = true, attrs = "" }) => `<details class="pk-panel pk-panel--flush mo-fold" data-keep="${esc(id)}" ${attrs} ${open ? "open" : ""}><summary><b>${title}</b>${isNum(count) ? ` <span class="pk-muted">${count}</span>` : ""}${sub ? `<span class="pk-muted pk-small">${sub}</span>` : ""}</summary>${body}</details>`;
 
@@ -715,8 +725,8 @@ const dvNotes = (dv) => (dv.notes ? `<section class="pk-panel"><h2 class="pk-pan
 // ---------- service list (device overview, list view) ----------
 // One row per check: state, name, a summary line with the current values, sparkline, since. Sections
 // by monitoring mode (Überwacht / Nur Anzeige / Ausgeblendet); checked rows get a mode at once.
-const VIEW_KEY = "pk95mon-ckview";
-const ckViewMode = () => (lsGet(VIEW_KEY) === "cards" ? "cards" : "list");
+const viewKey = () => ckHost.store + "-ckview";
+const ckViewMode = () => (lsGet(viewKey()) === "cards" ? "cards" : "list");
 const viewSeg = (cur) => `<div class="pk-segments" role="group" aria-label="Darstellung">${[["list", "Liste", "list"], ["cards", "Kacheln", "apps"]].map(([k, l, ic]) => `<button type="button" data-ckview="${k}" data-fk="v:${k}" aria-pressed="${k === cur}">${l}</button>`).join("")}</div>`;
 const svcSel = new Map(); // device id → Set of checked check keys (kept across the 30-s refresh)
 const svcFilter = new Map(); // device id → {q, bad}
@@ -783,7 +793,7 @@ const svcSort = (list) => [...list].sort((a, b) => {
   const ga = a.group || "Weitere", gb = b.group || "Weitere";
   return groupIndex(ga) - groupIndex(gb) || ga.localeCompare(gb, "de") || byName(a, b);
 });
-const selBox = (attrs, label) => `<input type="checkbox" ${attrs} aria-label="${esc(label)}">`;
+const selBox = (attrs, label) => !ckHost.edit ? "" : `<input type="checkbox" ${attrs} aria-label="${esc(label)}">`;
 // ackTag marks a check whose open alert is acknowledged.
 const ackTag = (a) => (a && a.acked_by ? ` <span class="pk-badge" data-pk-tip="${esc(ackSummary(a))}">${icon("check")}quittiert${a.ack_note ? ", mit Notiz" : ""}</span>` : "");
 // svcTr is a row of the service list: name (html) with its checkbox, state, summary, sparkline, since, buttons.
@@ -830,7 +840,7 @@ function svcVanishedRow(v, own) {
   return svcTr({ cls: "mo-rowlink", attrs: `data-href="${href}" data-bad="1" ${svcQ(v.name, v.key, v.group)}`,
     name: `<a href="${href}" data-go data-fk="r:${uid}"><b>${name}</b></a>`, st: pill("Verschwunden", "yellow"),
     sum: `zuletzt gesehen <span data-pk-tip="${esc(fmtTime(v.last, true))}">${esc(fmtAgo(v.last))}</span> · <span class="pk-mono pk-muted">${esc(v.key)}</span>`,
-    act: `${v.key.startsWith("disk:") ? `<button class="pk-iconbtn" type="button" data-removable="${uid}" data-fk="usb:${uid}" data-pk-tip="Wechseldatenträger: darf fehlen, kein Alarm, solange er nicht angesteckt ist" aria-label="${name} ist ein Wechseldatenträger">${icon("usb")}</button>` : ""}<button class="pk-iconbtn" type="button" data-remove="${uid}" data-fk="rm:${uid}" data-pk-tip="Aus der Inventur entfernen" aria-label="${name} aus der Inventur entfernen">${icon("trash")}</button>` });
+    act: !ckHost.edit ? "" : `${v.key.startsWith("disk:") ? `<button class="pk-iconbtn" type="button" data-removable="${uid}" data-fk="usb:${uid}" data-pk-tip="Wechseldatenträger: darf fehlen, kein Alarm, solange er nicht angesteckt ist" aria-label="${name} ist ein Wechseldatenträger">${icon("usb")}</button>` : ""}<button class="pk-iconbtn" type="button" data-remove="${uid}" data-fk="rm:${uid}" data-pk-tip="Aus der Inventur entfernen" aria-label="${name} aus der Inventur entfernen">${icon("trash")}</button>` });
 }
 // svcRows: the rows of a section under group headings ("System 5"), each heading with a checkbox for its group.
 function svcRows(list, rowFn, selectable) {
@@ -840,6 +850,7 @@ function svcRows(list, rowFn, selectable) {
   }).join("");
 }
 function svcSection({ id, title, count, sub = "", rows, open = true, selectable = true, extra = "" }) {
+  if (!ckHost.edit) { selectable = false; extra = ""; }
   return foldPanel({ id: "sv:" + id, title, count, sub, open, attrs: "data-sec", body: `${extra ? `<div class="mo-tools">${extra}</div>` : ""}
     <div class="pk-tablewrap"><table class="pk-table pk-table--stack mo-svc"><thead><tr><th><div class="mo-pick">${selectable ? selBox("data-sela", `Alle in ${title} auswählen`) : ""}<div>Dienst</div></div></th><th>Zustand</th><th>Werte</th><th class="pk-col-1280">6 Std.</th><th class="pk-col-1280">Seit</th><th><span class="pk-sr">Aktionen</span></th></tr></thead>
     <tbody>${rows}<tr data-none hidden><td colspan="6" class="pk-muted">Keine Treffer.</td></tr></tbody></table></div>` });
@@ -870,7 +881,7 @@ function svcList(dv, st, alerts = []) {
     qu.length ? svcSection({ id: "quiet", title: "Nur Anzeige", count: qu.length, sub: "werden aufgezeichnet, lösen aber keinen Alarm aus", rows: svcRows(qu, row, true) }) : "",
     hid.length ? svcSection({ id: "off", title: "Ausgeblendet", count: off, sub: "werden nicht angezeigt und nicht aufgezeichnet", rows: svcRows(hid, (h) => svcHiddenRow(h, sel), true), open: false }) : "",
   ].join("");
-  const bulk = `<div class="pk-panel mo-bulk" data-sv-bulk role="region" aria-label="Ausgewählte Dienste" hidden><b data-sv-n aria-live="polite"></b>
+  const bulk = !ckHost.edit ? "" : `<div class="pk-panel mo-bulk" data-sv-bulk role="region" aria-label="Ausgewählte Dienste" hidden><b data-sv-n aria-live="polite"></b>
     ${RULE_MODES.map(([m, , ic, sub]) => `<button class="pk-btn${m === "alert" ? "" : " pk-btn--plain"} pk-btn--small" type="button" data-bulk="${m}" data-fk="b:${m}" data-pk-tip="${esc(sub)}">${icon(ic)} ${esc(RULE_MODE_SHORT[m])}</button>`).join("")}
     <button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-bulk-ack data-fk="b:ack" data-pk-tip="Keine Erinnerungen mehr, bis es schlimmer wird">${icon("check")} Quittieren</button>
     <button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-bulk-clear data-fk="b:clear">Auswahl aufheben</button></div>`;
