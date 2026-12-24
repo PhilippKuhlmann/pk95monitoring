@@ -176,7 +176,8 @@ func TestRestoreBackup(t *testing.T) {
 
 func sqlite(t *testing.T, path string, stmts ...string) {
 	t.Helper()
-	db, err := sql.Open("sqlite", path)
+	// the store under test may be writing to the same file: wait for it like the store itself
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}

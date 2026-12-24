@@ -122,7 +122,7 @@ function fmtAgo(ts) {
 function fmtSince(ts) {
   if (!ts) return "";
   const s = Math.max(0, Math.round(Date.now() / 1000 - ts));
-  if (s < 60) return "seit weniger als 1 Min.";
+  if (s < 60) return "seit eben";
   if (s < 3600) return `seit ${Math.floor(s / 60)} Min.`;
   if (s < 86400) return `seit ${Math.floor(s / 3600)} Std.`;
   const d = Math.floor(s / 86400);

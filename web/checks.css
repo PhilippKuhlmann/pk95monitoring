@@ -30,7 +30,7 @@
 /* ---- rows that lead to a page, rows with a checkbox ---- */
 .mo-rowlink { cursor: pointer; }
 .pk .pk-table td a { color: var(--pk-ink); text-decoration: none; overflow-wrap: anywhere; }
-.pk-table td { overflow-wrap: break-word; }
+.pk-table td:where(:not(.pk-break--any)) { overflow-wrap: break-word; }
 .pk-table td b { overflow-wrap: anywhere; } /* a long name without a blank must not widen the table */
 @media (min-width: 1024px) { :is([data-table="nodes"], [data-table="guests"], [data-table="storage"]) td:first-child { min-width: 160px; } } /* and an ordinary one stays readable */
 .pk .pk-table td a:hover { color: var(--pk-blue-text); text-decoration: underline; }

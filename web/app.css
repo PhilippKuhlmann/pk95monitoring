@@ -44,6 +44,7 @@ body:not([data-role="admin"]) #page a:not(.pk-btn):is([href^="/settings"], [href
 
 /* ---- device list: folders and what lies in them ---- */
 @media (min-width: 641px) { [data-table="devices"] td:first-child:not([colspan]) { width: 32%; } }
+.mo-tree .pk-badge { white-space: normal; }
 .mo-tree { padding-left: calc(16px + var(--mo-depth, 0) * 22px) !important; }
 .mo-folder { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 32px; }
 .mo-folder__open { display: flex; align-items: center; gap: 8px; padding: 4px 0; border: 0; background: none; color: var(--pk-ink); font: inherit; cursor: pointer; }

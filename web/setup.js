@@ -16,7 +16,7 @@ function agentList(list, version) {
       const st = devState(d);
       const old = isVer(d.agent_version) && isVer(version) && cmpVer(d.agent_version, version) < 0;
       return `<tr class="${st === "disabled" ? "pk-table__off" : ""}">
-        <td><a href="/devices/${enc(d.id)}" data-go>${esc(d.name)}</a><div class="pk-small pk-muted pk-mono">${esc(d.host || "")}</div>${d.parent_id ? `<small class="pk-alt-1280">gehört zu ${esc(d.parent_name || "einem Gerät")}</small>` : ""}<small class="pk-alt-800">${esc(d.platform || OS_LABELS[d.os] || d.os || "")}</small></td>
+        <td><a href="/devices/${enc(d.id)}" data-go>${esc(d.name)}</a><div class="pk-small pk-muted pk-mono">${esc(d.host || "")}</div>${d.parent_id ? `<small class="pk-alt-1280 pk-break--any">gehört zu ${esc(d.parent_name || "einem Gerät")}</small>` : ""}<small class="pk-alt-800">${esc(d.platform || OS_LABELS[d.os] || d.os || "")}</small></td>
         <td data-label="Zustand">${statePill(st)}</td>
         <td data-label="Gehört zu" class="pk-col-1280">${d.parent_id ? `<a href="/devices/${enc(d.parent_id)}" data-go>${esc(d.parent_name || "Gerät")}</a>` : '<span class="pk-muted">—</span>'}</td>
         <td data-label="Betriebssystem" class="pk-col-800">${esc(d.platform || "—")}<div class="pk-small pk-muted">${esc(OS_LABELS[d.os] || d.os || "")}</div></td>

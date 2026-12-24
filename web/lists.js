@@ -69,7 +69,7 @@ PAGES["/reports"] = async (el, token) => {
       : `<p class="mo-none">Keine Alarme der Checks, ${d.outages ? "nur Ausfälle der Erreichbarkeit." : "alles in Ordnung."}</p>`;
     const has = (d) => d.checks.length || d.outages;
     const subOf = (d) => [d.guest ? `${guestLabel(d.guest)} auf ${d.host}` : TYPE_LABELS[d.type] || d.type, d.guest ? "" : d.group, d.enabled ? "" : "deaktiviert", d.covered < r.to - r.from - 60 ? `erfasst seit ${fmtDay(r.to - d.covered)}` : ""].filter(Boolean).join(", ");
-    const rows = devs.map((d, i) => `<tr><td><a href="${d.guest ? checkPath(d.id, d.guest) : `/devices/${enc(d.id)}`}" data-go><b>${esc(d.name)}</b></a><small>${esc(subOf(d))}</small></td>
+    const rows = devs.map((d, i) => `<tr><td><a href="${d.guest ? checkPath(d.id, d.guest) : `/devices/${enc(d.id)}`}" data-go><b>${esc(d.name)}</b></a><small class="pk-break--any">${esc(subOf(d))}</small></td>
       ${td("Verfügbarkeit", availBar(d.availability), "", d.availability)}
       ${td("Ausfälle", zeroOr(d.outages), "pk-table__num")}${td("Ausfallzeit", durOrDash(d.downtime) + (d.impaired ? `<small class="pk-alt-1280">beeinträchtigt ${esc(fmtUptime(d.impaired))}</small>` : ""), "pk-table__num", d.downtime)}${td("Längster Ausfall", durOrDash(d.longest), "pk-table__num pk-col-1440", d.longest)}
       ${td("Beeinträchtigt", durOrDash(d.impaired) + (d.impairments ? `<small>${d.impairments}-mal</small>` : ""), "pk-table__num pk-col-1280", d.impaired)}${td("Hinweise", zeroOr(d.notes), "pk-table__num pk-col-800")}
@@ -230,7 +230,7 @@ PAGES["/updates"] = async (el, token) => {
     const body = list.map((r) => {
       const pend = n(r.pending), secN = n(r.security), age = n(r.age), fail = n(r.failed), path = checkPath(r.device_id, r.check_key);
       const what = r.titles ? esc(r.titles) : esc(r.message);
-      return `<tr class="mo-rowlink" data-href="${path}"><td><a href="${path}" data-go><b>${esc(r.check_key === "updates" ? r.device : r.device + ", " + r.name.replace(/^Updates /, ""))}</b></a><small>${esc([r.platform || TYPE_LABELS[r.type] || r.type, r.group].filter(Boolean).join(", "))}</small></td>
+      return `<tr class="mo-rowlink" data-href="${path}"><td><a href="${path}" data-go><b>${esc(r.check_key === "updates" ? r.device : r.device + ", " + r.name.replace(/^Updates /, ""))}</b></a><small class="pk-break--any">${esc([r.platform || TYPE_LABELS[r.type] || r.type, r.group].filter(Boolean).join(", "))}</small></td>
         ${td("Zustand", ackOr(r), "", stateVal(r))}
         ${td("Ausstehend", pend == null ? DASH : zeroOr(pend) + (secN ? ` ${pill(`${secN} Sicherheit`, "yellow")}` : ""), "pk-table__num", pend ?? "")}
         ${td("Letzte Installation", r.last_install ? `${esc(r.last_install.slice(0, 10))}<small${age >= 35 ? ' class="mo-red"' : ""}>vor ${age} ${age === 1 ? "Tag" : "Tagen"}</small>` : DASH, "pk-nowrap pk-col-800", age ?? "")}
@@ -321,7 +321,7 @@ PAGES["/backups"] = async (el, token) => {
       const path = checkPath(r.device_id, r.check_key);
       return `<tr class="mo-rowlink" data-href="${path}"><td><a href="${path}" data-go><b>${esc(r.name)}</b></a><small>${esc([BAK_KINDS[r.kind] || r.kind, r.job_type].filter(Boolean).join(", "))}</small>${msgOf(r)}</td>
         ${td("Zustand", quiet(r), "", stateVal(r))}
-        ${td("Quelle", `${source(r)}${r.group ? `<small>${esc(r.group)}</small>` : ""}`)}
+        ${td("Quelle", `${source(r)}${r.group ? `<small>${esc(r.group)}</small>` : ""}`, "pk-break--any")}
         ${td("Letzte Sicherung", age(r), "pk-nowrap", r.age ?? "")}
         ${td("Ergebnis", esc(r.result || "—"), "pk-col-1280")}
         ${td("Ziel", esc(r.target || "—"), "pk-col-800")}
@@ -356,7 +356,7 @@ PAGES["/backups"] = async (el, token) => {
           <p>Proxmox Backup Server: neueste Sicherung je Gruppe, fehlgeschlagene Verifizierung (kritisch), Verify-, Sync-, Prune- und Garbage-Collection-Jobs der letzten 7 Tage. Host-Sicherungen werden wie Gäste nach Alter bewertet.</p></div></details>`
         : `<div class="pk-panel">${empty(backups.length ? "Kein Handlungsbedarf" : "Noch keine Sicherungen", backups.length ? "Alle Sicherungen sind in Ordnung." : "Proxmox VE liefert die letzte Sicherung je Gast automatisch (der Token braucht dafür Leserechte auf die Sicherungsspeicher, Rolle PVEAuditor). Veeam-Server und Proxmox Backup Server fügst du oben rechts hinzu.", "", "archive")}</div>`) +
       (stores.length ? listPanel("Sicherungsziele", "", tableOf("backup-stores", ["Ziel", "Server", "Belegung", "#Frei"], stores.map((x) => `<tr class="mo-rowlink" data-href="${checkPath(x.device_id, x.check_key)}"><td><a href="${checkPath(x.device_id, x.check_key)}" data-go><b>${esc(x.name)}</b></a>${x.state !== "ok" ? ` ${statePill(x.state)}` : ""}</td>
-          ${td("Server", esc(x.device))}${td("Belegung", x.usage != null ? pctBar(x.usage) : `<span class="pk-muted">${x.absent ? "nicht angesteckt" : "unbekannt"}</span>`, "", x.usage ?? "")}
+          ${td("Server", esc(x.device), "pk-break--any")}${td("Belegung", x.usage != null ? pctBar(x.usage) : `<span class="pk-muted">${x.absent ? "nicht angesteckt" : "unbekannt"}</span>`, "", x.usage ?? "")}
           ${td("Frei", x.total != null && x.used != null ? `${esc(fmtBytes(Math.max(0, x.total - x.used)))}<small>von ${esc(fmtBytes(x.total))}</small>` : DASH, "pk-table__num pk-nowrap", x.total != null && x.used != null ? x.total - x.used : "")}</tr>`), false)) : "") +
       listPanel("Backup-Server", "", servers.length ? tableOf("backup-servers", ["Server", "Zustand", "Version@800", "Letzte Abfrage"], servers.map((v) => `<tr><td><a href="/devices/${enc(v.id)}" data-go><b>${esc(v.name)}</b></a><small><span class="pk-mono pk-nowrap">${esc(v.host)}</span>, ${esc(TYPE_LABELS[v.type] || v.type)}</small>${msgOf(v)}</td>
             ${td("Zustand", statePill(v.state), "", stateVal(v))}${td("Version", esc(v.version || "—"), "pk-col-800")}${td("Letzte Abfrage", v.last_poll ? esc(fmtAgo(v.last_poll)) : DASH, "pk-nowrap", v.last_poll || 0)}
@@ -409,7 +409,7 @@ PAGES["/expiry"] = async (el, token) => {
       const path = checkPath(r.device_id, r.check_key);
       return `<tr class="mo-rowlink" data-href="${path}"><td><a href="${path}" data-go><b>${esc(r.name)}</b></a><small>${esc(KIND_WORD[r.kind] || KIND_WORD.cert)}${r.state !== "ok" ? `: ${esc(r.message)}` : ""}</small></td>
         ${td("Zustand", ackOr(r), "", stateVal(r))}
-        ${td("Gerät", `${esc(r.device)}${r.group ? `<small>${esc(r.group)}</small>` : ""}`)}
+        ${td("Gerät", `${esc(r.device)}${r.group ? `<small>${esc(r.group)}</small>` : ""}`, "pk-break--any")}
         ${td("Restlaufzeit", left(r), "pk-nowrap", days(r) == null ? 1e6 : 5e5 + days(r))}
         ${td(r.kind === "storage" ? "Voll am" : "Gültig bis", `${r.until ? esc(r.until.slice(0, 10)) : DASH}${r.kind === "storage" ? "<small>Prognose</small>" : ""}`, "pk-nowrap pk-col-800", days(r) == null ? 1e6 : 5e5 + days(r))}
         ${td("Details", esc(r.detail || "—"), "pk-col-1280")}</tr>`;
@@ -598,7 +598,7 @@ PAGES["/eventlog"] = async (el, token) => {
         ["Aktive Regeln", rules.filter((r) => r.enabled).length, `von ${rules.length}, ${int(data.windows)} Windows, ${int(data.linux)} Linux`, "", "check"],
         ["Ausnahmen", ign.length, "ignorierte Meldungen", "", "eye-off"]]) +
       (bad.length ? listPanel("Auffällig", "", tableOf("eventlog-bad", ["Regel", "Zustand", "Gerät", "Meldung"], bad.map((r) => `<tr class="mo-rowlink" data-href="${checkPath(r.device_id, r.check_key)}"><td><a href="${checkPath(r.device_id, r.check_key)}" data-go><b>${esc(r.name)}</b></a></td>
-          ${td("Zustand", ackOr(r), "", stateVal(r))}${td("Gerät", `${esc(r.device)}${r.group ? `<small>${esc(r.group)}</small>` : ""}`)}${td("Meldung", esc(r.message))}</tr>`), false)) : "") +
+          ${td("Zustand", ackOr(r), "", stateVal(r))}${td("Gerät", `${esc(r.device)}${r.group ? `<small>${esc(r.group)}</small>` : ""}`, "pk-break--any")}${td("Meldung", esc(r.message))}</tr>`), false)) : "") +
       listPanel("Gemeldete Ereignisse", `<label class="pk-search">${icon("search")}<span class="pk-sr">Ereignisse durchsuchen</span><input class="pk-input" type="search" data-ev-find placeholder="Ereignisse suchen" value="${esc(find)}"></label>`,
         shown.length ? eventTable(shown, { ignore: true }) : empty(events.length ? "Nichts gefunden" : "Keine Ereignisse", events.length ? "" : "Keine Regel hat zurzeit Ereignisse gefunden, oder alle gefundenen sind ignoriert.", "", "eventlog"),
         "Gezeigt werden die letzten Ereignisse je Regel (höchstens 10), die nicht ignoriert sind.") +

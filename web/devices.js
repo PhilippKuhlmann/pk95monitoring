@@ -35,7 +35,7 @@ PAGES["/devices"] = async (el, token) => {
   const folderDevs = (node) => [...node.devs, ...[...node.kids.values()].flatMap(folderDevs)];
   const devRow = (d, depth, showGroup) => {
     const st = devState(d);
-    const meta = [d.host ? `<span class="pk-mono pk-nowrap">${esc(d.host)}</span>` : "", `<span${d.platform ? ` data-pk-tip="${esc(d.platform)}"` : ""}>${esc(TYPE_LABELS[d.type] || d.type)}</span>`, showGroup && d.group ? esc(d.group) : ""].filter(Boolean).join(", ");
+    const meta = [d.host ? `<span class="pk-mono pk-nowrap">${esc(d.host)}</span>` : "", `<span${d.platform ? ` data-pk-tip="${esc(d.platform)}"` : ""}>${esc(TYPE_LABELS[d.type] || d.type)}</span>`, showGroup && d.group ? `<span class="pk-break--any">${esc(d.group)}</span>` : ""].filter(Boolean).join(", ");
     const msg = d.message && st !== "ok" && st !== "disabled" ? `<small class="mo-clamp" data-pk-tip="${esc(d.message)}">${esc(d.message)}</small>` : "";
     const load = [["CPU", d.cpu], ["RAM", d.mem], ["Platte", d.disk]].filter(([, v]) => isNum(v)).map(([l, v]) => `<span class="pk-nowrap">${l} ${Math.round(v)} %</span>`).join(", ");
     return `<tr class="mo-rowlink${st === "disabled" ? " pk-table__off" : ""}" data-href="/devices/${enc(d.id)}" data-did="${esc(d.id)}">

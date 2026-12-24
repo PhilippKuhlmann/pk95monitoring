@@ -6,7 +6,7 @@ const NR_KINDS = [["reach", "Erreichbarkeit"], ["checks", "Checks"], ["updates",
 
 // nrTargets renders the folders and devices of a rule ("Alle Geräte" when none).
 function nrTargets(r, names) {
-  const parts = [...(r.folders || []).map((f) => `<span class="pk-nowrap">${icon("folder", "mo-inline")}${esc(f)}</span>`), ...(r.devices || []).map((id) => esc(names[id] || id))];
+  const parts = [...(r.folders || []).map((f) => `<span class="pk-break--any">${icon("folder", "mo-inline")}${esc(f)}</span>`), ...(r.devices || []).map((id) => esc(names[id] || id))];
   return parts.length ? parts.join(", ") : "<b>Alle Geräte</b>";
 }
 function nrWays(mail, mailTo, tg, hook, defMail) {
