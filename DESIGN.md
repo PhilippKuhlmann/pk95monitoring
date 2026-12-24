@@ -754,7 +754,8 @@ rule exists, only the enabled rules decide (alerts no rule matches are not sent;
 - Charts (`internal/core/charts.go`, drawn as PNG by `internal/chart`): mails and Telegram (`telegram_files`) show
   the course of the metrics that broke their threshold – alert, reminder, escalation and "Wieder OK" (at most 3), the
   summary one per metric over the quiet time (at most 8, open and critical first) – with the limits and the alert
-  periods marked. `alerts.metrics` keeps those metrics with the limits of that time. Period: 6 h, fill levels and wear
+  periods marked. The latest value has a dot in the colour of its state and its label beside the chart, with "wieder OK"
+  once the alert is over (`chart.Mark`). `alerts.metrics` keeps those metrics with the limits of that time. Period: 6 h, fill levels and wear
   7 days, a storage forecast 30 days of its fill level; longer for an older alert. An alert without a threshold shows
   traffic or response time when the check has them. No chart for ages, remaining days and update counts. They are
   drawn while sending (`notify.Message.Pictures`); an error only costs the picture, never the notification.

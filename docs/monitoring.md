@@ -246,7 +246,8 @@ entscheiden nur sie – je Regel:
 
 **Diagramm in der Mail:** Geht es um einen Messwert (CPU, Arbeitsspeicher, Netzwerk, IO-Wartezeit, Festplatte …),
 zeigt die Mail seinen Verlauf mit den Schwellwerten und dem markierten Alarm, auch bei „Wieder OK“ und in der
-Zusammenfassung der Ruhezeit. Telegram bekommt das Diagramm als Bild.
+Zusammenfassung der Ruhezeit. Ein Punkt am Ende der Linie zeigt den aktuellen Wert, daneben steht er als Zahl – grün mit
+„wieder OK“, sobald der Alarm vorbei ist. Telegram bekommt das Diagramm als Bild.
 
 Wer über mehrere Regeln dran ist, bekommt jede Meldung nur einmal. Systemmeldungen gehen immer an alle Wege.
 
