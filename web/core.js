@@ -228,7 +228,14 @@ function setInstance(name) {
   state.instance = name || "";
   const t = qs("[data-inst]");
   if (t) { t.textContent = state.instance; t.hidden = !state.instance; }
-  document.title = state.instance ? `${state.instance} – PK95 Monitoring` : "PK95 Monitoring";
+  drawTitle();
+}
+
+// drawTitle names the browser tab: the app first, because a tab cuts off the end, then the page and the
+// name of this instance. Without an argument the page stays the same.
+function drawTitle(page = state.page) {
+  state.page = page;
+  document.title = ["PK95 Monitoring", page, state.instance].filter(Boolean).join(" - ");
 }
 
 // ---------- alert indicator (top bar) ----------
@@ -281,6 +288,7 @@ const ERRORS = {
 function errorView(el, status, text = "") {
   const [title, about, ic] = ERRORS[status] || (status >= 500 ? ERRORS[500] : ["Die Seite konnte nicht geladen werden", "", "warn"]);
   const again = status !== 403 && status !== 404;
+  drawTitle(title);
   el.innerHTML = pageHead(title) + empty(text || about, text && about !== text ? about : "", again ? `<button class="pk-btn" type="button" data-again>Noch einmal versuchen</button>` : `<a class="pk-btn" href="/" data-go>Zur Übersicht</a>`, ic);
   if (again) qs("[data-again]", el).onclick = render;
 }
@@ -307,6 +315,8 @@ async function render() {
     const cur = navPath(location.pathname);
     qsa(".pk-nav a").forEach((a) => { if (navOn(a.getAttribute("href"), cur)) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   }
+  const at = navPath(location.pathname), entry = NAV.find((n) => n.path && (n.path === at || (n.path !== "/" && at.startsWith(n.path + "/"))));
+  drawTitle(!entry ? "Übersicht" : entry.path === "/settings" && !can("admin") ? "Mein Konto" : entry.label);
   const page = route(location.pathname);
   const el = qs("#page");
   const token = pageToken;
@@ -442,6 +452,7 @@ const deviceName = () => ([[/iPhone/, "iPhone"], [/iPad/, "iPad"], [/Android/, "
 
 // ---------- sign-in and setup ----------
 function sheet(title, body, foot) {
+  drawTitle(title);
   return `<div class="pk-sheetpage pk-sheetpage--plan">
     ${themeBtn(" pk-sheetpage__corner")}
     <main class="pk-sheet"><div class="pk-sheet__strip"><span>${esc(title)}</span><span>${esc(state.version)}</span></div>
