@@ -277,7 +277,11 @@ func (c *Core) saveProgress(oa *openAlert) {
 // passes the severity filter. Caller holds c.mu.
 func (c *Core) notifyAlert(oa *openAlert, d model.Device, m notify.Message, gate string, ok bool) {
 	defer c.saveProgress(oa)
-	m.Pictures = c.alertPictures(oa.a)
+	a := oa.a
+	if ok { // endAlert sets the end only in the database
+		a.Ended = c.Now().Unix()
+	}
+	m.Pictures = c.alertPictures(a)
 	ref := alertRef{Alert: oa.a.ID, End: ok}
 	if len(c.nrules) == 0 {
 		c.send(m, gate, ref)

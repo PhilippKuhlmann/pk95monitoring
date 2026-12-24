@@ -53,6 +53,7 @@ type chartJob struct {
 	metric                   model.AlertMetric // Name "" = no threshold: see nativeCharts
 	from, to                 int64             // at least this period (0 = by the kind of the metric)
 	spans                    []chart.Span
+	ended                    bool           // the alert is over (of several: all)
 	current                  []model.Metric // values of the check at time at, maybe not stored yet
 	at                       int64
 }
@@ -68,7 +69,7 @@ func alertJobs(a model.Alert, now int64) []chartJob {
 		end = now
 	}
 	base := chartJob{device: a.DeviceID, check: a.CheckKey, checkName: a.CheckName, to: now,
-		spans: alertSpans(a, end)}
+		spans: alertSpans(a, end), ended: a.Ended > 0}
 	if len(a.Metrics) == 0 {
 		return []chartJob{base}
 	}
@@ -134,6 +135,7 @@ func (c *Core) digestPictures(alerts []model.Alert, from, to int64) func() notif
 			rank[k] = max(rank[k], r)
 			if i, ok := index[k]; ok {
 				jobs[i].spans = append(jobs[i].spans, j.spans...)
+				jobs[i].ended = jobs[i].ended && j.ended
 				continue
 			}
 			j.prefix, j.from, j.to = a.DeviceName, from, max(to, now)
@@ -294,11 +296,32 @@ func (c *Core) drawChart(j chartJob, list []store.Series) ([]byte, string, error
 			ch.Limits = append(ch.Limits, chart.Limit{Value: *v, Label: "Kritisch " + op + fmtLimit(*v, unit), Crit: true})
 		}
 	}
+	if ps := ch.Lines[0].Points; len(ps) > 0 {
+		ch.Mark = j.mark(ps[len(ps)-1].Avg, unit)
+	}
 	data, err := ch.PNG()
 	if err != nil {
 		return nil, "", err
 	}
 	return data, j.caption(main, ch.Lines[0].Points, unit), nil
+}
+
+// mark labels the latest value v: "0 %" with "wieder OK" once the alert is over. Within the limits
+// of an open alert (one that waits, or that another value keeps open) it says nothing about the state.
+func (j chartJob) mark(v float64, unit string) *chart.Mark {
+	m := &chart.Mark{Label: fmtValue(v, unit)}
+	broken := func(limit *float64) bool {
+		return limit != nil && j.metric.Name != forecastMetric && (j.metric.Below && v <= *limit || !j.metric.Below && v >= *limit)
+	}
+	switch {
+	case broken(j.metric.Crit):
+		m.Level = chart.Crit
+	case broken(j.metric.Warn):
+		m.Level = chart.Warn
+	case j.ended:
+		m.Level, m.Note = chart.OK, "wieder OK"
+	}
+	return m
 }
 
 // caption names the chart and its extreme value: "srv-pve02: IO-Wartezeit – höchster Wert 33 %

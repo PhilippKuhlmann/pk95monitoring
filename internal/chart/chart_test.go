@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"image/png"
 	"math"
+	"strings"
 	"testing"
 	"time"
 )
@@ -45,6 +46,54 @@ func TestPNG(t *testing.T) {
 	}
 }
 
+// The mark of the latest value is drawn in the colour of its state, with its label beside the chart.
+func TestMark(t *testing.T) {
+	from := time.Date(2026, 12, 24, 5, 0, 0, 0, time.Local).Unix()
+	fall := line(from, 361, func(i int) float64 { // back to normal with the very last value
+		if i < 300 || i == 360 {
+			return 0
+		}
+		return 32
+	})
+	count := func(l Line, m *Mark, col color.NRGBA) (inside, beside int) {
+		t.Helper()
+		b, err := Chart{Unit: "%", From: from, To: from + 6*3600, Lines: []Line{l}, Mark: m}.PNG()
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for y := range img.Bounds().Dy() {
+			for x := range img.Bounds().Dx() {
+				if color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA) != col {
+					continue
+				}
+				if x < (Width-60)*scale {
+					inside++
+				} else {
+					beside++
+				}
+			}
+		}
+		return inside, beside
+	}
+	for level, col := range map[Level]color.NRGBA{OK: okCol, Warn: warnCol, Crit: critCol} {
+		if in, out := count(fall, &Mark{Label: "0 %", Note: "wieder OK", Level: level}, col); in < 50 || out < 100 {
+			t.Errorf("level %d: %d pixels in the chart, %d beside it", level, in, out)
+		}
+	}
+	if in, out := count(fall, nil, okCol); in+out != 0 {
+		t.Errorf("no mark: %d pixels", in+out)
+	}
+	// a line that ends hours before the chart does not show the value of now
+	old := Line{Points: fall.Points[:200]}
+	if in, out := count(old, &Mark{Label: "0 %", Level: OK}, okCol); in+out != 0 {
+		t.Errorf("old value: %d pixels", in+out)
+	}
+}
+
 // Odd input gives a picture or ErrNoData, never a panic or an endless loop.
 func TestPNGOddInput(t *testing.T) {
 	from := time.Date(2026, 3, 28, 12, 0, 0, 0, time.Local).Unix() // summer time begins the next day
@@ -63,6 +112,7 @@ func TestPNGOddInput(t *testing.T) {
 		"constant":  {Chart{Unit: "V", From: from, To: from + 3600, Lines: []Line{line(from, 60, func(int) float64 { return 230 })}}, false},
 		"tiny":      {Chart{Unit: "ms", From: from, To: from + 3600, Lines: []Line{line(from, 60, func(int) float64 { return 1e-9 })}}, false},
 		"huge":      {Chart{Unit: "B", From: from, To: from + 35*86400, Lines: []Line{line(from, 60, func(int) float64 { return 1e30 })}}, false},
+		"mark":      {Chart{From: from, To: from + 60, Lines: []Line{{Points: []Point{{TS: from + 60, Avg: 1, Min: 1, Max: 1}}}}, Mark: &Mark{Label: strings.Repeat("0", 300)}}, false},
 		"two":       {Chart{Unit: "B/s", From: from, To: from + 2*86400, Lines: []Line{one, one}}, false},
 	} {
 		b, err := c.ch.PNG()
