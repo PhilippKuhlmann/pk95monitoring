@@ -6,7 +6,7 @@ Bauen, testen, Demo-Modus und Releases.
 
 ```bash
 make test        # go test -race ./... (alle Gegenstellen simuliert: internal/fake)
-make check       # go vet (auch für die Linux-/Windows-Dateien des Agents), gofmt, node --check web/app.js
+make check       # go vet (auch für die Linux-/Windows-Dateien des Agents), gofmt, node --check für web/*.js
 make vuln        # bekannte Sicherheitslücken in Go und den Modulen (govulncheck, mit der Go-Version aus go.mod)
 make demo        # Agents bauen, Demo auf http://127.0.0.1:18096 (Code in data/demo/setup-code)
 make agents      # dist/agents/pk95agent-{linux-amd64,linux-arm64,windows-amd64.exe}

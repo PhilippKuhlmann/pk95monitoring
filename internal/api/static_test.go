@@ -15,7 +15,7 @@ func TestLoginGraphics(t *testing.T) {
 	const policy = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
 	for name, opt := range map[string]Options{"server": {}, "public demo": {PublicDemo: true}} {
 		s := New(newTestCore(t, t.TempDir()), web.FS, opt)
-		for _, file := range []string{"plans/monitoring.svg", "plans/monitoring-dark.svg"} {
+		for _, file := range []string{"ui/plans/monitoring.svg", "ui/plans/monitoring-dark.svg", "ui/logos/monitoring.svg"} {
 			want, err := fs.ReadFile(web.FS, file)
 			if err != nil {
 				t.Fatal(err)

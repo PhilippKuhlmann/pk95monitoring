@@ -501,8 +501,9 @@ Seite aktualisiert sich jede Minute.
   macht den alten ungültig. Ausgeschaltet zeigt der Link nichts an. Suchmaschinen werden ausgeschlossen.
 
 Soll nur die Statusseite aus dem Internet erreichbar sein, gibt der Reverse Proxy `/status/`, `/api/status/` und die
-statischen Dateien (`/status.js`, `/style.css`, `/theme.js`, `/logo.svg`, `/fonts/`) frei und den Rest (Anmeldung,
-Agents) nur intern.
+statischen Dateien (`/status.js`, `/app.css` und `/ui/`) frei und den Rest (Anmeldung, Agents) nur intern.
+Bis Version 1.6 hießen sie `/status.js`, `/style.css`, `/theme.js`, `/logo.svg` und `/fonts/`: Nach dem Update die
+Freigabe im Reverse Proxy anpassen, sonst erscheint die Statusseite ohne Gestaltung.
 
 ## Sicherungen (Übersicht)
 

@@ -5,16 +5,31 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>PK95 Monitoring</title>
-  <link rel="icon" href="/logo.svg" type="image/svg+xml">
-  <link rel="preload" href="/fonts/SpaceGrotesk-Regular.woff2" as="font" type="font/woff2" crossorigin>
-  <script src="/theme.js"></script>
-  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="/ui/logos/monitoring.svg" type="image/svg+xml">
+  <link rel="preload" href="/ui/fonts/SpaceGrotesk-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/ui/theme.js"></script>
+  <link rel="stylesheet" href="/ui/pk95-ui.css">
+  <link rel="stylesheet" href="/checks.css">
+  <link rel="stylesheet" href="/app.css">
 </head>
-<body>
+<body class="pk">
   <div id="app"></div>
-  <div class="toasts" id="toasts" aria-live="polite"></div>
-  <noscript><p style="padding:24px">PK95 Monitoring braucht JavaScript.</p></noscript>
+  <noscript><p class="pk-main">PK95 Monitoring braucht JavaScript.</p></noscript>
   <script src="/status.js"></script>
-  <script src="/app.js"></script>
+  <script src="/ui/pk95-ui.js"></script>
+  <script src="/helpers.js"></script>
+  <script src="/checks.js"></script>
+  <script src="/charts.js"></script>
+  <script src="/core.js"></script>
+  <script src="/overview.js"></script>
+  <script src="/devices.js"></script>
+  <script src="/map.js"></script>
+  <script src="/device.js"></script>
+  <script src="/alerts.js"></script>
+  <script src="/check.js"></script>
+  <script src="/lists.js"></script>
+  <script src="/dashboards.js"></script>
+  <script src="/setup.js"></script>
+  <script src="/settings.js"></script>
 </body>
 </html>

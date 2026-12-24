@@ -93,7 +93,11 @@ func TestDeviceIconAttached(t *testing.T) {
 
 // The UI has a name and a drawing for every symbol, and offers no other one.
 func TestIconsInUI(t *testing.T) {
-	js, err := os.ReadFile("../../web/app.js")
+	js, err := os.ReadFile("../../web/checks.js") // SYMBOLS
+	if err != nil {
+		t.Fatal(err)
+	}
+	drawings, err := os.ReadFile("../../web/helpers.js") // ICONS
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +106,7 @@ func TestIconsInUI(t *testing.T) {
 	var got []string
 	for _, m := range regexp.MustCompile(`(\w+): \["[^"]+", "([\w-]+)"\]`).FindAllStringSubmatch(block, -1) {
 		got = append(got, m[1])
-		if !strings.Contains(string(js), "\n\""+m[2]+"\": \"M") {
+		if !strings.Contains(string(drawings), "\n\""+m[2]+"\": \"M") {
 			t.Errorf("%s: no drawing %q", m[1], m[2])
 		}
 	}

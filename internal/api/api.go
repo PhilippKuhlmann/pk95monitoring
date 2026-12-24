@@ -115,7 +115,11 @@ func New(c *core.Core, web fs.FS, opt Options) *Server {
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	setSecurityHeaders(w, r)
 	if s.Opt.PublicDemo && !s.demoAllows(r) {
-		writeErr(w, http.StatusForbidden, demoLocked)
+		writeErrPage(w, r, http.StatusForbidden, demoLocked)
+		return
+	}
+	if wantsPage(r) {
+		servePage(w, r, s.mux)
 		return
 	}
 	s.mux.ServeHTTP(w, r)
@@ -909,6 +913,11 @@ func (s *Server) static() http.Handler {
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			// a form of the web UI is sent by its scripts; one that arrives here comes from a page that is gone
+			if wantsPage(r) {
+				writeErrPage(w, r, statusPageExpired, "")
+				return
+			}
 			w.Header().Set("Allow", "GET, HEAD")
 			writeErr(w, http.StatusMethodNotAllowed, "Methode nicht erlaubt.")
 			return
@@ -921,7 +930,12 @@ func (s *Server) static() http.Handler {
 			files.ServeHTTP(w, r2)
 			return
 		}
-		if strings.HasPrefix(p, "fonts/") {
+		if st, err := fs.Stat(s.Web, p); err != nil || st.IsDir() {
+			w.Header().Set("Cache-Control", "no-store")
+			writeErrPage(w, r, http.StatusNotFound, "Diese Datei gibt es nicht.")
+			return
+		}
+		if strings.HasPrefix(p, "ui/fonts/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
 			w.Header().Set("Cache-Control", "no-cache")

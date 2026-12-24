@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="web/logo.svg" width="72" alt="">
+<img src="web/ui/logos/monitoring.svg" width="72" alt="">
 
 # PK95 Monitoring
 

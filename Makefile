@@ -32,8 +32,7 @@ check: vet
 		CGO_ENABLED=0 GOOS="$$os" $(GO) vet ./cmd/pk95agent/... ./internal/agent/...; \
 	done
 	@files="$$(gofmt -l .)"; if [ -n "$$files" ]; then echo "not gofmt-formatted:"; echo "$$files"; exit 1; fi
-	node --check web/app.js
-	node --check web/status.js
+	@set -e; for f in web/*.js web/ui/*.js; do echo "node --check $$f"; node --check $$f; done
 
 # Known vulnerabilities that the code really reaches, in the modules and in Go itself – with the Go
 # version of go.mod, which CI builds the releases with, whatever is installed here.

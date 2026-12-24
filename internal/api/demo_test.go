@@ -63,7 +63,7 @@ func newDemo(t *testing.T) *demoEnv {
 		unlock()
 		fake.PublicBackfillDays, fake.ReportEvery = days, every
 	})
-	e := &demoEnv{db: db, s: New(c, fstest.MapFS{"index.html": {Data: []byte("app")}, "status.html": {Data: []byte("<body>status</body>")}}, Options{PublicDemo: true,
+	e := &demoEnv{db: db, s: New(c, fstest.MapFS{"index.html": {Data: []byte("app")}, "status.html": {Data: []byte(`<body class="pk">status</body>`)}}, Options{PublicDemo: true,
 		TrustedProxies: []netip.Prefix{netip.MustParsePrefix("192.0.2.10/32")}})}
 	e.s.slowDown = 0
 	return e
