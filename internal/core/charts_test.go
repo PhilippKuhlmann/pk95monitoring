@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"image/color"
 	"image/png"
 	"strings"
 	"testing"
 	"time"
 
+	"pk95monitoring/internal/chart"
 	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/notify"
 	"pk95monitoring/internal/store"
@@ -35,6 +37,23 @@ func pictures(t *testing.T, m notify.Message) []string {
 	return out
 }
 
+// marksOK tells whether the first picture of m has the green mark "wieder OK".
+func marksOK(t *testing.T, m notify.Message) bool {
+	t.Helper()
+	img, err := png.Decode(bytes.NewReader(m.Attachments[0].Data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for y := range img.Bounds().Dy() {
+		for x := range img.Bounds().Dx() {
+			if color.NRGBAModel.Convert(img.At(x, y)) == (color.NRGBA{0x15, 0x80, 0x3d, 0xff}) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func TestAlertCharts(t *testing.T) {
 	e, s := notifyEnv(t)
 	id := e.agentDevice(t, "srv", func(d *model.Device) {
@@ -53,6 +72,9 @@ func TestAlertCharts(t *testing.T) {
 	}
 	if c := pictures(t, l[0].m); len(c) != 1 || c[0] != "CPU-Auslastung – höchster Wert 91 % (10:10), zuletzt 91 %" {
 		t.Fatalf("captions: %q", c)
+	}
+	if marksOK(t, l[0].m) {
+		t.Fatal("the alert is marked as over")
 	}
 	if h := notify.HTML(l[0].m); !strings.Contains(h, `src="cid:chart-1@pk95"`) || !strings.Contains(h, ">Verlauf<") {
 		t.Fatal("chart missing in the mail")
@@ -77,6 +99,9 @@ func TestAlertCharts(t *testing.T) {
 		c := pictures(t, x.m)
 		if strings.HasPrefix(x.title, "Wieder OK") != (len(c) == 1) {
 			t.Errorf("%s: %q", x.title, c)
+		}
+		if len(c) == 1 && !marksOK(t, x.m) {
+			t.Errorf("%s: not marked as over", x.title)
 		}
 	}
 
@@ -105,6 +130,34 @@ func TestAlertCharts(t *testing.T) {
 	}
 	if len(causes) != 2 || !causes["cpu"] || causes["svc:app"] {
 		t.Fatalf("threshold causes %v", causes)
+	}
+}
+
+// The latest value is only marked as back to normal when the alert is over and the value is fine.
+func TestChartMark(t *testing.T) {
+	up := model.AlertMetric{Name: "cpu.iowait", Unit: "%", Warn: ptr(30), Crit: ptr(50)}
+	below := model.AlertMetric{Name: "ups.charge", Unit: "%", Warn: ptr(50), Crit: ptr(20), Below: true}
+	for _, c := range []struct {
+		name  string
+		m     model.AlertMetric
+		ended bool
+		v     float64
+		level chart.Level
+		note  string
+	}{
+		{"over", up, true, 0, chart.OK, "wieder OK"},
+		{"open", up, false, 33, chart.Warn, ""},
+		{"open, critical", up, false, 50, chart.Crit, ""},
+		{"open, value fine", up, false, 10, chart.Neutral, ""},
+		{"over, value high", up, true, 31, chart.Warn, ""},
+		{"below, over", below, true, 100, chart.OK, "wieder OK"},
+		{"below, critical", below, false, 15, chart.Crit, ""},
+		{"no threshold, over", model.AlertMetric{}, true, 5, chart.OK, "wieder OK"},
+		{"forecast", model.AlertMetric{Name: forecastMetric, Unit: "d", Warn: ptr(30), Below: true}, false, 20, chart.Neutral, ""},
+	} {
+		if m := (chartJob{metric: c.m, ended: c.ended}).mark(c.v, "%"); m.Level != c.level || m.Note != c.note || m.Label != fmtValue(c.v, "%") {
+			t.Errorf("%s: %+v", c.name, *m)
+		}
 	}
 }
 

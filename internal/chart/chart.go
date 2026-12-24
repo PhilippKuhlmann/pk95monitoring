@@ -48,6 +48,24 @@ type Span struct {
 	Crit     bool
 }
 
+// Level colours the mark of the latest value.
+type Level int
+
+const (
+	Neutral Level = iota // the colour of the line
+	OK
+	Warn
+	Crit
+)
+
+// Mark labels the latest value of the first line: where the value stands now is hard to see in a
+// line that jumps at the very edge of the chart.
+type Mark struct {
+	Label string // the value, e.g. "0 %"
+	Note  string // below it, e.g. "wieder OK"
+	Level Level
+}
+
 // Chart describes one chart. Times are unix seconds, labelled in the local time zone.
 type Chart struct {
 	Unit     string // %, B, B/s, ms, s, min, V, °C, W, "" …
@@ -55,6 +73,7 @@ type Chart struct {
 	Lines    []Line
 	Limits   []Limit
 	Spans    []Span
+	Mark     *Mark // nil = none; left out when the line ends long before To
 }
 
 // ErrNoData is returned when no line has a value within the period.
@@ -69,6 +88,8 @@ const (
 
 	padL, padR, padT, padB = 66, 14, 12, 26
 	legendH                = 20
+	markR                  = 4.5 // radius of the mark
+	markMax                = 110 // widest label of a mark
 )
 
 var (
@@ -77,6 +98,7 @@ var (
 	textCol = color.NRGBA{0x6b, 0x72, 0x80, 0xff}
 	warnCol = color.NRGBA{0xd9, 0x77, 0x06, 0xff}
 	critCol = color.NRGBA{0xdc, 0x26, 0x26, 0xff}
+	okCol   = color.NRGBA{0x15, 0x80, 0x3d, 0xff}
 	lineCol = []color.NRGBA{{0x1f, 0x73, 0xd6, 0xff}, {0x16, 0xa3, 0x4a, 0xff}, {0x1b, 0x4d, 0x8e, 0xff}, {0x59, 0xb0, 0xff, 0xff}}
 )
 
@@ -227,7 +249,15 @@ func (ch Chart) PNG() ([]byte, error) {
 	c := &canvas{img: image.NewRGBA(image.Rect(0, 0, Width*scale, height*scale)), face: face}
 	draw.Draw(c.img, c.img.Bounds(), image.NewUniform(white), image.Point{}, draw.Src)
 
-	const left, right = float64(padL), float64(Width - padR)
+	mark := ch.Mark
+	if mark != nil && !ch.current() {
+		mark = nil
+	}
+	left, right := float64(padL), float64(Width-padR)
+	if mark != nil { // room for its label beside the chart
+		w := max(c.textWidth(mark.Label), c.textWidth(mark.Note))
+		right = min(right, Width-min(w, markMax)-markR-8)
+	}
 	bottom := float64(height - padB)
 	ticks := niceTicks(lo, hi, 4, ch.Unit)
 	y0, y1 := ticks[0], ticks[len(ticks)-1]
@@ -304,6 +334,9 @@ func (ch Chart) PNG() ([]byte, error) {
 		c.rect(x-2, base-10, x+2+c.textWidth(l.Label), base+3, halo)
 		c.text(x, base, 0, l.Label, col)
 	}
+	if mark != nil {
+		c.mark(*mark, ch.Lines[0].Points, X, Y, right, top, bottom)
+	}
 	if len(ch.Lines) > 1 {
 		x := left
 		for i, l := range ch.Lines {
@@ -317,6 +350,27 @@ func (ch Chart) PNG() ([]byte, error) {
 		return nil, err
 	}
 	return b.Bytes(), nil
+}
+
+// current tells whether the first line reaches up to the end of the chart.
+func (ch Chart) current() bool {
+	ps := ch.Lines[0].Points
+	return len(ps) > 0 && ch.To-ps[len(ps)-1].TS <= max((ch.To-ch.From)/40, 60)
+}
+
+// mark draws a dot on the last of ps and its label right of the chart.
+func (c *canvas) mark(m Mark, ps []Point, X func(int64) float64, Y func(float64) float64, right, top, bottom float64) {
+	col := map[Level]color.NRGBA{Neutral: lineCol[0], OK: okCol, Warn: warnCol, Crit: critCol}[m.Level]
+	last := ps[len(ps)-1]
+	p := pt{X(last.TS), Y(last.Avg)}
+	c.stroke([]pt{p}, 2*markR+3, white) // a ring sets it off from the line and the limits
+	c.stroke([]pt{p}, 2*markR, col)
+	x, base := right+markR+5, min(max(p.y+4, top+10), bottom+4)
+	if m.Note != "" {
+		base = min(max(p.y-2, top+10), bottom-9)
+		c.text(x, base+13, 0, m.Note, col)
+	}
+	c.text(x, base, 0, m.Label, col)
 }
 
 // labelPlace finds the place for the label of a limit at height y where it covers the lines
