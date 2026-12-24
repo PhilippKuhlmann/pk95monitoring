@@ -822,7 +822,7 @@ function screenPage() {
       const cur = cfg && cfg.boards[at], i = cur ? n.boards.findIndex((b) => b.id === cur.id) : 0;
       cfg = n; locked = failed = "";
       root.setAttribute("data-theme", cfg.theme);
-      document.title = `${cfg.name} – PK95 Monitoring`;
+      document.title = ["PK95 Monitoring", cfg.name, cfg.instance].filter(Boolean).join(" - ");
       await show(Math.max(0, i));
     } catch (e) { trouble(e); }
   };
@@ -1026,6 +1026,7 @@ async function boardPage(el, token, home) {
   const draw = () => {
     const edit = boardEdit === b.id;
     const list = boards.map((x) => (x.id === b.id ? b : x));
+    if (!home && token === pageToken) drawTitle(b.name);
     el.innerHTML = pageHead(home ? "Übersicht" : "Dashboards", home ? "&nbsp;" : intro, home && !edit ? ovActions(true) : edit
       ? `<button class="pk-btn pk-btn--plain" type="button" data-b-tile>${icon("plus")} Kachel hinzufügen</button><button class="pk-btn" type="button" data-b-edit>${icon("check")} Fertig</button>`
       : `<a class="pk-btn pk-btn--plain mo-need-admin" href="/screens" data-go>${icon("desktop")} Fernseher</a><button class="pk-btn pk-btn--plain" type="button" data-b-edit>${icon("pencil")} Bearbeiten</button><button class="pk-btn" type="button" data-b-new>${icon("plus")} Neues Dashboard</button>`) +

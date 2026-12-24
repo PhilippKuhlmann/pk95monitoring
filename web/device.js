@@ -154,6 +154,7 @@ PAGES["/devices/:id"] = async (el, token) => {
       if (d.no_alerts && !dv.no_alerts) notes += callout("", `${what}: keine Alarme`, "Seine Zustände werden nur angezeigt.");
     }
     for (const w of [{ device: dv, status: st }, ...att]) if (w.device.type === "agent" && w.device.enabled !== false && !w.status.last_poll) notes += callout("", `Wartet auf den Agent${w.device === dv ? "" : " " + w.device.name}`, "Der Agent hat noch keinen Bericht geschickt. Läuft der Dienst <code>pk95agent</code> auf dem Server?");
+    if (token === pageToken) drawTitle(dv.name);
     const html = pageHead(`${esc(dv.name)} ${statePill(s)}${att.length ? attTag(dv, att.map((a) => a.device.type)) : ""}`, sub,
       `${pollBtn(dv)}
        ${dv.type !== "agent" && dv.type !== "m365" ? `<button class="pk-btn pk-btn--plain" type="button" data-attach>${icon("link")} Anhängen</button>` : ""}

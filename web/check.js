@@ -368,6 +368,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
       top = callout("yellow", "Diesen Check gibt es zurzeit nicht", "Das Gerät meldet ihn nicht (mehr) – zum Beispiel ein gelöschter Gast oder ein entfernter Dienst. Der bisherige Verlauf und die Alarme stehen unten.");
     }
     const ae = document.activeElement, fk = ae && head.contains(ae) ? ae.getAttribute("data-fk") : null;
+    if (alive()) drawTitle(`${dv.name} ${name}`);
     head.innerHTML = pageHead(`${esc(name)} ${pillH}`, sub,
       `${ackB}${updB}${remB}${impB}${modeB}${pollBtn(dv)}`, back) + top;
     if (fk) { const n = qs(`[data-fk="${CSS.escape(fk)}"]`, head); if (n) n.focus({ preventScroll: true }); }
