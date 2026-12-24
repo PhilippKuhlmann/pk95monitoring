@@ -7,7 +7,7 @@
    refuses it in any case. */
 body[data-role="viewer"] :is(.mo-need-op, [data-poll], [data-vbr-poll], [data-ack], [data-unack], [data-ack-alert], [data-bulk-ack],
   [data-maint], [data-maint-end], [data-sel], [data-selg], [data-sela], [data-b-new], [data-b-edit], [data-b-tile]),
-body:not([data-role="admin"]) :is(.mo-need-admin, [data-sel-all], [data-dsel], [data-fsel], .pk-check:has([data-dsel-all]), [data-move], [data-depend], [data-frename], [data-attach], [data-detach], [data-mode-key],
+body:not([data-role="admin"]) :is(.mo-need-admin, [data-sel-all], [data-pick], [data-dsel], [data-fsel], .pk-check:has([data-dsel-all]), [data-move], [data-depend], [data-frename], [data-attach], [data-detach], [data-mode-key],
   [data-mode-group], [data-ck-mode], [data-ck-removable], [data-ck-impact], [data-ck-pending], [data-removable], [data-unhide], [data-unhide-group], [data-accept-all],
   [data-remove], [data-remove-all], [data-bulk], [data-ev-ign], [data-rule-new], [data-rule-edit], [data-rule-del], [data-ign-new], [data-ign-del],
   [data-upd-set], [data-bs-add], [data-vbr-edit], [data-vbr-del]),
@@ -89,7 +89,9 @@ body:not([data-role="admin"]) #page a:not(.pk-btn):is([href^="/settings"], [href
   :is([data-table^="alerts-"], [data-table="problems"], [data-table="acked"], [data-table="expiry"], [data-table="updates"]) td:first-child:not([colspan]) { min-width: 150px; }
   [data-table="devices"] td[data-label="Checks"] { min-width: 130px; }
 }
+.pk-filters { justify-content: flex-start; }
 .pk-filters .pk-combo { min-width: 150px; }
+[data-pick] { min-width: 92px; justify-content: center; } /* "Auswählen" and "Fertig" take the same room */
 
 /* ---- lists: explanations, runs of a backup job, printing a report ---- */
 .mo-prose { max-width: 90ch; color: var(--pk-ink-2); }

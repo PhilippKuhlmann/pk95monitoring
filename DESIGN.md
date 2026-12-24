@@ -1807,17 +1807,18 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
 - Page `/expiry` (nav "Ablaufdaten"): stat tiles (expired, next 30 days, certificates and domains, storage running
   full) and the `GET /api/expiry` table (certificates of HTTP(S)/TLS checks and Proxmox nodes, domains, storage
   forecasts "voll in N Tagen"), soonest first. Cards and the storage table show "voll in N Tagen" under the fill level.
-- Device list `/devices`: one compact row per device – state, name (+ attached agents) with address, type and
-  group below and the first problem in one line (full text as tooltip), check counts with the last contact,
+- Device list `/devices`: one compact row per device – state, name (+ attached agents) with address and type
+  below and the first problem in one line (full text as tooltip), check counts with the last contact,
   CPU/RAM/disk bars, "Jetzt prüfen"; the whole row opens the device (edit and delete are on the device page).
   Phones get a card per device (name and state, checks, three small bars).
-  View "Ordner" (default, `pk95mon-devview`) shows a folder tree built from the groups: folders first, then their
+  The list is always a folder tree built from the groups: folders first, then their
   devices, "Ohne Ordner" last (only when folders exist); a folder row shows its device count and the crit/warn
   and unknown counts of everything below, toggles open/closed (closed folders in `pk95mon-folders-closed`; a search or a
-  state/type filter opens all, the filtered folder and its parents stay open), selects all its devices and has a
+  state/type filter opens all, the filtered folder and its parents stay open) and has a
   rename button (dialog: `/` moves it, an existing folder is merged, the toast names the rules, maintenance windows,
-  status pages and dashboards changed along). "Liste" is the flat list with the folder under the name. Checkboxes feed the sticky bar
-  "In Ordner verschieben …" (suggests existing folders). The folder filter matches a folder and its subfolders.
+  status pages and dashboards changed along). Checkboxes appear only after "Auswählen" (administrators; a click
+  on a row then selects it instead of opening the device, a folder selects everything below, "Fertig" ends it) and feed the
+  sticky bar "In Ordner verschieben" (suggests existing folders) and "Abhängigkeit setzen". The folder filter matches a folder and its subfolders.
 - Dropdown menus: no native menu anywhere. `watchFields` turns every `<select>` that appears into a `searchSelect` (button
   and list in the design; the hidden select stays the value and dispatches `input` and `change`; a search field from 9
   options on; arrows, Home/End, letters, Enter, Escape) and every `<datalist>` into suggestions (`suggestInput`). New forms
