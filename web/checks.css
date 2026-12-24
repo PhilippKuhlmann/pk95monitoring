@@ -13,6 +13,7 @@
 /* ---- a line of tools above a list; --head stands alone, without a card ---- */
 .mo-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--pk-space-2) var(--pk-space-4); padding: var(--pk-space-3) var(--pk-space-4); }
 .mo-tools--head { padding: 0; }
+.mo-tools > .pk-actions { min-width: 0; }
 .mo-counts { display: flex; flex-wrap: wrap; gap: 4px var(--pk-space-4); }
 
 /* ---- a card that opens and closes ---- */
