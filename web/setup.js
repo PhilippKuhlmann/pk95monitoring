@@ -313,7 +313,8 @@ PAGES["/discover"] = async (el, token) => {
       let btn = "";
       if (h.suggest === "agent") btn = `<a class="pk-btn pk-btn--small" href="/agents" data-go>${icon("download")} Agent installieren</a>`;
       else if (h.suggest) btn = `<button class="pk-btn pk-btn--small" type="button" data-add="${i}" data-fk="add:${esc(h.ip)}">${icon("plus")} Als ${esc(SCAN_TYPES[h.suggest] || h.suggest)}</button>`;
-      return `<div class="pk-small">${esc(h.suggest_text)}</div>${btn ? `<div class="pk-actions">${btn}</div>` : ""}`;
+      // the button for the agent says it all
+      return `${h.suggest === "agent" ? "" : `<div class="pk-small">${esc(h.suggest_text)}</div>`}${btn ? `<div class="pk-actions">${btn}</div>` : ""}`;
     };
     const btn = qs('button[type="submit"]', form);
     btn.disabled = !!st.running;

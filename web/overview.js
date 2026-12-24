@@ -4,10 +4,10 @@
 // ---------- overview ----------
 
 // The overview answers one question first: what is broken. On top a notice with the worst open problem,
-// then key figures: devices (online, offline) and services (OK, warning, critical). Only the icon of a
-// figure carries colour, and only while there is something to do. An offline device is counted as a
-// device, its services are left out. Offline, warning and critical filter the list of problems below;
-// after it the outlook (backups, storage, expiry, updates) and the last events.
+// then two groups of status cards: devices (online, offline) and services (OK, warning, critical). A card
+// is filled with its colour, one with nothing to report stays white. An offline device is counted as a
+// device, its services are left out. Below them the outlook (backups, storage, expiry, updates), then the
+// problems, which offline, warning and critical filter, and the last events.
 const DASH_EVENTS = 15; // events shown before "Alle Ereignisse"; open problems are always all there
 // tileHTML is a key figure: a link to its page, or with only a filter button. word = the value is text.
 function tileHTML({ href, only, on, off, ic, tone: t = "", value, label, word, hint = "" }) {
@@ -16,11 +16,17 @@ function tileHTML({ href, only, on, off, ic, tone: t = "", value, label, word, h
   return href ? `<a class="pk-tile" href="${href}" data-go>${inner}</a>`
     : `<button class="pk-tile" type="button" data-only="${only}" aria-pressed="${!!on}" ${off ? "disabled" : ""} ${hint ? `data-pk-tip="${esc(hint)}"` : ""}>${inner}</button>`;
 }
-// the row of figures below the problems: did the backups run, what runs out next, pending updates.
+// statHTML is a status card: a link to its page, or with only a filter button; without a tone it has no colour.
+function statHTML({ href, only, on, off, ic, tone: t = "", value, word, sub, hint = "" }) {
+  const inner = `${icon(ic)}<b>${value}</b><span>${word}<small>${sub}</small></span>`;
+  return href ? `<a class="${tone("pk-stat", t)}" href="${href}" data-go>${inner}</a>`
+    : `<button class="${tone("pk-stat", t)}" type="button" data-only="${only}" aria-pressed="${!!on}" ${off ? "disabled" : ""} ${hint ? `data-pk-tip="${esc(hint)}"` : ""}>${inner}</button>`;
+}
+// the row of cards below the status cards: did the backups run, what runs out next, pending updates.
 // A field leads to its page and is gray as long as there is nothing to do; without data it is missing.
 function outlookRow(o) {
   const days = (n) => `${n} ${n === 1 ? "Tag" : "Tage"}`, inDays = (n) => `${n} ${n === 1 ? "Tag" : "Tagen"}`;
-  const tile = (href, ic, label, state, value, sub, more = 0) => tileHTML({ href, ic, tone: { crit: "red", warn: "yellow" }[state] || "", value: `${value}${more ? ` <span class="pk-muted" data-pk-tip="${more} weitere">+${more}<span class="pk-sr"> weitere</span></span>` : ""}`, label: `${label}: ${esc(sub)}`, word: true });
+  const tile = (href, ic, label, state, value, sub, more = 0) => `<a class="${tone("pk-outlook__card", { crit: "red", warn: "yellow" }[state])}" href="${href}" data-go data-pk-tip="${esc(`${sub}${more ? `, ${more} weitere` : ""}`)}">${icon(ic)}<span><small>${label}</small><b>${value}${more ? ` <i>+${more}<span class="pk-sr"> weitere</span></i>` : ""}</b><small>${esc(sub)}</small></span></a>`;
   const tiles = [], b = o.backups, st = o.storage, ex = o.expiry, u = o.updates;
   if (b) {
     const rest = [b.crit && b.warn ? `${int(b.warn)} ${b.warn === 1 ? "Warnung" : "Warnungen"}` : "", `${int(b.ok)} von ${int(b.total)} OK`].filter(Boolean).join(" · ");
@@ -42,7 +48,7 @@ function outlookRow(o) {
     tiles.push(tile("/updates", "shield", "Updates", u.state, n ? `${n} ${n === 1 ? "System" : "Systeme"} offen` : todo ? "Bitte prüfen" : "Alle aktuell",
       u.security ? `${int(u.security)} mit Sicherheitsupdates` : n ? `von ${int(u.total)}, keine Sicherheitsupdates` : todo ? "Neustart, Fehler oder lange nicht gepatcht" : `${int(u.total)} ${u.total === 1 ? "System" : "Systeme"}`));
   }
-  return tiles.length ? `<nav class="pk-grid mo-tiles" aria-label="Sicherungen, Speicher, Ablaufdaten und Updates">${tiles.join("")}</nav>` : "";
+  return tiles.length ? `<nav class="pk-outlook" aria-label="Sicherungen, Speicher, Ablaufdaten und Updates">${tiles.join("")}</nav>` : "";
 }
 
 // ovFrame is what the overview says above its content: when it was checked last, that notifications
@@ -113,34 +119,39 @@ PAGES["/"] = async (el, token) => {
     // the open alert of a line (device and check), to acknowledge it from here
     const alertOf = new Map(alerts.map((a) => [`${a.device_id}|${a.check_key}`, a]));
     const ackBtn = (p) => { const a = alertOf.get(`${p.device_id}|${p.key}`); return a && !a.acked_by ? `<button class="pk-iconbtn" type="button" data-pk-tip="Quittieren" aria-label="${esc(`${p.device} · ${p.key === "reach" ? "Erreichbarkeit" : p.name} quittieren`)}" data-ack="${esc(a.id)}" data-ack-label="${esc(`${p.device} · ${p.key === "reach" ? "Erreichbarkeit" : p.name}`)}">${icon("check")}</button>` : ""; };
-    const filter = (key, t, ic, n, word, sub) => tileHTML({ only: key, on: only === key, off: !n, ic, tone: t, value: n, label: `${word}, ${sub}`, hint: only === key ? "Wieder alle Probleme zeigen" : `Nur „${word}“ zeigen` });
+    const filter = (key, t, ic, n, word, sub) => statHTML({ only: key, on: only === key, off: !n, ic, tone: t, value: n, word, sub, hint: only === key ? "Wieder alle Probleme zeigen" : `Nur „${word}“ zeigen` });
     const nOff = int(t.offline), offAtt = nOff - int(t.devices_offline);
     const offSub = [ackedOff.length ? `${ackedOff.length === nOff ? "" : ackedOff.length + " "}quittiert` : "", offAtt > 0 ? `${offAtt} angehängt` : ""].filter(Boolean).join(", ") || "nicht erreichbar";
-    const nDev = int(t.devices), nChk = int(t.checks);
-    const tiles = `<div class="pk-grid mo-tiles">
-      ${tileHTML({ href: "/devices", ic: "server", tone: int(t.online) ? "green" : "", value: int(t.online), label: `von ${plural(nDev, "Gerät", "Geräten")} online` })}
-      ${filter("offline", openOff.length ? "red" : "", "power", nOff, "Offline", offSub)}
-      ${tileHTML({ href: "/devices", ic: "check", tone: int(t.checks_ok) ? "green" : "", value: int(t.checks_ok), label: `von ${plural(nChk, "Dienst", "Diensten")} OK` })}
-      ${filter("warn", nWarn ? "yellow" : "", "warn", nWarn, nWarn === 1 ? "Warnung" : "Warnungen", "beobachten")}
-      ${filter("crit", nCrit ? "red" : "", "x", nCrit, "Kritisch", "mit Fehler")}</div>`;
+    const good = (n, word, sub) => statHTML({ href: "/devices", ic: "check", tone: n ? "green" : "", value: n, word, sub });
+    const stats = `<div class="pk-stats">
+      <section><h2>${plural(int(t.devices), "Gerät", "Geräte")}</h2><div>
+        ${good(int(t.online), "Online", "erreichbar")}
+        ${filter("offline", openOff.length ? "red" : "", "power", nOff, "Offline", offSub)}</div></section>
+      <section><h2>${plural(int(t.checks), "Dienst", "Dienste")}</h2><div>
+        ${good(int(t.checks_ok), "OK", "in Ordnung")}
+        ${filter("warn", nWarn ? "yellow" : "", "warn", nWarn, "Warnung", "beobachten")}
+        ${filter("crit", nCrit ? "red" : "", "x", nCrit, "Kritisch", "mit Fehler")}</div></section></div>`;
     const frame = ovFrame(r);
 
     // a problem as a table line; an acknowledged one says who acknowledged it instead of the button
-    const HEAD = ["Gerät", "Zustand", "Dienst", "Meldung@800", "Seit"];
+    const HEAD = ["Zustand", "Gerät", "Dienst", "Meldung@800", "Seit"];
     const line = (p, done) => {
       const off = p.key === "reach", a = alertOf.get(`${p.device_id}|${p.key}`), href = problemHref(p);
       const what = off ? "Offline" : p.state === "crit" ? "Kritisch" : "Warnung", name = off ? "Gerät nicht erreichbar" : p.name;
       const note = done ? `<small>${what}, quittiert${a && a.acked_by ? ` von ${esc(a.acked_by)} ${esc(ackWhen(a))}` : ""}</small>${ackNoteHTML(a)}` : "";
-      return `<tr class="mo-rowlink" data-href="${href}"><td><a href="/devices/${enc(p.device_id)}" data-go><b>${esc(p.device)}</b></a></td>
-        ${td("Zustand", done ? pill("Quittiert", "green") : off ? pill("Offline", "red") : sevPill(p.state), "", off ? 0 : { crit: 1, warn: 2 }[p.state] || 3)}
-        ${td("Dienst", `<a href="${href}" data-go>${esc(name)}</a><small class="pk-alt-800">${esc(p.message || "")}</small>`)}
-        ${td("Meldung", `<span class="mo-clamp">${esc(p.message || "")}</span>${note}`, "pk-col-800")}
+      return `<tr class="mo-rowlink" data-href="${href}"><td data-value="${off ? 0 : { crit: 1, warn: 2 }[p.state] || 3}">${done ? pill("Quittiert", "green") : off ? pill("Offline", "red") : sevPill(p.state)}</td>
+        <td><span class="pk-withicon">${icon(devIcon({ icon: p.icon, type: p.device_type }))}<a href="/devices/${enc(p.device_id)}" data-go>${esc(p.device)}</a></span></td>
+        ${td("Dienst", `<span class="pk-clamp"><a href="${href}" data-go>${esc(name)}</a></span><small class="pk-alt-800 pk-clamp">${esc(p.message || "")}</small>`)}
+        ${td("Meldung", `<span class="pk-clamp pk-muted" data-pk-tip="${esc(p.message || "")}">${esc(p.message || "")}</span>${note}`, "pk-col-800")}
         ${td("Seit", `<span data-pk-tip="Seit ${esc(fmtTime(p.since, true))}${p.last_ok ? `, letzter Kontakt ${esc(fmtTime(p.last_ok, true))}` : ""}">${esc(fmtSince(p.since))}</span>`, "pk-nowrap", -int(p.since))}<td class="pk-table__act">${done ? "" : ackBtn(p)}</td></tr>`;
     };
     const shown = (offs, probs) => [...(!only || only === "offline" ? offs : []), ...probs.filter((p) => !only || p.state === only)];
     // offline devices first, then critical, then warnings; at the end what is only worth knowing
     const rank = (p) => (p.key === "reach" ? 0 : p.state === "crit" ? 1 : 2);
     const lines = shown(openOff, open).sort((a, b) => rank(a) - rank(b)), acked = shown(ackedOff, ackedProb), info = only ? [] : infos;
+    // each kind under its own heading; with a filter there is only one, the title names it
+    const groups = [["Offline", "red", lines.filter((p) => rank(p) === 0)], ["Kritisch", "red", lines.filter((p) => rank(p) === 1)], ["Warnung", "yellow", lines.filter((p) => rank(p) === 2)], ["Info", "blue", info]]
+      .filter(([, , l]) => l.length).map(([title, tone, l]) => ({ title: only ? "" : title, tone, rows: l.map((p) => line(p, false)) }));
     const sum = [openOff.length ? `${openOff.length} offline` : "", nCrit ? `${nCrit} kritisch` : "", nWarn ? plural(nWarn, "Warnung", "Warnungen") : ""].filter(Boolean).join(", ");
     // the worst open problem as a notice on top, with the button that leads to it
     const worst = [...openOff, ...open].sort((a, b) => rank(a) - rank(b))[0];
@@ -149,14 +160,14 @@ PAGES["/"] = async (el, token) => {
     const probPanel = `<section class="pk-panel pk-panel--flush" aria-label="Offene Probleme"><div class="pk-panel__head"><h2 class="pk-panel__title">${{ offline: "Geräte offline", warn: "Warnungen", crit: "Kritisch" }[only] || "Offene Probleme"} <span class="pk-muted pk-small">${only ? lines.length || acked.length : esc(sum)}</span></h2>
         <div class="pk-actions">${only ? `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-only="">${icon("x")} Filter aufheben</button>` : `<a class="pk-btn pk-btn--plain pk-btn--small" href="/alerts" data-go>Alle Alarme</a>`}</div></div>
         ${lines.length || only ? "" : `<p class="mo-none">${icon("check")} <b>Alles in Ordnung.</b> ${acked.length ? "Es gibt keine offenen Probleme." : "Alle Geräte sind erreichbar, kein Dienst hat ein Problem."}</p>`}
-        ${lines.length || info.length ? tableOf("problems", HEAD, [...lines, ...info].map((p) => line(p, false))) : ""}</section>
+        ${groups.length ? tableOf("problems", HEAD, groups) : ""}</section>
         ${acked.length ? foldPanel({ id: "acked", title: "Quittiert", count: acked.length, open: ackedOpen || (only && !lines.length), attrs: "data-acked", body: tableOf("acked", HEAD, acked.map((p) => line(p, true))) }) : ""}`;
     const evList = recent.filter((ev) => evFilter === "all" || ["warning", "critical"].includes(ev.severity));
     const evPanel = `<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Letzte 12 Stunden <span class="pk-muted pk-small">${evList.length}</span></h2>
         <div class="pk-actions"><div class="pk-segments" role="group" aria-label="Ereignisse filtern">${[["all", "Alle"], ["warn", "Nur Probleme"]].map(([k, l]) => `<button type="button" data-evf="${k}" aria-pressed="${evFilter === k}">${l}</button>`).join("")}</div><a class="pk-btn pk-btn--plain pk-btn--small" href="/events" data-go>Alle Ereignisse</a></div></div>
         ${evList.length ? tableOf("dash-events", ["Ereignis", "Zustand", "Meldung", "Zeit"], evList.slice(0, DASH_EVENTS).map(dashEvent)) : `<p class="mo-none">${recent.length ? "Keine Warnungen oder Fehler in den letzten 12 Stunden." : "In den letzten 12 Stunden ist nichts passiert."}</p>`}</section>`;
 
-    keepView(el, () => { el.innerHTML = head(frame.sub) + frame.notice + alarm + tiles + frame.meta + probPanel + outlookRow(r.outlook || {}) + evPanel; });
+    keepView(el, () => { el.innerHTML = head(frame.sub) + frame.notice + alarm + stats + frame.meta + outlookRow(r.outlook || {}) + probPanel + evPanel; });
     // redraw after a click and keep the keyboard focus on the control (or on the first badge button)
     const redraw = async (sel) => { await draw(false); const x = qs(sel, el) || qs("button[data-only]:not(:disabled)", el); if (x) x.focus({ preventScroll: true }); };
     qsa("[data-only]", el).forEach((b) => b.onclick = () => { const prev = only; only = b.dataset.only === only ? "" : b.dataset.only; redraw(`[data-only="${only || prev}"]`); });

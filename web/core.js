@@ -196,7 +196,7 @@ function shell() {
       <div>
         <button type="button" class="pk-iconbtn pk-iconbtn--bar" data-pk-menu aria-label="Menü ein- oder ausblenden">${icon("menu")}</button>
         <a class="pk-brand" href="/" data-go><img src="/ui/logos/monitoring.svg" alt=""><span>PK95 Monitoring</span></a>
-        <span class="pk-badge pk-only-large mo-instance" data-inst ${state.instance ? "" : "hidden"}>${esc(state.instance)}</span>
+        <span class="pk-tag pk-instance" data-inst ${state.instance ? "" : "hidden"}>${esc(state.instance)}</span>
       </div>
       <div>
         <a class="pk-iconbtn pk-iconbtn--bar mo-bell" href="/alerts" data-go data-alert-ind aria-label="Aktive Alarme">${icon("bell")}<span class="pk-count" data-alert-count hidden></span></a>

@@ -208,7 +208,7 @@ function drawInfo(box, t, d, H, free) {
   }
   if (t.kind === "outlook") {
     box.innerHTML = outlookRow(d.outlook || {}) || `<div class="mo-tile__empty">${icon("chart")}<span>Keine Werte für diese Auswahl</span></div>`;
-    const nav = qs(".mo-tiles", box), n = nav ? nav.children.length : 0;
+    const nav = qs(".pk-outlook", box), n = nav ? nav.children.length : 0;
     if (n && free) {
       // as many beside each other as makes them largest; they grow with the tile
       let k = 0, cols = 1;

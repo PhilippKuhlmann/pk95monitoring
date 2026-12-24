@@ -251,12 +251,15 @@ const instOf = (c, n) => { const m = (c.metrics || []).find((x) => x.n === n); r
 // tableOf renders a check table; the last column holds the buttons of each row. A head is its label;
 // "#" in front makes a numeric column, "~" the sparkline column (only on wide screens), "@1280" at
 // the end hides the column below that width. All but the sparklines sort the table; keepView keeps the order over a refresh (id).
+// rows are lines or, with a heading each, groups: [{ title, tone, rows }]; then all lines are equally high.
 function tableOf(id, head, rows, act = true) {
   const th = (h) => {
     const [l, col] = h.split("@"), cls = [l.startsWith("#") ? "pk-table__num" : "", l.startsWith("~") ? "pk-col-1280" : col ? "pk-col-" + col : ""].filter(Boolean).join(" ");
     return `<th${cls ? ` class="${cls}"` : ""}>${l.startsWith("~") ? esc(l.slice(1)) : `<button type="button">${esc(l.replace("#", ""))}</button>`}</th>`;
   };
-  return `<div class="pk-tablewrap"><table class="pk-table pk-table--stack" data-table="${esc(id)}"><thead><tr>${head.map(th).join("")}${act ? '<th><span class="pk-sr">Aktionen</span></th>' : ""}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+  const groups = rows.length && rows[0].rows ? rows : null, cols = head.length + (act ? 1 : 0);
+  const bodies = groups ? groups.map((g) => `<tbody>${g.title ? `<tr class="pk-table__group pk-table__group--${g.tone}"><th colspan="${cols}" scope="rowgroup">${esc(g.title)} <span class="pk-muted">${g.rows.length}</span></th></tr>` : ""}${g.rows.join("")}</tbody>`).join("") : `<tbody>${rows.join("")}</tbody>`;
+  return `<div class="pk-tablewrap"><table class="pk-table pk-table--stack${groups ? " pk-table--even" : ""}" data-table="${esc(id)}"><thead><tr>${head.map(th).join("")}${act ? '<th><span class="pk-sr">Aktionen</span></th>' : ""}</tr></thead>${bodies}</table></div>`;
 }
 const actTd = (c) => `<td class="pk-table__act">${modeBtn(c)}</td>`;
 
