@@ -3,8 +3,8 @@ package web
 
 import "embed"
 
-// FS contains index.html, app.js, style.css, theme.js, the status page (status.html,
-// status.js), the logo, the graphics of the login page (plans) and the fonts.
+// FS contains the page (index.html) with its scripts and styles, the status page (status.html,
+// status.js) and ui, an unchanged copy of PK95 Design.
 //
-//go:embed ui helpers.js index.html app.js style.css theme.js status.html status.js logo.svg plans fonts
+//go:embed ui *.html *.js *.css
 var FS embed.FS

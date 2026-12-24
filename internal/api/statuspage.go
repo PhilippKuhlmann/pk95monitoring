@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io/fs"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -168,11 +169,12 @@ func (s *Server) publicStatus(w http.ResponseWriter, r *http.Request) {
 func (s *Server) statusHTML(w http.ResponseWriter, r *http.Request) {
 	page, err := fs.ReadFile(s.Web, "status.html")
 	if err != nil {
-		internalErr(w, "status page", err)
+		log.Printf("status page: %v", err)
+		writeErrPage(w, r, http.StatusInternalServerError, "Interner Fehler. Details stehen im Protokoll des Servers.")
 		return
 	}
 	if s.Opt.PublicDemo {
-		page = bytes.Replace(page, []byte("<body>"), []byte("<body>"+demoBanner), 1)
+		page = bytes.Replace(page, []byte(`<body class="pk">`), []byte(`<body class="pk">`+demoBanner), 1)
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")

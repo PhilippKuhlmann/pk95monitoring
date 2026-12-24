@@ -15,7 +15,7 @@ import (
 
 // Screens show dashboards on a TV, e.g. with a Raspberry Pi, without an account. The page is
 // /screen#<token>: the secret stands behind the #, so browsers send it neither in the request
-// line nor as a referrer and it does not end up in logs. web/app.js sends it as a bearer token.
+// line nor as a referrer and it does not end up in logs. web/dashboards.js sends it as a bearer token.
 // It opens only the two routes below, and of the data only the dashboards chosen for it.
 
 const maxScreens = 50

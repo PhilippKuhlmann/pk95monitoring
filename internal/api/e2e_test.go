@@ -99,7 +99,7 @@ type client struct {
 	hc   *http.Client
 }
 
-// do sends a request with X-PK95 (like web/app.js) and decodes the JSON answer into out.
+// do sends a request with X-PK95 (like web/core.js) and decodes the JSON answer into out.
 func (c *client) do(method, path string, body, out any) int {
 	c.t.Helper()
 	var rd io.Reader

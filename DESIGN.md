@@ -129,8 +129,8 @@ need access to settings and secrets; names as in ProxBackup.
   a wrong code counts on its own, `codeEvents`), never what was typed as an
   unknown name. Database errors answer 503, never 401.
 - Every change is an event with the name of the administrator. Alerts store who acknowledged them (`acked_by`).
-- UI: `can(role)` in `web/app.js` leaves out pages (`role` in `NAV`) and the settings tab of devices; buttons are hidden
-  in `web/style.css` ("roles") by the role on `<body>`. A new button that changes something needs its selector there or
+- UI: `can(role)` in `web/core.js` leaves out pages (`role` in `NAV`) and the settings tab of devices; buttons are hidden
+  in `web/app.css` ("roles") by the role on `<body>`. A new button that changes something needs its selector there or
   the class `need-op` / `need-admin`. This is only for the eye, the server decides.
 
 ## Passkeys (WebAuthn)
@@ -160,7 +160,7 @@ link it). ProxBackup has no passkeys yet; this is the pattern to copy.
   the password ends the other sessions but keeps the passkeys.
 - Browsers refuse WebAuthn on pages with certificate errors, even after the warning was accepted, and a page cannot
   detect that beforehand: the account page shows a note when the server's own certificate is self-signed
-  (`self_signed`), and `passkeyFail` in `web/app.js` translates the browser's error.
+  (`self_signed`), and `passkeyFail` in `web/core.js` translates the browser's error.
 
 ## Two-factor sign-in (TOTP)
 
@@ -697,7 +697,7 @@ which joins several sources of one device. An attached device without a value us
 `Device.icon` is the symbol users chose, `""` = worked out: a router on the map (`mapPlace`, `places`) gets the firewall, SNMP
 devices go by their profile (the detected one with `auto`), all others by their type. An attached device without its own shows
 that of its parent. The server decides, so every view agrees: `icon` in `DeviceRow` and `DashCheck`, `icon_set`/`icon_auto` in
-`MapNode`, `icon`/`icon_auto` next to `device` in `GET /api/devices/{id}`. The keys are `deviceIcons`; `SYMBOLS` in `web/app.js`
+`MapNode`, `icon`/`icon_auto` next to `device` in `GET /api/devices/{id}`. The keys are `deviceIcons`; `SYMBOLS` in `web/checks.js`
 has the name and the drawing of each (a test compares them). Only a picture: no poll, no event, no effect on alerts.
 
 ## Heartbeat (`core/heartbeat.go`)
@@ -1142,7 +1142,7 @@ entered again. CSP: `default-src 'self'; img-src 'self' data:; style-src 'self' 
 
 Public:
 - `GET /api/session` → `{setup, version, instance, passkeys, user?, role?, session?: {left, max, idle_minutes}, demo?: {username, password}}` (`demo` only in the public demo; `passkeys`: there is at least one; `user` and `session` only with a valid session; `left`: seconds until it ends unless it is used, `max`: use does not renew it)
-- A request counts as use of the session when it changes something or carries `X-PK95-Active: 1`. `web/app.js` sends
+- A request counts as use of the session when it changes something or carries `X-PK95-Active: 1`. `web/core.js` sends
   that header within a minute after a click, key or scroll, so pages refreshing themselves do not keep a session
   alive. It asks `/api/session` every 30 s, warns 2 minutes before the end and then shows the login page in place.
 - `POST /api/login {username, password}` → `{user, role}` (rate limited: 10 failures / 15 min per client and per

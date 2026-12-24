@@ -42,6 +42,7 @@ const ICONS = {
 "signal": "M9.348 14.651a3.75 3.75 0 010-5.303m5.304 0a3.75 3.75 0 010 5.303m-7.425 2.122a6.75 6.75 0 010-9.546m9.546 0a6.75 6.75 0 010 9.546M5.106 18.894c-3.808-3.808-3.808-9.98 0-13.789m13.788 0c3.808 3.808 3.808 9.981 0 13.79M12 12h.008v.007H12V12zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z",
 "info": "M11.25 11.25l.041-.02a.75.75 0 011.063.852l-.708 2.836a.75.75 0 001.063.853l.041-.021M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-9-3.75h.008v.008H12V8.25z",
 "shield": "M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z",
+"chevron-up": "M4.5 15.75l7.5-7.5 7.5 7.5",
 "chevron-down": "M19.5 8.25l-7.5 7.5-7.5-7.5",
 "chevron-left": "M15.75 19.5L8.25 12l7.5-7.5",
 "chevron-right": "M8.25 4.5l7.5 7.5-7.5 7.5",
@@ -269,6 +270,8 @@ for (const ev of ["input", "change"]) document.addEventListener(ev, (e) => {
   const form = e.isTrusted !== false && e.target.closest && e.target.closest("#page form");
   if (form && !form.hasAttribute("data-no-dirty")) form.dataset.dirty = "1";
 });
+// markDirty: something in the form around el changed without an input (a row was added or removed).
+const markDirty = (el) => { const f = el.closest("form"); if (f) f.dataset.dirty = "1"; };
 const unsaved = () => !!document.querySelector("dialog[open][data-dirty], #page form[data-dirty]");
 
 // ---------- forms ----------
@@ -298,7 +301,7 @@ function field(f) {
       input = `<textarea ${cls} ${common} rows="${f.rows || 3}">${esc(f.value)}</textarea>`;
       break;
     case "html":
-      return `<div class="${wrap}" data-field="${esc(f.name || "")}">${f.html}</div>`;
+      return `<div class="${wrap}" data-field="${esc(f.name || "")}">${f.html}${f.name && !f.html.includes(`data-error="${f.name}"`) ? slot : ""}</div>`;
     default:
       input = `<input type="${f.type || "text"}" ${cls} ${common} value="${esc(f.value)}" autocomplete="${f.autocomplete || "off"}"${["min", "max", "step", "list"].filter((k) => f[k] !== undefined && f[k] !== "").map((k) => ` ${k}="${esc(f[k])}"`).join("")} spellcheck="false">`;
   }
@@ -382,12 +385,19 @@ async function run(btn, fn, okText) {
 
 // formDialog opens a dialog with fields; submit(values, dialog) may throw (the errors are shown and
 // the dialog stays) or return false to keep it open. text and extra are HTML.
+// focusFirst starts in the first field of a dialog: one to type in, else the chosen option.
+function focusFirst(d) {
+  if (d.contains(document.activeElement) && document.activeElement.matches("input, select, textarea, .pk-combo__button")) return;
+  const all = [...qsa(".pk-dialog__body :is(input:not([type=hidden], [type=checkbox], [type=radio]), select, textarea)", d),
+    ...qsa(".pk-dialog__body input[type=radio]:checked", d), ...qsa(".pk-dialog__body :is(input, .pk-btn)", d)];
+  for (const x of all) { x.focus(); if (d.contains(document.activeElement) && !document.activeElement.matches("[data-pk-close]")) return; }
+}
 function formDialog({ title, text, tone: t = "", fields, submit, button = "Speichern", cls = "wide", extra = "", onMount, extraButtons = "" }) {
   const d = openDialog(`<form method="dialog" novalidate>${dialogHTML({
     title,
     body: `${text ? `<p class="pk-muted">${text}</p>` : ""}${formError()}<div class="pk-form">${fields.map(field).join("")}</div>${extra}`,
     foot: `${extraButtons ? `<div class="pk-actions mo-foot-left">${extraButtons}</div>` : ""}<button class="pk-btn pk-btn--plain" type="button" data-pk-close>Abbrechen</button><button class="pk-btn${t === "red" ? " pk-btn--red" : ""}" type="submit">${esc(button)}</button>`,
-  })}</form>`, cls === "wide" ? "pk-dialog--wide" : cls);
+  })}</form>`, /wide/.test(cls) ? "pk-dialog--wide" : cls);
   const form = qs("form", d);
   form.onsubmit = async (e) => {
     e.preventDefault();
@@ -397,22 +407,27 @@ function formDialog({ title, text, tone: t = "", fields, submit, button = "Speic
       if (r !== false) d.close();
     } catch (err) { showErrors(d, err); }
   };
-  const first = qs(".pk-dialog__body :is(input:not([type=hidden], [type=checkbox], [type=radio]), select, textarea)", d);
-  if (first) first.focus();
   if (onMount) onMount(d);
+  focusFirst(d);
+  setTimeout(() => { if (d.open) focusFirst(d); }); // the kit moves a file field into its frame, which takes the focus away
   return d;
 }
 
 // ---------- refresh ----------
+// sortsOf reads how the person sorted the tables of root (by data-table), applySorts sorts them again.
+const sortsOf = (root) => qsa("table[data-table] th[aria-sort]", root).map((th) => [th.closest("table").dataset.table, th.cellIndex, th.getAttribute("aria-sort")]);
+const applySorts = (root, sorts) => sorts.forEach(([id, i, dir]) => qsa(`table[data-table="${CSS.escape(id)}"]`, root).forEach((t) => pk95ui.sort(t, i, dir)));
 // keepView runs draw, which replaces the content of root, and keeps what the person had there: the
-// keyboard focus and the opened <details data-keep>. The focused control is found again by its
+// keyboard focus, the opened <details data-keep> and the order of the tables. The focused control is found again by its
 // data-fk, else by its link or its data attribute (what it does).
 function keepView(root, draw) {
   const open = new Map(qsa("details[data-keep]", root).map((x) => [x.dataset.keep, x.open]));
   const ae = document.activeElement, had = ae && ae !== root && root.contains(ae);
   const at = had && (["data-fk", "href"].find((n) => ae.hasAttribute(n)) || ae.getAttributeNames().find((n) => n.startsWith("data-")));
   const sel = at && `[${at}="${CSS.escape(ae.getAttribute(at))}"]`, nth = at ? qsa(sel, root).indexOf(ae) : 0;
+  const sorts = sortsOf(root);
   draw();
+  applySorts(root, sorts);
   qsa("details[data-keep]", root).forEach((x) => { if (open.has(x.dataset.keep)) x.open = open.get(x.dataset.keep); });
   const n = at && qsa(sel, root)[nth];
   if (n) n.focus({ preventScroll: true });

@@ -12,7 +12,7 @@ import (
 )
 
 // metricLabels are the German labels and units of the metrics (keep in sync with
-// METRIC_LABELS in web/app.js).
+// METRIC_LABELS in web/checks.js).
 var metricLabels = map[string][2]string{
 	"cpu.usage":            {"CPU-Auslastung", "%"},
 	"cpu.load1":            {"Systemlast (1 Min.)", ""},

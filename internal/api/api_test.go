@@ -392,13 +392,13 @@ func TestExternalAPIAuthAndRate(t *testing.T) {
 func TestStaticSPA(t *testing.T) {
 	s := testServer()
 	s.Web = fstest.MapFS{
-		"index.html":       {Data: []byte("<!doctype html>INDEX")},
-		"app.js":           {Data: []byte("console.log(1)")},
-		"fonts/sg.woff2":   {Data: []byte("font")},
-		"logo.svg":         {Data: []byte("<svg/>")},
-		"theme.js":         {Data: []byte("")},
-		"style.css":        {Data: []byte("")},
-		"fonts/readme.txt": {Data: []byte("x")},
+		"index.html":          {Data: []byte("<!doctype html>INDEX")},
+		"app.js":              {Data: []byte("console.log(1)")},
+		"ui/fonts/sg.woff2":   {Data: []byte("font")},
+		"logo.svg":            {Data: []byte("<svg/>")},
+		"theme.js":            {Data: []byte("")},
+		"style.css":           {Data: []byte("")},
+		"ui/fonts/readme.txt": {Data: []byte("x")},
 	}
 	s.mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) { ok(w) })
 	s.mux.Handle("/", s.static())
@@ -421,7 +421,7 @@ func TestStaticSPA(t *testing.T) {
 	if rec := get("GET", "/app.js"); rec.Code != 200 || rec.Body.String() != "console.log(1)" || rec.Header().Get("Cache-Control") != "no-cache" {
 		t.Errorf("app.js: %d %q", rec.Code, rec.Header().Get("Cache-Control"))
 	}
-	if rec := get("GET", "/fonts/sg.woff2"); rec.Code != 200 || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
+	if rec := get("GET", "/ui/fonts/sg.woff2"); rec.Code != 200 || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
 		t.Errorf("font: %d %q", rec.Code, rec.Header().Get("Cache-Control"))
 	}
 	if rec := get("GET", "/missing.js"); rec.Code != 404 {

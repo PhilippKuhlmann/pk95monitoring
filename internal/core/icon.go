@@ -8,7 +8,7 @@ import (
 )
 
 // Symbols of devices (model.Device.Icon). The UI has a drawing and a German name for each of them
-// (SYMBOLS in web/app.js); a new one belongs into both.
+// (SYMBOLS in web/checks.js); a new one belongs into both.
 const (
 	IconServer   = "server"
 	IconComputer = "computer"

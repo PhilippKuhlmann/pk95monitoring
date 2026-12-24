@@ -1,5 +1,5 @@
 // Package chart draws line charts as PNG for notifications: mail programs do not show SVG. The
-// look follows drawChart in web/app.js (light theme).
+// look follows drawChart in web/charts.js (light theme).
 package chart
 
 import (
@@ -373,7 +373,7 @@ func segments(ps []Point) [][]Point {
 	return append(out, ps[start:])
 }
 
-// ---- axes (like niceTicks, fmtAxis, timeTicks and timeLabel in web/app.js) ----
+// ---- axes (like niceTicks, fmtAxis, timeTicks and timeLabel in web/charts.js) ----
 
 func niceTicks(lo, hi float64, n int, unit string) []float64 {
 	return ticksFrom(lo, hi, n, unit, 1)
