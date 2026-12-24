@@ -65,7 +65,7 @@ the overview for them. Shared types: `internal/model/model.go` (read it first �
 | `internal/fake/fakeopnsense` | simulated OPNsense REST API (httptest TLS, basic auth; gateways, IPsec, WireGuard, CARP, services, firmware, 403 per path) – used by tests and demo |
 | `internal/fake/fakeunifi` | simulated UniFi OS console (Dream Machine Pro with Network and Protect, httptest TLS) – used by tests and demo |
 | `internal/fake/fakegraph` | simulated Entra token endpoint + Microsoft Graph (tenant "Muster GmbH", httptest) – used by tests and demo |
-| `web/` | SPA: `index.html`, `app.js`, `style.css` (copied), `theme.js`, `logo.svg`, `plans/` (graphics of the login page, unchanged from the UI kit of PK95 Core), `fonts/` |
+| `web/` | SPA without a build step: `index.html`, `status.html` and one script per page (`core.js` has the router, `helpers.js` the shared parts, `checks.js` and `charts.js` the checks and charts); `ui/` is an unchanged copy of the PK95 design (styles, behaviour, fonts, logos), `checks.css` and `app.css` hold only what it has no block for (classes `mo-…`) |
 | `deploy/updater.sh` | update helper on the Docker host (systemd path unit; see "Server update") |
 | `Dockerfile`, `docker-compose.yml` | image (linux/amd64, linux/arm64) with the server and the agent binaries for linux/amd64, linux/arm64, windows/amd64 |
 | `Makefile` | `test`, `vet`, `fmt`, `check` (vet incl. the agent's per-OS files, gofmt, `node --check`), `build`, `agents` (→ `dist/agents/`), `demo`, `docker` |

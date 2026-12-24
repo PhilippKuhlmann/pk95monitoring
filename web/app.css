@@ -32,7 +32,10 @@ body:not([data-role="admin"]) #page a:not(.pk-btn):is([href^="/settings"], [href
 /* ---- overview and lists ---- */
 .mo-tiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); }
 .mo-tiles small, .mo-tiles span { hyphens: auto; }
-.mo-word { font-size: var(--pk-text-section); }
+.pk-tile .mo-word { font-size: var(--pk-text-section); }
+.pk-tile .mo-word span { display: inline; font-size: inherit; }
+/* in a dashboard the height is given */
+.mo-tile .mo-tiles small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .mo-steps { display: grid; list-style: decimal; gap: var(--pk-space-3); padding-left: 20px; }
 .mo-none .pk-icon { display: inline-block; vertical-align: -4px; color: var(--pk-green-text); }
 .mo-meta { display: flex; flex-wrap: wrap; gap: 4px var(--pk-space-4); margin: 6px 0 0; padding: 0; list-style: none; color: var(--pk-muted); }
@@ -228,7 +231,7 @@ path.mo-tv-slice { stroke: var(--pk-panel); stroke-width: 0.8; }
 [data-show]:not([hidden]) { display: grid; gap: 6px; }
 
 /* ---- tiles with parts of the overview: counters, hints, lists (drawInfo) ---- */
-.mo-tile.bare { padding: 0; border-color: transparent; background: none; box-shadow: none; }
+.mo-tile.bare { padding: 0 0 12px; border-color: transparent; background: none; box-shadow: none; }
 .mo-tv-status { display: grid; gap: 12px; height: 100%; font-size: 10px; }
 .mo-tv-line { display: grid; grid-template-columns: 104px minmax(0, 2fr) minmax(0, 2.4fr) minmax(0, 4fr) 104px; align-items: center; gap: 0 12px; height: 38px; padding: 0 10px; border-bottom: 1px solid var(--pk-line-soft); line-height: 1.3; }
 .mo-tv-line > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

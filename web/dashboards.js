@@ -213,7 +213,7 @@ function drawInfo(box, t, d, H, free) {
       // as many beside each other as makes them largest; they grow with the tile
       let k = 0, cols = 1;
       for (let c = 1; c <= n; c++) {
-        const r = Math.ceil(n / c), x = Math.min(W / (c * 240 + 12 * (c - 1)), H / (r * 78 + 12 * (r - 1)));
+        const r = Math.ceil(n / c), x = Math.min(W / (c * 240 + 12 * (c - 1)), H / (r * 96 + 12 * (r - 1)));
         if (x > k) { k = x; cols = c; }
       }
       nav.style.zoom = Math.max(0.8, Math.min(2.5, k)).toFixed(2);
@@ -706,7 +706,7 @@ function screenPage() {
   let pose = "", roll = null, due = Infinity; // what stands on the screen and how, its scrolling, when the next dashboard comes
   document.body.classList.add("screen");
   app.className = "mo-screen";
-  app.innerHTML = `<header class="mo-scr-bar"><img src="/logo.svg" alt=""><b data-s-inst></b><span data-s-name></span><span class="mo-scr-dots" data-s-dots></span><span class="mo-scr-next" data-s-next></span>
+  app.innerHTML = `<header class="mo-scr-bar"><img src="/ui/logos/monitoring.svg" alt=""><b data-s-inst></b><span data-s-name></span><span class="mo-scr-dots" data-s-dots></span><span class="mo-scr-next" data-s-next></span>
     <span class="mo-scr-state" data-s-state></span><time data-s-time></time></header><main class="mo-scr-view" data-s-view><div class="mo-scr-msg"><span class="pk-spinner"></span></div></main>`;
   const put = (sel, html) => { const n = qs(sel, app); if (n.innerHTML !== html) n.innerHTML = html; };
   const get = async (path) => {

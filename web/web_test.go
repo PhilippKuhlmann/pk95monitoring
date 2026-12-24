@@ -79,6 +79,23 @@ func TestDesign(t *testing.T) {
 	}
 }
 
+// TestAssets finds paths of the web UI that lead to no file (a picture, script or style that was removed).
+func TestAssets(t *testing.T) {
+	path := regexp.MustCompile(`["'(=](/[\w./-]+\.(?:svg|png|js|css|woff2|ico|webmanifest))\b`)
+	n := 0
+	for name, src := range ownFiles(t) {
+		for _, m := range path.FindAllStringSubmatch(src, -1) {
+			n++
+			if _, err := fs.Stat(FS, strings.TrimPrefix(m[1], "/")); err != nil {
+				t.Errorf("%s: %s does not exist", name, m[1])
+			}
+		}
+	}
+	if n < 10 {
+		t.Errorf("only %d paths found, the pattern does not fit any more", n)
+	}
+}
+
 // modifier are the classes without a prefix that only stand next to or inside an own one (.mo-board.free).
 var modifier = func() map[string]bool {
 	m := map[string]bool{}
