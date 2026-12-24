@@ -168,7 +168,7 @@ Mit `PK95_DEMO=1` läuft die Anwendung als Demo für Besucher einer Webseite:
       PK95MON_LISTEN: ":8080"
 ```
 
-- **Zugang:** Benutzer `demo`, Passwort `pk95-demo-2026`; beides steht auf der Anmeldeseite. Die Statusseiten sind ohne
+- **Zugang:** Benutzer `demo`, Passwort `pk95-demo-2026`; beides ist auf der Anmeldeseite schon eingetragen. Die Statusseiten sind ohne
   Anmeldung unter `/status/demo` (30 Tage) und `/status/demo-24h` erreichbar.
 - **Nur ansehen:** Alles, was speichert, ändert, löscht, etwas startet oder etwas verschickt, beantwortet der Server
   mit 403 „In der Demo nicht möglich.“ Gesperrt sind auch API-Tokens, die Schnittstelle `/api/v1`, Passkeys und alles

@@ -451,29 +451,32 @@ function passkeyFail(e) {
 const deviceName = () => ([[/iPhone/, "iPhone"], [/iPad/, "iPad"], [/Android/, "Android"], [/Windows/, "Windows-PC"], [/Mac/, "Mac"], [/Linux/, "Linux-PC"]].find(([re]) => re.test(navigator.userAgent)) || [0, ""])[1];
 
 // ---------- sign-in and setup ----------
-function sheet(title, body, foot) {
+function sheet(title, body, foot, note = demoBanner()) {
   drawTitle(title);
   return `<div class="pk-sheetpage pk-sheetpage--plan">
     ${themeBtn(" pk-sheetpage__corner")}
     <main class="pk-sheet"><div class="pk-sheet__strip"><span>${esc(title)}</span><span>${esc(state.version)}</span></div>
-      <div class="pk-sheet__body"><h1 class="pk-sheet__brand"><img src="/ui/logos/monitoring.svg" alt=""><span>PK95 Monitoring</span></h1>${state.instance ? `<p class="pk-muted">${esc(state.instance)}</p>` : ""}${demoBanner()}${body}</div>
+      <div class="pk-sheet__body"><h1 class="pk-sheet__brand"><img src="/ui/logos/monitoring.svg" alt=""><span>PK95 Monitoring</span></h1>${state.instance ? `<p class="pk-muted">${esc(state.instance)}</p>` : ""}${note}${body}</div>
       ${foot ? `<div class="pk-sheet__foot">${foot}</div>` : ""}</main>
     ${["", "-dark"].map((t) => `<img class="pk-sheetpage__plan${t && " pk-sheetpage__plan--dark"}" src="/ui/plans/monitoring${t}.svg" alt="" loading="lazy">`).join("")}</div>`;
 }
+// demoLogin shows the sign-in of the public demo; loginPage fills it in.
+const demoLogin = () => state.demo ? `<div class="pk-note" role="note" data-demo-login><div><b>Demo</b>Alle Daten sind Beispieldaten. Die Felder sind schon ausgefüllt.
+  <dl class="pk-note__list"><dt>Benutzer</dt><dd>${esc(state.demo.username)}</dd><dt>Passwort</dt><dd>${esc(state.demo.password)}</dd></dl></div></div>` : "";
 function loginPage() {
   app.innerHTML = sheet("Anmeldung", `<form novalidate>
       ${state.expired ? callout("yellow", "Abgemeldet", "Die Anmeldung ist abgelaufen. Nach dem Anmelden geht es auf dieser Seite weiter.") : ""}
       ${formError()}
-      ${state.demo ? `<p data-demo-login>Demo-Modus: Benutzer <b>${esc(state.demo.username)}</b>, Passwort <b>${esc(state.demo.password)}</b></p>` : ""}
       ${field({ name: "username", label: "Benutzername", autocomplete: "username" })}
       ${field({ name: "password", label: "Passwort", type: "password", autocomplete: "current-password" })}
       <button class="pk-btn pk-btn--wide" type="submit">Anmelden</button>${passkeyLogin()}
       ${state.demo ? "" : `<details class="pk-more"><summary>Passwort vergessen?</summary>
         <p>Ein Administrator setzt dir unter <b>Einstellungen → Benutzer</b> ein neues.</p>
         <p>Kommt kein Administrator mehr hinein, hilft dieser Befehl auf dem Docker-Host. Er zeigt ein neues Passwort an:</p>
-        ${codeBlock("docker exec <Container> pk95monitoring reset-password <Benutzername>")}</details>`}</form>`, "Überwachung für Proxmox VE, Linux- und Windows-Server, SNMP-Geräte und Netzwerkdienste.");
+        ${codeBlock("docker exec <Container> pk95monitoring reset-password <Benutzername>")}</details>`}</form>`, "Überwachung für Proxmox VE, Linux- und Windows-Server, SNMP-Geräte und Netzwerkdienste.", demoLogin());
   const form = qs("form");
-  qs("input", form).focus();
+  if (state.demo) for (const n of ["username", "password"]) form.elements[n].value = state.demo[n];
+  qs(state.demo ? 'button[type="submit"]' : "input", form).focus();
   form.onsubmit = async (e) => {
     e.preventDefault();
     const v = formValues(form);
