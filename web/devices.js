@@ -12,10 +12,10 @@ PAGES["/devices"] = async (el, token) => {
     history.replaceState({}, "", "/devices" + (u.toString() ? "?" + u : ""));
   };
   // ---- folders: the group of a device is its folder, "/" separates subfolders ----
-  const VIEW_KEY_D = "pk95mon-devview", CLOSED_KEY = "pk95mon-folders-closed";
-  let view = lsGet(VIEW_KEY_D) === "list" ? "list" : "folders";
+  const CLOSED_KEY = "pk95mon-folders-closed";
   const closed = new Set((() => { try { return JSON.parse(lsGet(CLOSED_KEY) || "[]"); } catch (e) { return []; } })());
   const saveClosed = () => lsSet(CLOSED_KEY, JSON.stringify([...closed]));
+  let picking = false; // "Auswählen" shows the checkboxes, a click on a row selects it then
   const sel = new Set(); // selected device ids (kept across the 30-s refresh)
   const inFolder = (g, path) => g === path || String(g || "").startsWith(path + "/");
   // folderTree builds {path, name, kids: Map, devs} from the (filtered, sorted) list.
@@ -33,14 +33,15 @@ PAGES["/devices"] = async (el, token) => {
     return root;
   };
   const folderDevs = (node) => [...node.devs, ...[...node.kids.values()].flatMap(folderDevs)];
-  const devRow = (d, depth, showGroup) => {
+  const devRow = (d, depth) => {
     const st = devState(d);
-    const meta = [d.host ? `<span class="pk-mono pk-nowrap">${esc(d.host)}</span>` : "", `<span${d.platform ? ` data-pk-tip="${esc(d.platform)}"` : ""}>${esc(TYPE_LABELS[d.type] || d.type)}</span>`, showGroup && d.group ? `<span class="pk-break--any">${esc(d.group)}</span>` : ""].filter(Boolean).join(", ");
+    const meta = [d.host ? `<span class="pk-mono pk-nowrap">${esc(d.host)}</span>` : "", `<span${d.platform ? ` data-pk-tip="${esc(d.platform)}"` : ""}>${esc(TYPE_LABELS[d.type] || d.type)}</span>`].filter(Boolean).join(", ");
     const msg = d.message && st !== "ok" && st !== "disabled" ? `<small class="mo-clamp" data-pk-tip="${esc(d.message)}">${esc(d.message)}</small>` : "";
     const load = [["CPU", d.cpu], ["RAM", d.mem], ["Platte", d.disk]].filter(([, v]) => isNum(v)).map(([l, v]) => `<span class="pk-nowrap">${l} ${Math.round(v)} %</span>`).join(", ");
-    return `<tr class="mo-rowlink${st === "disabled" ? " pk-table__off" : ""}" data-href="/devices/${enc(d.id)}" data-did="${esc(d.id)}">
-      <td class="mo-tree" style="--mo-depth:${depth}"><div class="mo-pick">${selBox(`data-dsel="${esc(d.id)}" ${sel.has(d.id) ? "checked" : ""}`, `${d.name} auswählen`)}<div><a href="/devices/${enc(d.id)}" data-go><b>${esc(d.name)}</b></a>${attTag(d)}<small>${meta}</small>${msg}${load ? `<small class="pk-alt-1280">${load}</small>` : ""}</div></div></td>
-      ${td("Zustand", statePill(st), "", 9 - (RANK[st] || 0))}
+    const name = `<b>${esc(d.name)}</b>`;
+    return `<tr class="mo-rowlink${st === "disabled" ? " pk-table__off" : ""}" ${picking ? "" : `data-href="/devices/${enc(d.id)}" `}data-did="${esc(d.id)}">
+      <td class="mo-tree" style="--mo-depth:${depth}"><div class="mo-pick">${picking ? selBox(`data-dsel="${esc(d.id)}" ${sel.has(d.id) ? "checked" : ""}`, `${d.name} auswählen`) : ""}<div>${picking ? name : `<a href="/devices/${enc(d.id)}" data-go>${name}</a>`}${attTag(d)}<small>${meta}</small>${msg}${load ? `<small class="pk-alt-1280">${load}</small>` : ""}</div></div></td>
+      ${td("Zustand", statePill(st))}
       ${td("Checks", `${checksSummary(d.checks)}<small data-pk-tip="Letzter Kontakt ${esc(fmtTime(d.last_poll, true))}">Kontakt ${esc(fmtAgo(d.last_poll))}</small>`, "pk-col-800")}
       ${usageTd("CPU", d.cpu).replace("<td ", '<td class="pk-col-1280" ')}${usageTd("RAM", d.mem).replace("<td ", '<td class="pk-col-1280" ')}${usageTd("Platte", d.disk).replace("<td ", '<td class="pk-col-1280" ')}
       <td class="pk-table__act">${pollBtn(d, true)}</td></tr>`;
@@ -50,7 +51,7 @@ PAGES["/devices"] = async (el, token) => {
     devs.forEach((d) => { const s = devState(d); if (s in n) n[s]++; });
     const badges = [n.crit ? pill(`${n.crit} kritisch`, "red") : "", n.warn ? pill(`${n.warn} ${n.warn === 1 ? "Warnung" : "Warnungen"}`, "yellow") : "", n.unknown ? pill(`${n.unknown} unbekannt`) : ""].join(" ");
     return `<tr class="mo-svc__group" data-folder="${esc(node.path)}"><td colspan="7" class="mo-tree" style="--mo-depth:${depth}"><div class="mo-folder">
-        ${node.path ? selBox(`data-fsel="${esc(node.path)}"`, `Alle Geräte in ${node.name} auswählen`) : ""}
+        ${picking && node.path ? selBox(`data-fsel="${esc(node.path)}"`, `Alle Geräte in ${node.name} auswählen`) : ""}
         <button class="mo-folder__open" type="button" data-ftoggle="${esc(node.path)}" aria-expanded="${open}">${icon("chevron-down")}${icon("folder")}<b>${esc(node.path ? node.name : "Ohne Ordner")}</b><span class="pk-muted">${devs.length}</span></button>
         <span>${badges}</span>
         ${node.path ? `<button class="pk-iconbtn" type="button" data-frename="${esc(node.path)}" data-pk-tip="Ordner umbenennen" aria-label="Ordner ${esc(node.name)} umbenennen">${icon("pencil")}</button>` : ""}</div></td></tr>`;
@@ -67,10 +68,10 @@ PAGES["/devices"] = async (el, token) => {
     if (node.path === "" && node.devs.length && kids.length) {
       const open = expandAll || !closed.has("");
       rows.push(folderRow({ path: "", name: "", kids: new Map(), devs: node.devs }, 0, open));
-      if (open) node.devs.forEach((d) => rows.push(devRow(d, 1, false)));
+      if (open) node.devs.forEach((d) => rows.push(devRow(d, 1)));
       return rows;
     }
-    node.devs.forEach((d) => rows.push(devRow(d, depth, false)));
+    node.devs.forEach((d) => rows.push(devRow(d, depth)));
     return rows;
   };
 
@@ -88,11 +89,13 @@ PAGES["/devices"] = async (el, token) => {
     }).sort((a, b) => RANK[devState(b)] - RANK[devState(a)] || byName(a, b));
     const box = qs("[data-list]", el);
     const filtering = !!(q || f.state || f.type);
-    const rows = view === "folders" ? renderTree(folderTree(list), 0, filtering, []) : list.map((d) => devRow(d, 0, true));
+    const rows = renderTree(folderTree(list), 0, filtering, []);
     const HEAD = ["Gerät", "Zustand", "Checks@800", "CPU@1280", "RAM@1280", "Platte@1280"];
-    let table = tableOf("devices", HEAD, rows);
-    if (view === "folders") table = table.replace(/<button type="button">([^<]*)<\/button>(?=<\/th>)/g, "$1"); // folders keep their order
-    const html = list.length ? `<div class="pk-panel pk-panel--flush"><div class="mo-tools"><label class="pk-check">${selBox("data-dsel-all", "Alle angezeigten Geräte auswählen")}<span>Alle auswählen</span></label><span class="pk-muted">${list.length} von ${all.length} Geräten</span></div>${table}</div>
+    const table = tableOf("devices", HEAD, rows).replace(/<button type="button">([^<]*)<\/button>(?=<\/th>)/g, "$1"); // folders keep their order
+    const small = (attr, label) => `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" ${attr}>${label}</button>`;
+    const count = `<span class="pk-muted">${list.length === all.length ? plural(all.length, "Gerät", "Geräte") : `${list.length} von ${all.length} Geräten`}</span>`;
+    const html = list.length ? `<div class="pk-panel pk-panel--flush"><div class="mo-tools">${picking ? `<label class="pk-check">${selBox("data-dsel-all", "Alle angezeigten Geräte auswählen")}<span>Alle auswählen</span></label>` : count}
+        <div class="pk-actions">${(data.groups || []).length ? ["data-fopen", "data-fclose"].map((a, i) => small(a + (filtering ? " disabled" : ""), i ? "Alle zuklappen" : "Alle aufklappen")).join("") : ""}${ckHost.edit ? small("data-pick", picking ? "Fertig" : "Auswählen") : ""}</div></div>${table}</div>
       <div class="pk-panel mo-bulk" data-dbulk hidden><b data-dbulk-n></b>
         <button class="pk-btn pk-btn--small" type="button" data-move>${icon("folder")} In Ordner verschieben</button>
         <button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-depend>${icon("link")} Abhängigkeit setzen</button>
@@ -103,6 +106,9 @@ PAGES["/devices"] = async (el, token) => {
     bindPoll(box);
     bindRowLinks(box);
     // folders: open/close, rename
+    const fold = (attr, change) => { const b = qs(`[${attr}]`, box); if (b) b.onclick = () => { change(); saveClosed(); drawList(); qs(`[${attr}]`, box).focus(); }; };
+    fold("data-fopen", () => closed.clear());
+    fold("data-fclose", () => { (data.groups || []).forEach((g) => g.split("/").forEach((_, i, a) => closed.add(a.slice(0, i + 1).join("/")))); closed.add(""); });
     qsa("[data-ftoggle]", box).forEach((b) => b.onclick = () => {
       if (filtering) return; // a search shows everything
       const p = b.dataset.ftoggle;
@@ -136,6 +142,9 @@ PAGES["/devices"] = async (el, token) => {
       });
     });
     // selection and "In Ordner verschieben"
+    const pick = qs("[data-pick]", box);
+    if (pick) pick.onclick = () => { picking = !picking; sel.clear(); drawList(); qs("[data-pick]", box).focus(); };
+    if (picking) qsa("tr[data-did]", box).forEach((tr) => tr.onclick = (e) => { if (!e.target.closest("a, button, input")) qs("input[data-dsel]", tr).click(); });
     const syncDSel = () => {
       qsa("input[data-dsel]", box).forEach((cb) => { cb.checked = sel.has(cb.dataset.dsel); });
       qsa("input[data-fsel]", box).forEach((cb) => {
@@ -159,7 +168,7 @@ PAGES["/devices"] = async (el, token) => {
     const depend = qs("[data-depend]", box);
     if (depend) depend.onclick = () => {
       const ids = [...sel];
-      dependDialog(ids, "", async () => { sel.clear(); await load(); });
+      dependDialog(ids, "", async () => { sel.clear(); picking = false; await load(); });
     };
     const move = qs("[data-move]", box);
     if (move) move.onclick = () => {
@@ -171,7 +180,7 @@ PAGES["/devices"] = async (el, token) => {
         extra: `<datalist id="dl-move-groups">${groups.map((g) => `<option value="${esc(g)}"></option>`).join("")}</datalist>`,
         submit: async (v) => {
           const r = await POST("/api/devices/group", { ids, group: v.group });
-          sel.clear();
+          sel.clear(); picking = false;
           const g = v.group.split("/").map((x) => x.trim()).filter(Boolean).join("/");
           if (g) { g.split("/").forEach((_, i, a) => closed.delete(a.slice(0, i + 1).join("/"))); saveClosed(); }
           toast(`${r.changed || 0} ${r.changed === 1 ? "Gerät" : "Geräte"} ${g ? `nach „${g}“` : "aus dem Ordner"} verschoben.`);
@@ -194,16 +203,10 @@ PAGES["/devices"] = async (el, token) => {
       <div class="pk-search">${icon("search")}<input class="pk-input" type="search" data-f="q" value="${esc(f.q)}" placeholder="Name, Adresse oder Ordner" aria-label="Geräte durchsuchen"></div>
       <select class="pk-input" data-f="state" aria-label="Zustand">${opt("", "Alle Zustände", f.state)}${Object.entries(STATES).map(([k, [l]]) => opt(k, l, f.state)).join("")}</select>
       <select class="pk-input" data-f="type" aria-label="Typ">${opt("", "Alle Typen", f.type)}${Object.entries(TYPE_LABELS).map(([k, l]) => opt(k, l, f.type)).join("")}</select>
-      <select class="pk-input" data-f="group" aria-label="Ordner">${opt("", "Alle Ordner", f.group)}${paths.map((g) => opt(g, g.split("/").length > 1 ? "\u2003".repeat(g.split("/").length - 1) + g.split("/").pop() : g, f.group)).join("")}${opt("-", "Ohne Ordner", f.group)}</select>
-      <div class="pk-segments" role="group" aria-label="Darstellung"><button type="button" data-dview="folders" aria-pressed="${view === "folders"}">Ordner</button><button type="button" data-dview="list" aria-pressed="${view === "list"}">Liste</button></div>
-      <div class="pk-actions" ${view === "folders" ? "" : "hidden"}><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-fopen>Alle aufklappen</button><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-fclose>Alle zuklappen</button></div></div>`;
+      <select class="pk-input" data-f="group" aria-label="Ordner">${opt("", "Alle Ordner", f.group)}${paths.map((g) => opt(g, g.split("/").length > 1 ? "\u2003".repeat(g.split("/").length - 1) + g.split("/").pop() : g, f.group)).join("")}${opt("-", "Ohne Ordner", f.group)}</select></div>`;
     qsa("[data-f]", el).forEach((x) => {
       x.oninput = x.onchange = () => { f[x.dataset.f] = x.value; syncUrl(); drawList(); };
     });
-    qsa("[data-dview]", el).forEach((b) => b.onclick = () => { view = b.dataset.dview; lsSet(VIEW_KEY_D, view); drawToolbar(); drawList(); });
-    const fo = qs("[data-fopen]", el), fc = qs("[data-fclose]", el);
-    if (fo) fo.onclick = () => { closed.clear(); saveClosed(); drawList(); };
-    if (fc) fc.onclick = () => { (data.groups || []).forEach((g) => g.split("/").forEach((_, i, a) => closed.add(a.slice(0, i + 1).join("/")))); closed.add(""); saveClosed(); drawList(); };
   };
   const load = async () => {
     const r = await GET("/api/devices");

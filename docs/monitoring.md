@@ -260,7 +260,7 @@ manipulierter Agent) die Benachrichtigungswege nicht fluten.
 
 Fällt ein Switch aus, sind alle Geräte dahinter nicht erreichbar. Damit dann nur eine Nachricht kommt, trägst du bei
 diesen Geräten unter **Bearbeiten → Hängt ab von** den Switch, die Firewall oder den Host ein. Für viele Geräte auf einmal:
-in der Geräteliste auswählen und **Abhängigkeit setzen**. Oder du ziehst sie auf der [Netzwerkkarte](#netzwerkkarte) mit „Verbinden“. Auch Ketten gehen, z. B. Kamera → Switch → Firewall.
+in der Geräteliste auf **Auswählen** klicken, Geräte markieren und **Abhängigkeit setzen**. Oder du ziehst sie auf der [Netzwerkkarte](#netzwerkkarte) mit „Verbinden“. Auch Ketten gehen, z. B. Kamera → Switch → Firewall.
 
 - **Nur die Ursache meldet sich,** mit einer Liste der Geräte dahinter. Diese zeigen „Nicht erreichbar wegen „Switch
   Keller““. Ihre Alarme siehst du trotzdem, es geht nur keine Nachricht hinaus.
