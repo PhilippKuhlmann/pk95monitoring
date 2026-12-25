@@ -711,8 +711,8 @@ async function usersPanel(box) {
 }
 
 // Settings tabs: key (URL hash), label, icon.
-const STABS = [["general", "Allgemein", "cog"], ["notify", "Benachrichtigungen", "bell"],
-  ["agents", "Agents", "desktop"], ["api", "Schnittstellen", "link"], ["backup", "Sicherung", "archive"], ["update", "Aktualisierung", "download"], ["users", "Benutzer", "users"], ["account", "Konto", "user"]];
+const STABS = [["general", "Allgemein", "cog"], ["update", "Aktualisierung", "download"], ["backup", "Sicherung", "archive"],
+  ["notify", "Benachrichtigungen", "bell"], ["agents", "Agents", "desktop"], ["api", "Schnittstellen", "link"], ["users", "Benutzer", "users"], ["account", "Konto", "user"]];
 
 PAGES["/settings"] = async (el, token) => {
   if (location.hash === "#thresholds") { history.replaceState({}, "", "/thresholds"); render(); return; } // moved to its own page
