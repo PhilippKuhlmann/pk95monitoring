@@ -514,7 +514,7 @@ function totpLogin(ticket, name) {
     try {
       const r = await POST("/api/login/totp", { ticket, code: formValues(form).code });
       signedIn(r, name);
-      if (r.recovery_left !== undefined) toast(`Mit einem Wiederherstellungscode angemeldet, noch ${r.recovery_left} übrig. Neue gibt es unter „Konto“.`, r.recovery_left <= 3 ? "error" : "ok");
+      if (r.recovery_left !== undefined) toast(`Mit einem Wiederherstellungscode angemeldet, noch ${r.recovery_left} übrig. Neue gibt es unter „Mein Konto“.`, r.recovery_left <= 3 ? "error" : "ok");
     } catch (err) {
       if (err.status === 401) { loginPage(); showErrors(qs("form"), err); } else showErrors(form, err);
     } finally { btn.disabled = false; }

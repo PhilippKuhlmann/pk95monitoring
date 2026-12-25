@@ -356,7 +356,7 @@ An der Überwachung und den Alarmen ändert das Symbol nichts.
 ## Lebenszeichen: wenn das Monitoring selbst ausfällt
 
 Steht der Server oder ist das Internet beim Kunden weg, kann das Monitoring niemanden mehr benachrichtigen. Unter
-**Einstellungen → Schnittstellen → Lebenszeichen** ruft es deshalb regelmäßig (1 bis 60 Minuten) eine Adresse außerhalb auf. Bleiben die
+**Einstellungen → API-Zugriff → Lebenszeichen** ruft es deshalb regelmäßig (1 bis 60 Minuten) eine Adresse außerhalb auf. Bleiben die
 Aufrufe aus, schlägt der Dienst dort Alarm:
 
 - **PK95 Uptime:** einen Push-Monitor anlegen und dessen Adresse eintragen (`https://uptime.example.com/api/push/…`).

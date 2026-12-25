@@ -398,7 +398,7 @@ PAGES["/thresholds"] = async (el, token) => {
       <p class="pk-muted">Gelten für jedes Gerät, solange weder das Gerät noch sein Profil einen eigenen Wert hat. Ohne Eintrag gelten die eingebauten Standardwerte (unten). „Unterhalb“: schlecht, wenn der Wert kleiner ist. „Anzahl“: so viele Werte in Folge, bevor der Zustand wechselt.</p>
       <div data-th></div>
       ${central.length ? `<details class="pk-more" open><summary>${icon("chevron-down")}Von der Zentrale (${central.length})</summary><div class="pk-stack">
-        <p class="pk-muted pk-small">Gelten, solange hier nichts anderes steht. Geändert werden sie in der Zentrale; abschalten kannst du sie unter <a href="/settings#api" data-go>Einstellungen → Schnittstellen</a>.</p>
+        <p class="pk-muted pk-small">Gelten, solange hier nichts anderes steht. Geändert werden sie in der Zentrale; abschalten kannst du sie unter <a href="/settings#api" data-go>Einstellungen → API-Zugriff</a>.</p>
         ${tableOf("thr-central", ["Messwert", "Grenzen"], central.map((t) => { const [n, i] = splitMetric(t.metric); return `<tr><td>${esc(metricLabel(n))}${i ? " " + esc(i) : ""} <span class="pk-muted pk-mono pk-small">${esc(t.metric)}</span></td><td data-label="Grenzen" class="pk-small">${t.disabled ? "aus" : esc(thrText(t))}</td></tr>`; }), false)}</div></details>` : ""}
       <details class="pk-more"><summary>${icon("chevron-down")}Eingebaute Standardwerte</summary><div class="pk-stack">
         ${tableOf("thr-default", ["Messwert", "Grenzen"], defs.map((t) => `<tr><td>${esc(metricLabel(splitMetric(t.metric)[0]))} <span class="pk-muted pk-mono pk-small">${esc(t.metric)}</span></td><td data-label="Grenzen" class="pk-small">${esc(thrText(t))}</td></tr>`), false)}</div></details></div>
@@ -564,7 +564,7 @@ PAGES["/thresholds"] = async (el, token) => {
 function accountPane(pks) {
   const pkProblem = passkeyProblem();
   return `
-      <div class="pk-panel pk-stack"><div class="pk-panel__head"><h2 class="pk-panel__title">Konto</h2></div>
+      <div class="pk-panel pk-stack"><div class="pk-panel__head"><h2 class="pk-panel__title">Mein Konto</h2></div>
         <dl class="pk-kv"><div><dt>Angemeldet als</dt><dd><b>${esc(state.user)}</b></dd></div></dl></div>
       <div class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Passkeys</h2>${pkProblem ? "" : `<div class="pk-actions"><button class="pk-btn" type="button" data-pk-add>${icon("plus")} Passkey hinzufügen</button></div>`}</div>
         <p class="mo-none">Ohne Benutzername und Passwort anmelden: mit Fingerabdruck, Gesicht, Geräte-PIN oder Sicherheitsschlüssel. Das Passwort funktioniert weiterhin.</p>
@@ -671,7 +671,7 @@ async function usersPanel(box) {
         <td data-label="Passkeys" class="pk-col-1280">${u.passkeys ? int(u.passkeys) : '<span class="pk-muted">keine</span>'}</td>
         <td data-label="2FA" class="pk-col-1280">${u.totp ? pill("An", "green") : '<span class="pk-muted">aus</span>'}</td>
         <td data-label="Zuletzt angemeldet" class="pk-nowrap pk-col-800" data-value="${u.last_login || 0}">${u.last_login ? `<span data-pk-tip="${esc(fmtTime(u.last_login, true))}">${esc(fmtAgo(u.last_login))}</span>` : '<span class="pk-muted">—</span>'}</td>
-        <td class="pk-table__act">${u.me ? `<span class="pk-muted pk-small">siehe „Konto“</span>` : `<div class="pk-actions pk-nowrap">${ib("role", "pencil", "Rolle ändern")}${ib("pw", "key", "Neues Passwort")}${u.passkeys ? ib("pk", "lock", "Passkeys entfernen") : ""}${u.totp ? ib("totp", "shield", "Zwei-Faktor-Anmeldung zurücksetzen") : ""}${ib("del", "trash", "Löschen", true)}</div>`}</td></tr>`;
+        <td class="pk-table__act">${u.me ? `<span class="pk-muted pk-small">siehe „Mein Konto“</span>` : `<div class="pk-actions pk-nowrap">${ib("role", "pencil", "Rolle ändern")}${ib("pw", "key", "Neues Passwort")}${u.passkeys ? ib("pk", "lock", "Passkeys entfernen") : ""}${u.totp ? ib("totp", "shield", "Zwei-Faktor-Anmeldung zurücksetzen") : ""}${ib("del", "trash", "Löschen", true)}</div>`}</td></tr>`;
   }))}</div>
       <div class="pk-panel pk-stack"><div class="pk-panel__head"><h2 class="pk-panel__title">Was die Rollen dürfen</h2></div>
         <dl class="pk-kv">${Object.keys(ROLE_HELP).map((k) => `<div><dt>${esc(ROLE_NAMES[k])}</dt><dd>${esc(ROLE_HELP[k])}</dd></div>`).join("")}</dl></div>`;
@@ -699,7 +699,7 @@ async function usersPanel(box) {
         run(b, async () => draw((await DEL(`/api/users/${enc(u.id)}/passkeys`)).users), "Passkeys entfernt.");
     });
     on("totp", async (u, b) => {
-      if (await confirmDialog({ title: `Zwei-Faktor-Anmeldung von ${u.username} zurücksetzen?`, text: `Zum Beispiel, wenn das Telefon verloren ist: Danach reicht das Passwort, und ${esc(u.username)} kann sie unter „Konto“ neu einrichten. ${ends}`, button: "Zurücksetzen" }))
+      if (await confirmDialog({ title: `Zwei-Faktor-Anmeldung von ${u.username} zurücksetzen?`, text: `Zum Beispiel, wenn das Telefon verloren ist: Danach reicht das Passwort, und ${esc(u.username)} kann sie unter „Mein Konto“ neu einrichten. ${ends}`, button: "Zurücksetzen" }))
         run(b, async () => draw((await DEL(`/api/users/${enc(u.id)}/totp`)).users), "Zwei-Faktor-Anmeldung zurückgesetzt.");
     });
     on("del", async (u, b) => {
@@ -712,7 +712,7 @@ async function usersPanel(box) {
 
 // Settings tabs: key (URL hash), label, icon.
 const STABS = [["general", "Allgemein", "cog"], ["update", "Aktualisierung", "download"], ["backup", "Sicherung", "archive"],
-  ["notify", "Benachrichtigungen", "bell"], ["agents", "Agents", "desktop"], ["api", "Schnittstellen", "link"], ["users", "Benutzer", "users"], ["account", "Konto", "user"]];
+  ["notify", "Benachrichtigungen", "bell"], ["agents", "Agents", "desktop"], ["api", "API-Zugriff", "link"], ["users", "Benutzer", "users"], ["account", "Mein Konto", "user"]];
 
 PAGES["/settings"] = async (el, token) => {
   if (location.hash === "#thresholds") { history.replaceState({}, "", "/thresholds"); render(); return; } // moved to its own page

@@ -236,7 +236,7 @@ Link dafür einrichtest, steht unter [Dashboards auf dem Fernseher](monitoring.m
 ## Anmeldung mit Passkey
 
 Statt mit Benutzername und Passwort kannst du dich mit einem Passkey anmelden: Fingerabdruck, Gesicht, Geräte-PIN,
-Passwortmanager oder Sicherheitsschlüssel. Einrichten unter **Einstellungen → Konto → Passkey hinzufügen** (ohne
+Passwortmanager oder Sicherheitsschlüssel. Einrichten unter **Einstellungen → Mein Konto → Passkey hinzufügen** (ohne
 Administratorrechte: **Mein Konto**; Name und aktuelles Passwort angeben); danach zeigt die Anmeldeseite „Mit Passkey anmelden“. Mehrere Passkeys je Konto sind
 möglich. Das Passwort funktioniert immer weiter, aussperren kannst du dich damit also nicht.
 
@@ -260,7 +260,7 @@ Nach dem Passwort fragt die Anmeldung zusätzlich nach einem sechsstelligen Code
 Microsoft Authenticator, Google Authenticator oder einem Passwortmanager. Wer das Passwort kennt, kommt damit allein
 nicht hinein.
 
-1. **Einstellungen → Konto → Zwei-Faktor-Anmeldung → Einrichten** (ohne Administratorrechte: **Mein Konto**), aktuelles
+1. **Einstellungen → Mein Konto → Zwei-Faktor-Anmeldung → Einrichten** (ohne Administratorrechte: **Mein Konto**), aktuelles
    Passwort angeben.
 2. Den QR-Code mit der App scannen (oder den Schlüssel darunter von Hand eingeben) und den Code eingeben, den die App
    anzeigt. Erst dann ist sie eingeschaltet.

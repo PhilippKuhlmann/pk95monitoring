@@ -85,7 +85,7 @@ func ResetPassword(dataDir string, args []string, out io.Writer) error {
 	}
 	body := "Konto „" + u.Username + "“, mit dem Befehl " + ResetCommand + " auf dem Server. Alle Sitzungen des Kontos wurden beendet."
 	fmt.Fprintf(out, "Neues Passwort für %s: %s\n\n", u.Username, pw)
-	fmt.Fprintln(out, "Es wird nur dieses eine Mal angezeigt. Ändere es nach dem Anmelden unter Einstellungen → Konto.")
+	fmt.Fprintln(out, "Es wird nur dieses eine Mal angezeigt. Ändere es nach dem Anmelden unter Einstellungen → Mein Konto.")
 	switch {
 	case u.TOTP != "" && reset2FA:
 		if err := st.DeleteTOTP(u.ID, true); err != nil {

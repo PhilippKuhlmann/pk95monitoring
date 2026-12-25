@@ -4,7 +4,7 @@
 
 Nur lesender Zugriff für andere Programme und Push an eine zentrale Instanz.
 
-Für eine zentrale Übersicht über alle Kunden-Container: unter **Einstellungen → Schnittstellen → API-Token** ein Token erstellen
+Für eine zentrale Übersicht über alle Kunden-Container: unter **Einstellungen → API-Zugriff → API-Token** ein Token erstellen
 (wird nur einmal angezeigt, beginnt mit `pk95_`). Die API ist nur lesend:
 
 | Endpunkt | Inhalt |
@@ -59,7 +59,7 @@ demselben Hostnamen. Sonst nennt die Warnung das Ziel – dann die endgültige A
 **Schwellwerte der Zentrale:** PK95 Zentrale kann in der Antwort auf den Push Schwellwerte mitgeben, die für alle Kunden
 gelten sollen. Sie greifen nur dort, wo hier nichts eingestellt ist: Gerät → Profil → alle Geräte → **Zentrale** →
 eingebauter Standard. Zu sehen sind sie unter **Schwellwerte**, abschalten lassen sie sich mit „Schwellwerte der Zentrale
-übernehmen“ (Einstellungen → Schnittstellen, Standard: an). Der Push meldet unter `central` zurück, welcher Stand gilt.
+übernehmen“ (Einstellungen → API-Zugriff, Standard: an). Der Push meldet unter `central` zurück, welcher Stand gilt.
 
 **Checks und Messwerte:** Antwortet die Zentrale mit `"details": true`, enthält jeder weitere Push unter `details` alle
 aktiven Geräte mit ihren Checks und deren Werten (mit gzip komprimiert), dazu geltende Schwellwerte (`limits` mit
