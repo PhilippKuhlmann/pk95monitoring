@@ -155,7 +155,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 }
 
 // otherUser is the account of the path. An administrator does not lock themselves out: the own
-// account is changed under "Konto" or by another administrator.
+// account is changed under "Mein Konto" or by another administrator.
 func (s *Server) otherUser(w http.ResponseWriter, r *http.Request) (store.User, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {

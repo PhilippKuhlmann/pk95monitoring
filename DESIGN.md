@@ -1840,8 +1840,8 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   reload. Both limits empty: the fallback (placeholders) is drawn and named.
 - Settings page `/settings`: one tab per area (`STABS`), the tab in the URL hash – Allgemein (instance, data
   retention; system info), `#notify` Benachrichtigungen, `#agents` Agents
-  (auto-update, central service lists), `#api` Schnittstellen (API tokens, central push), `#users` Benutzer
-  (accounts and roles), `#account` Konto (passkeys, two-factor sign-in, password). Other roles only see their account there („Mein Konto“). All panes are rendered at once and toggled, so every form keeps its own save button.
+  (auto-update, central service lists), `#api` API-Zugriff (API tokens, central push), `#users` Benutzer
+  (accounts and roles), `#account` Mein Konto (passkeys, two-factor sign-in, password). Other roles only see their account there („Mein Konto“). All panes are rendered at once and toggled, so every form keeps its own save button.
 - Device page, tab "Übersicht", view "Kacheln": every check as a card (name, primary value, second line, usage bar, 6 h
   sparkline from `GET /api/devices/{id}/sparks`, reason), grouped as before; attached agents get their own
   card section (sparks requested with the agent's id). Proxmox nodes, guests and storage, switch ports and
