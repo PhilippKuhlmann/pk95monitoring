@@ -49,7 +49,7 @@ function alertsTable(list, opts) {
   if (!hist) return `<div class="pk-panel pk-panel--flush">${tableOf("alerts-" + mode, head, [...list].sort((a, b) => rank(a) - rank(b) || b.started - a.started).map(line))}${foot}</div>`;
   const th = (h) => { const [l, col] = h.split("@"); return `<th${col ? ` class="pk-col-${col}"` : ""}>${esc(l)}</th>`; };
   return `<div class="pk-panel pk-panel--flush"><div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr>${head.map(th).join("")}<th><span class="pk-sr">Aktionen</span></th></tr></thead>
-    ${groupBy(list, (a) => dayLabel(a.started)).map(([l, g]) => `<tbody><tr class="mo-svc__group" data-day="${esc(l)}"><th colspan="${head.length + 1}" scope="rowgroup">${esc(l)}</th></tr>${g.map(line).join("")}</tbody>`).join("")}</table></div>${foot}</div>`;
+    ${groupBy(list, (a) => dayLabel(a.started)).map(([l, g]) => `<tbody><tr class="mo-svc__group pk-table__folder" data-day="${esc(l)}"><th colspan="${head.length + 1}" scope="rowgroup">${esc(l)}</th></tr>${g.map(line).join("")}</tbody>`).join("")}</table></div>${foot}</div>`;
 }
 
 // pagerHTML is the line below a paged list; r is the answer of the API.

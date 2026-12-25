@@ -239,6 +239,7 @@ PAGES["/devices/:id"] = async (el, token) => {
     qsa("[data-keep-scroll]", body).forEach((x) => { if (scroll[x.dataset.keepScroll]) x.scrollTop = scroll[x.dataset.keepScroll]; });
     // panels keep the state the user gave them (open by default or closed by default)
     qsa("details[data-keep]", body).forEach((x) => { if (x.dataset.keep in open) x.open = open[x.dataset.keep]; });
+    body.classList.toggle("mo-picking", !!(svcFilter.get(id) || {}).pick);
     if (list) { applySvFilter(body, svcFilter.get(id) || { q: "", bad: false }); syncSel(body, svcSel.get(id) || new Set()); }
     if (fk) {
       const n = qs(`[data-fk="${CSS.escape(fk)}"]`, body);
@@ -305,6 +306,14 @@ PAGES["/devices/:id"] = async (el, token) => {
       const refilter = () => { applySvFilter(body, f); syncSel(body, sel); };
       const q = qs("[data-svq]", body);
       if (q) q.oninput = () => { f.q = q.value; refilter(); };
+      const pick = qs("[data-svpick]", body);
+      if (pick) pick.onclick = () => {
+        f.pick = !f.pick;
+        body.classList.toggle("mo-picking", f.pick);
+        pick.textContent = f.pick ? "Fertig" : "Auswählen";
+        pick.setAttribute("aria-pressed", f.pick);
+        if (!f.pick) { sel.clear(); syncSel(body, sel); }
+      };
       qsa("[data-svb]", body).forEach((b) => b.onclick = () => {
         f.bad = !!b.dataset.svb;
         qsa("[data-svb]", body).forEach((x) => x.setAttribute("aria-pressed", x === b));

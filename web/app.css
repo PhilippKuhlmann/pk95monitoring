@@ -42,13 +42,26 @@ body:not([data-role="admin"]) #page a:not(.pk-btn):is([href^="/settings"], [href
 /* ---- device list: folders and what lies in them ---- */
 @media (min-width: 641px) { [data-table="devices"] td:first-child:not([colspan]) { width: 32%; } }
 .mo-tree .pk-badge { white-space: normal; }
+.mo-tree .mo-pick { align-items: center; }
+.mo-devicon { display: flex; flex: none; color: var(--pk-muted); }
+.mo-devicon .pk-icon { width: 20px; height: 20px; }
+@media (min-width: 641px) { /* one line: a long name ends with …, the tip has all of it */
+  .mo-devname { display: flex; align-items: center; gap: 8px; }
+  .mo-devname > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mo-devname > .pk-badge { flex: none; white-space: nowrap; }
+}
+@media (min-width: 1280px) { [data-table="devices"] td.mo-tree:not([colspan]) { min-width: 230px; } }
 .mo-tree { padding-left: calc(16px + var(--mo-depth, 0) * 22px) !important; }
-.mo-folder { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 32px; }
-.mo-folder__open { display: flex; align-items: center; gap: 8px; padding: 4px 0; border: 0; background: none; color: var(--pk-ink); font: inherit; cursor: pointer; }
+.mo-load { display: none; } /* the load while its columns give way */
+@media (min-width: 641px) and (max-width: 1279px) { .mo-load { display: inline; } }
+.pk [data-table="devices"] .pk-usage { gap: 8px; min-width: 80px; } /* whole percents need less room */
+.pk [data-table="devices"] .pk-usage > span:last-child { min-width: 40px; }
+.mo-folder { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 24px; }
+.mo-folder .pk-iconbtn { margin-block: -6px; }
+.mo-folder__open { display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: var(--pk-ink); font: inherit; font-size: 15px; cursor: pointer; }
 .mo-folder__open .pk-icon { width: 16px; height: 16px; color: var(--pk-muted); }
 .mo-folder__open .pk-icon:first-child { transition: transform .15s; }
 .mo-folder__open[aria-expanded="false"] .pk-icon:first-child { transform: rotate(-90deg); }
-.pk-table tr.mo-svc__group > td { background: var(--pk-panel-2); }
 
 /* ---- editors with rows (network checks, OIDs, thresholds, rules) and test results ---- */
 .mo-row { display: flex; flex-direction: column; gap: var(--pk-space-3); padding: var(--pk-space-3) var(--pk-space-4); border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }

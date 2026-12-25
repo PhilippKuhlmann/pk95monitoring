@@ -302,10 +302,10 @@ async function updatePanel(box, alive) {
     box.innerHTML = `<div class="pk-panel pk-stack"><div class="pk-panel__head"><h2 class="pk-panel__title">Aktualisierung</h2></div>
       <dl class="pk-kv">
         <div><dt>Installiert</dt><dd><b>PK95 Monitoring ${esc(i.current)}</b></dd></div>
-        <div><dt>Neueste Version</dt><dd>${i.latest ? `${esc(i.latest)} ${i.available ? pill("neu", "blue") : pill("aktuell")}${i.published ? ` <span class="pk-muted pk-small">vom ${esc(fmtTime(i.published, true))}</span>` : ""}${/^https:\/\//.test(i.url || "") ? ` · <a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Versionshinweise</a>` : ""}` : '<span class="pk-muted">noch nicht nachgesehen</span>'}</dd></div>
+        <div><dt>Neueste Version</dt><dd>${i.latest ? `${esc(i.latest)} ${i.available ? pill("Neu", "blue") : pill("Aktuell")}${i.published ? ` <span class="pk-muted pk-small">vom ${esc(fmtTime(i.published, true))}</span>` : ""}${/^https:\/\//.test(i.url || "") ? ` · <a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Versionshinweise</a>` : ""}` : '<span class="pk-muted">noch nicht nachgesehen</span>'}</dd></div>
         <div><dt>Zuletzt nachgesehen</dt><dd>${i.checked ? esc(fmtTime(i.checked, true)) : "—"}${i.error ? `<div class="mo-red pk-small">${esc(i.error)}</div>` : ""}</dd></div>
-        <div><dt>Update-Helfer</dt><dd>${i.helper ? `${pill("eingerichtet", "green")} <span class="pk-muted pk-small">${i.helper_mode === "update.sh" ? "mit update.sh (baut aus dem Repository)" : "mit docker compose pull"}</span>` : pill("nicht eingerichtet")}</dd></div>
-        <div><dt>Automatisch</dt><dd>${i.auto.enabled ? `${pill("ein", "green")} <span class="pk-muted pk-small">nächstes Mal ${esc(fmtTime(i.auto.next, true))}</span>` : pill("aus")}${i.helper || i.auto.enabled ? "" : ' <span class="pk-muted pk-small">braucht den Update-Helfer</span>'}</dd></div>
+        <div><dt>Update-Helfer</dt><dd>${i.helper ? `${pill("Eingerichtet", "green")} <span class="pk-muted pk-small">${i.helper_mode === "update.sh" ? "mit update.sh (baut aus dem Repository)" : "mit docker compose pull"}</span>` : pill("nicht eingerichtet")}</dd></div>
+        <div><dt>Automatisch</dt><dd>${i.auto.enabled ? `${pill("Ein", "green")} <span class="pk-muted pk-small">nächstes Mal ${esc(fmtTime(i.auto.next, true))}</span>` : pill("Aus")}${i.helper || i.auto.enabled ? "" : ' <span class="pk-muted pk-small">braucht den Update-Helfer</span>'}</dd></div>
       </dl>
       ${phase}
       ${i.auto.note ? callout("yellow", "Letztes automatisches Update nicht ausgeführt", esc(i.auto.note)) : ""}
@@ -616,8 +616,8 @@ async function bindTOTP(box) {
       ? `<button class="pk-btn pk-btn--plain" type="button" data-totp-codes>${icon("refresh")} Neue Wiederherstellungscodes</button><button class="pk-btn pk-btn--plain" type="button" data-totp-off>Abschalten</button>`
       : `<button class="pk-btn" type="button" data-totp-on>${icon("shield")} Einrichten</button>`}</div></div>
       <p class="pk-muted">Nach dem Passwort zusätzlich ein Code aus einer Authenticator-App, z. B. Microsoft Authenticator, Google Authenticator oder einem Passwortmanager. Die Anmeldung mit Passkey braucht keinen Code.</p>
-      <dl class="pk-kv"><div><dt>Status</dt><dd>${t.enabled ? pill("eingerichtet", "green") : pill("aus")}</dd></div>
-        ${t.enabled ? `<div><dt>Wiederherstellungscodes</dt><dd>${int(t.recovery_left)} übrig${t.recovery_left <= 3 ? ` – ${pill("bitte neue erzeugen", "yellow")}` : ""}</dd></div>` : ""}</dl>`;
+      <dl class="pk-kv"><div><dt>Status</dt><dd>${t.enabled ? pill("Eingerichtet", "green") : pill("Aus")}</dd></div>
+        ${t.enabled ? `<div><dt>Wiederherstellungscodes</dt><dd>${int(t.recovery_left)} übrig${t.recovery_left <= 3 ? ` – ${pill("Bitte neue erzeugen", "yellow")}` : ""}</dd></div>` : ""}</dl>`;
     const on = (sel, fn) => { const b = qs(sel, box); if (b) b.onclick = fn; };
     on("[data-totp-on]", () => formDialog({
       title: "Zwei-Faktor-Anmeldung einrichten", button: "Weiter", cls: "", fields: [pwField],
@@ -669,7 +669,7 @@ async function usersPanel(box) {
     return `<tr><td><div><b>${esc(u.username)}</b> ${u.me ? '<span class="pk-tag">du</span>' : ""}</div><div class="pk-small pk-muted">angelegt ${esc(fmtTime(u.created, true))}</div>${u.last_login ? `<small class="pk-alt-800">zuletzt angemeldet ${esc(fmtAgo(u.last_login))}</small>` : ""}</td>
         <td data-label="Rolle">${esc(ROLE_NAMES[u.role] || u.role)}</td>
         <td data-label="Passkeys" class="pk-col-1280">${u.passkeys ? int(u.passkeys) : '<span class="pk-muted">keine</span>'}</td>
-        <td data-label="2FA" class="pk-col-1280">${u.totp ? pill("an", "green") : '<span class="pk-muted">aus</span>'}</td>
+        <td data-label="2FA" class="pk-col-1280">${u.totp ? pill("An", "green") : '<span class="pk-muted">aus</span>'}</td>
         <td data-label="Zuletzt angemeldet" class="pk-nowrap pk-col-800" data-value="${u.last_login || 0}">${u.last_login ? `<span data-pk-tip="${esc(fmtTime(u.last_login, true))}">${esc(fmtAgo(u.last_login))}</span>` : '<span class="pk-muted">—</span>'}</td>
         <td class="pk-table__act">${u.me ? `<span class="pk-muted pk-small">siehe „Konto“</span>` : `<div class="pk-actions pk-nowrap">${ib("role", "pencil", "Rolle ändern")}${ib("pw", "key", "Neues Passwort")}${u.passkeys ? ib("pk", "lock", "Passkeys entfernen") : ""}${u.totp ? ib("totp", "shield", "Zwei-Faktor-Anmeldung zurücksetzen") : ""}${ib("del", "trash", "Löschen", true)}</div>`}</td></tr>`;
   }))}</div>

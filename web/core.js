@@ -626,7 +626,7 @@ function eventsTable(list, open, foot) {
       ${det ? `<tr data-ev-more${on ? "" : " hidden"}><td colspan="5">${det}</td></tr>` : ""}`;
   };
   return `<section class="pk-panel pk-panel--flush"><div class="pk-tablewrap"><table class="pk-table pk-table--stack mo-events"><thead><tr><th>Quelle</th><th>Zustand</th><th>Meldung</th><th>Zeit</th><th><span class="pk-sr">Details</span></th></tr></thead>
-    ${groupBy(list, (ev) => dayLabel(ev.ts)).map(([l, g]) => `<tbody><tr class="mo-svc__group" data-day="${esc(l)}"><th colspan="5" scope="rowgroup">${esc(l)}</th></tr>${g.map(line).join("")}</tbody>`).join("")}</table></div>${foot}</section>`;
+    ${groupBy(list, (ev) => dayLabel(ev.ts)).map(([l, g]) => `<tbody><tr class="mo-svc__group pk-table__folder" data-day="${esc(l)}"><th colspan="5" scope="rowgroup">${esc(l)}</th></tr>${g.map(line).join("")}</tbody>`).join("")}</table></div>${foot}</section>`;
 }
 
 // navPath is the path the navigation marks: the check page of a check with its own page
