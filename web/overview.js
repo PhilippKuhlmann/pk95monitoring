@@ -134,15 +134,14 @@ PAGES["/"] = async (el, token) => {
     const frame = ovFrame(r);
 
     // a problem as a table line; an acknowledged one says who acknowledged it instead of the button
-    const HEAD = ["Zustand", "Gerät", "Dienst", "Meldung@800", "Seit"];
+    const HEAD = ["Zustand", "Gerät", "Problem", "Seit"];
     const line = (p, done) => {
       const off = p.key === "reach", a = alertOf.get(`${p.device_id}|${p.key}`), href = problemHref(p);
       const what = off ? "Offline" : p.state === "crit" ? "Kritisch" : "Warnung", name = off ? "Gerät nicht erreichbar" : p.name;
       const note = done ? `<small>${what}, quittiert${a && a.acked_by ? ` von ${esc(a.acked_by)} ${esc(ackWhen(a))}` : ""}</small>${ackNoteHTML(a)}` : "";
       return `<tr class="mo-rowlink" data-href="${href}"><td data-value="${off ? 0 : { crit: 1, warn: 2 }[p.state] || 3}">${done ? pill("Quittiert", "green") : off ? pill("Offline", "red") : sevPill(p.state)}</td>
         <td><span class="pk-withicon">${icon(devIcon({ icon: p.icon, type: p.device_type }))}<a href="/devices/${enc(p.device_id)}" data-go>${esc(p.device)}</a></span></td>
-        ${td("Dienst", `<span class="pk-clamp"><a href="${href}" data-go>${esc(name)}</a></span><small class="pk-alt-800 pk-clamp">${esc(p.message || "")}</small>`)}
-        ${td("Meldung", `<span class="pk-clamp pk-muted" data-pk-tip="${esc(p.message || "")}">${esc(p.message || "")}</span>${note}`, "pk-col-800")}
+        ${problemTd(href, name, p.message, note)}
         ${td("Seit", `<span data-pk-tip="Seit ${esc(fmtTime(p.since, true))}${p.last_ok ? `, letzter Kontakt ${esc(fmtTime(p.last_ok, true))}` : ""}">${esc(fmtSince(p.since))}</span>`, "pk-nowrap", -int(p.since))}<td class="pk-table__act">${done ? "" : ackBtn(p)}</td></tr>`;
     };
     const shown = (offs, probs) => [...(!only || only === "offline" ? offs : []), ...probs.filter((p) => !only || p.state === only)];

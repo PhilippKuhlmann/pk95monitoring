@@ -56,6 +56,9 @@ body:not([data-role="admin"]) #page a:not(.pk-btn):is([href^="/settings"], [href
 @media (min-width: 641px) and (max-width: 1279px) { .mo-load { display: inline; } }
 .pk [data-table="devices"] .pk-usage { gap: 8px; min-width: 80px; } /* whole percents need less room */
 .pk [data-table="devices"] .pk-usage > span:last-child { min-width: 40px; }
+/* the problem takes the room the other columns leave; on a phone its message may have three lines */
+@media (min-width: 641px) { .mo-problem { width: 50%; } .mo-acked { min-width: 140px; } }
+@media (max-width: 640px) { .pk-table .mo-problem small.pk-clamp { -webkit-line-clamp: 3; } }
 .mo-folder { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 24px; }
 .mo-folder .pk-iconbtn { margin-block: -6px; }
 .mo-folder__open { display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: var(--pk-ink); font: inherit; font-size: 15px; cursor: pointer; }
@@ -96,7 +99,7 @@ body:not([data-role="admin"]) #page a:not(.pk-btn):is([href^="/settings"], [href
 
 /* names keep to one line where there is room for it */
 @media (min-width: 1024px) {
-  :is([data-table^="alerts-"], [data-table="expiry"], [data-table="updates"]) td:first-child:not([colspan]) { min-width: 150px; }
+  :is([data-table="expiry"], [data-table="updates"]) td:first-child:not([colspan]) { min-width: 150px; }
   [data-table="devices"] td[data-label="Checks"] { min-width: 130px; }
 }
 .pk-filters { justify-content: flex-start; }
