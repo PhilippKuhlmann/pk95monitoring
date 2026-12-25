@@ -33,16 +33,24 @@ PAGES["/devices"] = async (el, token) => {
     return root;
   };
   const folderDevs = (node) => [...node.devs, ...[...node.kids.values()].flatMap(folderDevs)];
+  // checksCell: the problems in the first line, what is fine and the last contact in the second; the tip has all counts
+  const checksCell = (d) => {
+    const c = d.checks || {}, n = { ok: Math.max(0, int(c.ok) - int(c.info)), warn: int(c.warn), crit: int(c.crit), unknown: int(c.unknown), info: int(c.info) };
+    const bad = [n.crit ? `<span class="mo-red">${n.crit} Kritisch</span>` : "", n.warn ? `<span class="mo-yellow">${plural(n.warn, "Warnung", "Warnungen")}</span>` : "", n.unknown ? `${n.unknown} Unbekannt` : ""].filter(Boolean);
+    const rest = [bad.length ? `${n.ok} OK` : "", n.info ? `${n.info} Info` : "", esc(fmtAgo(d.last_poll))].filter(Boolean).join(" · ");
+    const tip = [int(c.acked) ? `${int(c.acked)} quittiert` : "", `Letzter Kontakt ${fmtTime(d.last_poll, true)}`].filter(Boolean).join(" · ");
+    return `<div class="pk-nowrap" data-pk-tip="${esc(tip)}">${bad.slice(0, 2).join(" · ") || `${n.ok} OK`}<small>${bad[2] ? `${bad[2]} · ` : ""}${rest}</small></div>`;
+  };
   const devRow = (d, depth) => {
     const st = devState(d);
     const meta = [d.host ? `<span class="pk-mono pk-nowrap">${esc(d.host)}</span>` : "", `<span${d.platform ? ` data-pk-tip="${esc(d.platform)}"` : ""}>${esc(TYPE_LABELS[d.type] || d.type)}</span>`].filter(Boolean).join(", ");
-    const msg = d.message && st !== "ok" && st !== "disabled" ? `<small class="mo-clamp" data-pk-tip="${esc(d.message)}">${esc(d.message)}</small>` : "";
+    const msg = st !== "ok" && st !== "disabled" ? d.message || "" : "";
     const load = [["CPU", d.cpu], ["RAM", d.mem], ["Platte", d.disk]].filter(([, v]) => isNum(v)).map(([l, v]) => `<span class="pk-nowrap">${l} ${Math.round(v)} %</span>`).join(", ");
     const name = `<b>${esc(d.name)}</b>`;
     return `<tr class="mo-rowlink${st === "disabled" ? " pk-table__off" : ""}" ${picking ? "" : `data-href="/devices/${enc(d.id)}" `}data-did="${esc(d.id)}">
-      <td class="mo-tree" style="--mo-depth:${depth}"><div class="mo-pick">${picking ? selBox(`data-dsel="${esc(d.id)}" ${sel.has(d.id) ? "checked" : ""}`, `${d.name} auswählen`) : ""}<div>${picking ? name : `<a href="/devices/${enc(d.id)}" data-go>${name}</a>`}${attTag(d)}<small>${meta}</small>${msg}${load ? `<small class="pk-alt-1280">${load}</small>` : ""}</div></div></td>
+      <td class="mo-tree" style="--mo-depth:${depth}"><div class="mo-pick">${picking ? selBox(`data-dsel="${esc(d.id)}" ${sel.has(d.id) ? "checked" : ""}`, `${d.name} auswählen`) : ""}<span class="mo-devicon" data-pk-tip="${esc((SYMBOLS[d.icon] || [])[0] || TYPE_LABELS[d.type] || d.type)}">${icon(devIcon(d))}</span><div><span class="mo-devname" data-pk-tip="${esc(d.name)}">${picking ? name : `<a href="/devices/${enc(d.id)}" data-go>${name}</a>`}${attTag(d)}</span>${msg ? `<small class="pk-clamp pk-clamp--1" data-pk-tip="${esc(msg)}">${esc(msg)}</small>` : `<small class="pk-clamp pk-clamp--1">${meta}${load ? `<span class="mo-load">, ${load}</span>` : ""}</small>`}</div></div></td>
       ${td("Zustand", statePill(st))}
-      ${td("Checks", `${checksSummary(d.checks)}<small data-pk-tip="Letzter Kontakt ${esc(fmtTime(d.last_poll, true))}">Kontakt ${esc(fmtAgo(d.last_poll))}</small>`, "pk-col-800")}
+      ${td("Checks", checksCell(d), "pk-col-800")}
       ${usageTd("CPU", d.cpu).replace("<td ", '<td class="pk-col-1280" ')}${usageTd("RAM", d.mem).replace("<td ", '<td class="pk-col-1280" ')}${usageTd("Platte", d.disk).replace("<td ", '<td class="pk-col-1280" ')}
       <td class="pk-table__act">${pollBtn(d, true)}</td></tr>`;
   };
@@ -50,7 +58,7 @@ PAGES["/devices"] = async (el, token) => {
     const devs = folderDevs(node), n = { crit: 0, warn: 0, unknown: 0 };
     devs.forEach((d) => { const s = devState(d); if (s in n) n[s]++; });
     const badges = [n.crit ? pill(`${n.crit} kritisch`, "red") : "", n.warn ? pill(`${n.warn} ${n.warn === 1 ? "Warnung" : "Warnungen"}`, "yellow") : "", n.unknown ? pill(`${n.unknown} unbekannt`) : ""].join(" ");
-    return `<tr class="mo-svc__group" data-folder="${esc(node.path)}"><td colspan="7" class="mo-tree" style="--mo-depth:${depth}"><div class="mo-folder">
+    return `<tr class="mo-svc__group pk-table__folder" data-folder="${esc(node.path)}"><td colspan="7" class="mo-tree" style="--mo-depth:${depth}"><div class="mo-folder">
         ${picking && node.path ? selBox(`data-fsel="${esc(node.path)}"`, `Alle Geräte in ${node.name} auswählen`) : ""}
         <button class="mo-folder__open" type="button" data-ftoggle="${esc(node.path)}" aria-expanded="${open}">${icon("chevron-down")}${icon("folder")}<b>${esc(node.path ? node.name : "Ohne Ordner")}</b><span class="pk-muted">${devs.length}</span></button>
         <span>${badges}</span>
@@ -91,7 +99,7 @@ PAGES["/devices"] = async (el, token) => {
     const filtering = !!(q || f.state || f.type);
     const rows = renderTree(folderTree(list), 0, filtering, []);
     const HEAD = ["Gerät", "Zustand", "Checks@800", "CPU@1280", "RAM@1280", "Platte@1280"];
-    const table = tableOf("devices", HEAD, rows).replace(/<button type="button">([^<]*)<\/button>(?=<\/th>)/g, "$1"); // folders keep their order
+    const table = tableOf("devices", HEAD, rows).replace(/<button type="button">([^<]*)<\/button>(?=<\/th>)/g, "$1").replace("pk-table--stack", "pk-table--stack pk-table--even"); // folders keep their order
     const small = (attr, label) => `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" ${attr}>${label}</button>`;
     const count = `<span class="pk-muted">${list.length === all.length ? plural(all.length, "Gerät", "Geräte") : `${list.length} von ${all.length} Geräten`}</span>`;
     const html = list.length ? `<div class="pk-panel pk-panel--flush"><div class="mo-tools">${picking ? `<label class="pk-check">${selBox("data-dsel-all", "Alle angezeigten Geräte auswählen")}<span>Alle auswählen</span></label>` : count}

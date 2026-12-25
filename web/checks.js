@@ -251,12 +251,15 @@ const instOf = (c, n) => { const m = (c.metrics || []).find((x) => x.n === n); r
 // tableOf renders a check table; the last column holds the buttons of each row. A head is its label;
 // "#" in front makes a numeric column, "~" the sparkline column (only on wide screens), "@1280" at
 // the end hides the column below that width. All but the sparklines sort the table; keepView keeps the order over a refresh (id).
+// rows are lines or, with a heading each, groups: [{ title, tone, rows }]; then all lines are equally high.
 function tableOf(id, head, rows, act = true) {
   const th = (h) => {
     const [l, col] = h.split("@"), cls = [l.startsWith("#") ? "pk-table__num" : "", l.startsWith("~") ? "pk-col-1280" : col ? "pk-col-" + col : ""].filter(Boolean).join(" ");
     return `<th${cls ? ` class="${cls}"` : ""}>${l.startsWith("~") ? esc(l.slice(1)) : `<button type="button">${esc(l.replace("#", ""))}</button>`}</th>`;
   };
-  return `<div class="pk-tablewrap"><table class="pk-table pk-table--stack" data-table="${esc(id)}"><thead><tr>${head.map(th).join("")}${act ? '<th><span class="pk-sr">Aktionen</span></th>' : ""}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+  const groups = rows.length && rows[0].rows ? rows : null, cols = head.length + (act ? 1 : 0);
+  const bodies = groups ? groups.map((g) => `<tbody>${g.title ? `<tr class="pk-table__group pk-table__group--${g.tone}"><th colspan="${cols}" scope="rowgroup">${esc(g.title)} <span class="pk-muted">${g.rows.length}</span></th></tr>` : ""}${g.rows.join("")}</tbody>`).join("") : `<tbody>${rows.join("")}</tbody>`;
+  return `<div class="pk-tablewrap"><table class="pk-table pk-table--stack${groups ? " pk-table--even" : ""}" data-table="${esc(id)}"><thead><tr>${head.map(th).join("")}${act ? '<th><span class="pk-sr">Aktionen</span></th>' : ""}</tr></thead>${bodies}</table></div>`;
 }
 const actTd = (c) => `<td class="pk-table__act">${modeBtn(c)}</td>`;
 
@@ -729,7 +732,7 @@ const viewKey = () => ckHost.store + "-ckview";
 const ckViewMode = () => (lsGet(viewKey()) === "cards" ? "cards" : "list");
 const viewSeg = (cur) => `<div class="pk-segments" role="group" aria-label="Darstellung">${[["list", "Liste", "list"], ["cards", "Kacheln", "apps"]].map(([k, l, ic]) => `<button type="button" data-ckview="${k}" data-fk="v:${k}" aria-pressed="${k === cur}">${l}</button>`).join("")}</div>`;
 const svcSel = new Map(); // device id → Set of checked check keys (kept across the 30-s refresh)
-const svcFilter = new Map(); // device id → {q, bad}
+const svcFilter = new Map(); // device id → {q, bad, pick}; pick: "Auswählen" shows the checkboxes
 // svcBad: a check that needs a look – warn, crit, unknown, or quiet but would be warn/crit.
 const svcBad = (c) => (["warn", "crit", "unknown"].includes(c.state) && !c.acked) || (isQuiet(c) && !!MUTED_TITLE[c.muted]);
 const rxtxText = (rx, tx) => `↓ ${fmtVal(rx, "B/s")}  ↑ ${fmtVal(tx, "B/s")}`;
@@ -846,7 +849,7 @@ function svcVanishedRow(v, own) {
 function svcRows(list, rowFn, selectable) {
   return groupBy(svcSort(list), (c) => c.group || "Weitere").map(([g, cs]) => {
     const bad = cs.filter((c) => c.state === "crit" || c.state === "warn").length;
-    return `<tr class="mo-svc__group" data-gh><th colspan="6" scope="rowgroup"><div class="mo-pick">${selectable ? selBox("data-selg", `Alle in ${g} auswählen`) : ""}<div>${esc(g)} <span class="pk-muted">${cs.length}</span>${bad ? " " + badPill(bad, cs) : ""}</div></div></th></tr>` + cs.map(rowFn).join("");
+    return `<tr class="mo-svc__group pk-table__folder" data-gh><th colspan="6" scope="rowgroup"><div class="mo-pick">${selectable ? selBox("data-selg", `Alle in ${g} auswählen`) : ""}<div>${esc(g)} <span class="pk-muted">${cs.length}</span>${bad ? " " + badPill(bad, cs) : ""}</div></div></th></tr>` + cs.map(rowFn).join("");
   }).join("");
 }
 function svcSection({ id, title, count, sub = "", rows, open = true, selectable = true, extra = "" }) {
@@ -871,10 +874,11 @@ function svcList(dv, st, alerts = []) {
   const open = new Map(alerts.filter((a) => !a.ended).map((a) => [alertUid(a, dv.id), a]));
   const row = (c) => svcRow(c, dv.id, sel, true, open.get(ckUid(c))) + upsRows(c, dv.id);
   const tools = `<div class="mo-tools mo-tools--head"><label class="pk-search">${icon("search")}<input class="pk-input" type="search" data-svq data-fk="svq" value="${esc(f.q)}" placeholder="Dienste suchen" aria-label="Dienste suchen" autocomplete="off"></label>
-    <div class="pk-segments" role="group" aria-label="Nach Zustand filtern"><button type="button" data-svb="" data-fk="svb:0" aria-pressed="${!f.bad}">Alle</button><button type="button" data-svb="1" data-fk="svb:1" aria-pressed="${!!f.bad}">Auffällig${nBad ? ` (${nBad})` : ""}</button></div></div>`;
+    <div class="pk-segments" role="group" aria-label="Nach Zustand filtern"><button type="button" data-svb="" data-fk="svb:0" aria-pressed="${!f.bad}">Alle</button><button type="button" data-svb="1" data-fk="svb:1" aria-pressed="${!!f.bad}">Auffällig${nBad ? ` (${nBad})` : ""}</button></div>
+    ${ckHost.edit ? `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-svpick data-fk="svpick" aria-pressed="${!!f.pick}">${f.pick ? "Fertig" : "Auswählen"}</button>` : ""}</div>`;
   const secs = [
     nw.length ? svcSection({ id: "new", title: "Neu gefunden", count: nw.length, sub: "noch nicht übernommen – lösen keinen Alarm aus", rows: svcRows(nw, row, true),
-      extra: `<button class="pk-btn pk-btn--small" type="button" data-accept-all data-fk="acc-all">${icon("check")} Alle übernehmen</button><span class="pk-muted pk-small">Oder einzelne anhaken und „Nur anzeigen“ oder „Ausblenden“ wählen.</span>` }) : "",
+      extra: `<button class="pk-btn pk-btn--small" type="button" data-accept-all data-fk="acc-all">${icon("check")} Alle übernehmen</button><span class="pk-muted pk-small">Oder über „Auswählen“ einzelne anhaken und „Nur anzeigen“ oder „Ausblenden“ wählen.</span>` }) : "",
     van.length ? svcSection({ id: "vanished", title: "Verschwunden", count: van.length, sub: "meldet das Gerät nicht mehr", rows: svcRows(van, (v) => svcVanishedRow(v, dv.id), false), selectable: false,
       extra: `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-remove-all data-fk="rm-all">${icon("trash")} Alle entfernen</button><span class="pk-muted pk-small">Entfernte Dienste gelten als neu, wenn sie wieder auftauchen.</span>` }) : "",
     mon.length ? svcSection({ id: "alert", title: "Überwachte Dienste", count: mon.length, sub: "lösen bei Problemen Alarme aus", rows: svcRows(mon, row, true) }) : "",

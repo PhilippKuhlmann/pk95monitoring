@@ -18,7 +18,6 @@ body:not([data-role="admin"]) #page a:not(.pk-btn):is([href^="/settings"], [href
   [href^="/statuspage"]) { color: inherit; text-decoration: none; pointer-events: none; }
 
 /* ---- top bar ---- */
-.mo-instance { margin-left: 8px; }
 .mo-bell { position: relative; }
 .mo-bell .pk-count { position: absolute; top: 0; right: -4px; }
 .mo-bell .mo-count--yellow { background: var(--pk-yellow-bg); color: var(--pk-yellow-ink); }
@@ -34,8 +33,6 @@ body:not([data-role="admin"]) #page a:not(.pk-btn):is([href^="/settings"], [href
 .mo-tiles small, .mo-tiles span { hyphens: auto; }
 .pk-tile .mo-word { font-size: var(--pk-text-section); }
 .pk-tile .mo-word span { display: inline; font-size: inherit; }
-/* in a dashboard the height is given */
-.mo-tile .mo-tiles small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .mo-steps { display: grid; list-style: decimal; gap: var(--pk-space-3); padding-left: 20px; }
 .mo-none .pk-icon { display: inline-block; vertical-align: -4px; color: var(--pk-green-text); }
 .mo-meta { display: flex; flex-wrap: wrap; gap: 4px var(--pk-space-4); margin: 6px 0 0; padding: 0; list-style: none; color: var(--pk-muted); }
@@ -45,13 +42,29 @@ body:not([data-role="admin"]) #page a:not(.pk-btn):is([href^="/settings"], [href
 /* ---- device list: folders and what lies in them ---- */
 @media (min-width: 641px) { [data-table="devices"] td:first-child:not([colspan]) { width: 32%; } }
 .mo-tree .pk-badge { white-space: normal; }
+.mo-tree .mo-pick { align-items: center; }
+.mo-devicon { display: flex; flex: none; color: var(--pk-muted); }
+.mo-devicon .pk-icon { width: 20px; height: 20px; }
+@media (min-width: 641px) { /* one line: a long name ends with …, the tip has all of it */
+  .mo-devname { display: flex; align-items: center; gap: 8px; }
+  .mo-devname > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mo-devname > .pk-badge { flex: none; white-space: nowrap; }
+}
+@media (min-width: 1280px) { [data-table="devices"] td.mo-tree:not([colspan]) { min-width: 230px; } }
 .mo-tree { padding-left: calc(16px + var(--mo-depth, 0) * 22px) !important; }
-.mo-folder { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 32px; }
-.mo-folder__open { display: flex; align-items: center; gap: 8px; padding: 4px 0; border: 0; background: none; color: var(--pk-ink); font: inherit; cursor: pointer; }
+.mo-load { display: none; } /* the load while its columns give way */
+@media (min-width: 641px) and (max-width: 1279px) { .mo-load { display: inline; } }
+.pk [data-table="devices"] .pk-usage { gap: 8px; min-width: 80px; } /* whole percents need less room */
+.pk [data-table="devices"] .pk-usage > span:last-child { min-width: 40px; }
+/* the problem takes the room the other columns leave; on a phone its message may have three lines */
+@media (min-width: 641px) { .mo-problem { width: 50%; } .mo-acked { min-width: 140px; } }
+@media (max-width: 640px) { .pk-table .mo-problem small.pk-clamp { -webkit-line-clamp: 3; } }
+.mo-folder { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 24px; }
+.mo-folder .pk-iconbtn { margin-block: -6px; }
+.mo-folder__open { display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: var(--pk-ink); font: inherit; font-size: 15px; cursor: pointer; }
 .mo-folder__open .pk-icon { width: 16px; height: 16px; color: var(--pk-muted); }
 .mo-folder__open .pk-icon:first-child { transition: transform .15s; }
 .mo-folder__open[aria-expanded="false"] .pk-icon:first-child { transform: rotate(-90deg); }
-.pk-table tr.mo-svc__group > td { background: var(--pk-panel-2); }
 
 /* ---- editors with rows (network checks, OIDs, thresholds, rules) and test results ---- */
 .mo-row { display: flex; flex-direction: column; gap: var(--pk-space-3); padding: var(--pk-space-3) var(--pk-space-4); border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }
@@ -86,7 +99,7 @@ body:not([data-role="admin"]) #page a:not(.pk-btn):is([href^="/settings"], [href
 
 /* names keep to one line where there is room for it */
 @media (min-width: 1024px) {
-  :is([data-table^="alerts-"], [data-table="problems"], [data-table="acked"], [data-table="expiry"], [data-table="updates"]) td:first-child:not([colspan]) { min-width: 150px; }
+  :is([data-table="expiry"], [data-table="updates"]) td:first-child:not([colspan]) { min-width: 150px; }
   [data-table="devices"] td[data-label="Checks"] { min-width: 130px; }
 }
 .pk-filters { justify-content: flex-start; }
@@ -166,7 +179,8 @@ button.mo-run { cursor: pointer; }
 .mo-tv-text { display: grid; align-content: center; min-height: 100%; color: var(--pk-ink-2); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .mo-tv-text.s-s { font-size: 13px; } .mo-tv-text.s-m { font-size: 16px; } .mo-tv-text.s-l { font-size: 24px; line-height: 1.35; color: var(--pk-ink); } .mo-tv-text.s-xl { font-size: 40px; font-weight: 600; line-height: 1.2; color: var(--pk-ink); }
 .mo-tv-text.a-center { text-align: center; } .mo-tv-text.a-right { text-align: right; }
-.mo-tile .mo-tv-text a { color: var(--pk-blue-text); text-decoration: underline; }
+.mo-tile .mo-tv-text a { color: var(--pk-blue-text); font-weight: 600; }
+.mo-tile .mo-tv-text a:hover { text-decoration: underline; }
 .mo-tv-clock { display: grid; align-content: center; justify-items: center; min-height: 100%; font-size: 13px; line-height: 1.5; text-align: center; white-space: nowrap; color: var(--pk-muted); }
 .mo-tv-clock.small { font-size: 12px; }
 .mo-tv-clock b { font-weight: 600; line-height: 1.15; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--pk-ink); }
@@ -258,9 +272,9 @@ path.mo-tv-slice { stroke: var(--pk-panel); stroke-width: 0.8; }
 .mo-stat b { font-size: 3.1em; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
 .mo-stat span { min-width: 0; font-size: 1.5em; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mo-stat--off { color: var(--pk-muted); }
-.mo-stat--ok :is(.pk-icon, b) { color: var(--pk-green-text); }
-.mo-stat--warn { border-color: var(--pk-yellow-line); background: var(--pk-yellow-soft); } .mo-stat--warn :is(.pk-icon, b) { color: var(--pk-yellow-text); }
-.mo-stat--crit { border-color: var(--pk-red-line); background: var(--pk-red-soft); } .mo-stat--crit :is(.pk-icon, b) { color: var(--pk-red-text); }
+.mo-stat--ok { border-color: var(--pk-green-line); background: light-dark(var(--pk-green-bg), var(--pk-green-soft)); } .mo-stat--ok :is(.pk-icon, b) { color: var(--pk-green-ink); }
+.mo-stat--warn { border-color: var(--pk-yellow-line); background: light-dark(var(--pk-yellow-bg), var(--pk-yellow-soft)); } .mo-stat--warn :is(.pk-icon, b) { color: var(--pk-yellow-ink); }
+.mo-stat--crit { border-color: var(--pk-red-line); background: light-dark(var(--pk-red-bg), var(--pk-red-soft)); } .mo-stat--crit :is(.pk-icon, b) { color: var(--pk-red-ink); }
 
 /* ---- dashboards on a TV (/screen) ---- */
 /* Read from a distance: the bar grows with the screen, the dashboard is scaled to fit (screenPage). */

@@ -13,6 +13,8 @@
 /* ---- a line of tools above a list; --head stands alone, without a card ---- */
 .mo-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--pk-space-2) var(--pk-space-4); padding: var(--pk-space-3) var(--pk-space-4); }
 .mo-tools--head { padding: 0; }
+.mo-tools--head > .pk-segments:not(:last-child) { margin-left: auto; }
+.mo-tools > .pk-actions { min-width: 0; }
 .mo-counts { display: flex; flex-wrap: wrap; gap: 4px var(--pk-space-4); }
 
 /* ---- a card that opens and closes ---- */
@@ -29,31 +31,28 @@
 
 /* ---- rows that lead to a page, rows with a checkbox ---- */
 .mo-rowlink { cursor: pointer; }
-.pk .pk-table td a { color: var(--pk-ink); text-decoration: none; overflow-wrap: anywhere; }
+.pk-table td a:not([class]) { overflow-wrap: anywhere; } /* links with a class are buttons, they keep their own look */
 .pk-table td:where(:not(.pk-break--any)) { overflow-wrap: break-word; }
 .pk-table td b { overflow-wrap: anywhere; } /* a long name without a blank must not widen the table */
 @media (min-width: 1024px) { :is([data-table="nodes"], [data-table="guests"], [data-table="storage"]) td:first-child { min-width: 160px; } } /* and an ordinary one stays readable */
-.pk .pk-table td a:hover { color: var(--pk-blue-text); text-decoration: underline; }
 .mo-pick { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
 .mo-pick > div { min-width: 0; }
 .mo-pick input { margin-top: 1px; }
+.mo-svc .mo-pick > input { display: none; }
+.mo-picking .mo-svc .mo-pick > input { display: block; }
 .mo-svc td:first-child { width: 28%; }
 .mo-svc td:not(.pk-table__act) { overflow-wrap: anywhere; }
 .mo-svc__sub td:first-child .mo-pick { padding-left: 28px; }
-.pk-table .mo-svc__group th { padding: 8px 16px; border-top: 1px solid var(--pk-line); border-bottom: 0; background: var(--pk-panel-2); color: var(--pk-ink-2); font-weight: 600; letter-spacing: 0; white-space: normal; }
 .mo-bulk { position: sticky; bottom: var(--pk-space-3); z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: var(--pk-space-2); padding: var(--pk-space-3) var(--pk-space-4); box-shadow: var(--pk-shadow-menu); }
 .mo-bulk[hidden] { display: none; }
 .mo-bulk b { margin-right: auto; }
 @media (max-width: 640px) {
-  .pk-table--stack .mo-svc__group, .pk-table--stack .mo-svc__group th { display: block; padding: 0; }
-  .pk-table--stack .mo-svc__group th { padding: 8px 16px; }
   .mo-svc td:first-child { width: auto; }
 }
 
 /* ---- the card of a check ---- */
 .mo-card { position: relative; display: flex; flex-direction: column; gap: 6px; padding: var(--pk-space-3) var(--pk-space-4); }
 .mo-card:hover { border-color: var(--pk-blue); }
-.mo-card > .pk-bar { flex: none; } /* in a column flex: 1 would stretch its height */
 .mo-card__head { display: flex; align-items: center; gap: var(--pk-space-2); min-height: 32px; }
 .mo-card__head h3 { flex: 1; min-width: 0; font-size: var(--pk-text); font-weight: 600; overflow-wrap: anywhere; }
 .pk .mo-card__link { color: var(--pk-ink-2); text-decoration: none; }

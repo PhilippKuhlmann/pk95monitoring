@@ -48,14 +48,14 @@ PAGES["/agents"] = async (el, token) => {
             <div><dt>Server-Adresse</dt><dd class="pk-mono">${esc(r.server_url || "—")}<div class="pk-small pk-muted mo-sans">So erreichen die Agents diesen Server. Ändern unter <a href="/settings" data-go>Einstellungen → Allgemein</a>.</div></dd></div>
             <div><dt>Fingerabdruck</dt><dd><span class="pk-mono pk-small">${esc(r.fingerprint || "—")}</span><div class="pk-small pk-muted">Der Agent prüft das Zertifikat dieses Servers anhand des Fingerabdrucks – auch wenn es selbst signiert ist.</div></dd></div>
             <div><dt>Version</dt><dd>${esc(r.version || "—")}</dd></div>
-            <div><dt>Updates</dt><dd>${r.auto_update ? `${pill("automatisch", "green")} <span class="pk-small pk-muted">Agents aktualisieren sich selbst auf diese Version.</span>${(r.rollout || []).map((x) => `<div class="pk-small pk-muted">${x.stopped ? `${pill("angehalten", "yellow")} ` : ""}${esc(x.text)}</div>`).join("")}` : `${pill("aus")} <span class="pk-small pk-muted">Einschalten unter <a href="/settings#agents" data-go>Einstellungen → Agents</a>.</span>`}</dd></div>
+            <div><dt>Updates</dt><dd>${r.auto_update ? `${pill("Automatisch", "green")} <span class="pk-small pk-muted">Agents aktualisieren sich selbst auf diese Version.</span>${(r.rollout || []).map((x) => `<div class="pk-small pk-muted">${x.stopped ? `${pill("Angehalten", "yellow")} ` : ""}${esc(x.text)}</div>`).join("")}` : `${pill("Aus")} <span class="pk-small pk-muted">Einschalten unter <a href="/settings#agents" data-go>Einstellungen → Agents</a>.</span>`}</dd></div>
           </dl></div>
         <div class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Agent-Dateien</h2></div>
           ${bins.length ? `${tableOf("agentfiles", ["System", "Datei", "#Größe", "SHA-256"], bins.map((b) => `<tr class="${b.available ? "" : "pk-table__off"}"><td><b>${esc(OS_LABELS[b.os] || b.os)}</b><div class="pk-small pk-muted">${esc(ARCH_LABELS[b.arch] || b.arch)}</div></td>
             <td data-label="Datei" class="pk-mono pk-small">${esc(b.file)}</td>
             <td data-label="Größe" class="pk-table__num" data-value="${b.size || 0}">${b.available ? esc(fmtBytes(b.size)) : "—"}</td>
             <td data-label="SHA-256">${b.sha256 ? `<span class="pk-mono pk-small" data-pk-tip="${esc(b.sha256)}">${esc(b.sha256.slice(0, 12))}…</span> <button class="pk-iconbtn" type="button" data-pk-tip="Prüfsumme kopieren" aria-label="Prüfsumme kopieren" data-pk-copy="${esc(b.sha256)}">${icon("copy")}</button>` : '<span class="pk-muted">—</span>'}</td>
-            <td class="pk-table__act">${b.available ? `<a class="pk-btn pk-btn--plain pk-btn--small" href="/agent/download/${enc(b.os)}/${enc(b.arch)}" download>${icon("download")} Laden</a>` : pill("fehlt", "red")}</td></tr>`))}` : `${empty("Keine Agent-Dateien", "Im Docker-Image liegen sie unter /opt/pk95monitoring/agents.", "", "download")}`}
+            <td class="pk-table__act">${b.available ? `<a class="pk-btn pk-btn--plain pk-btn--small" href="/agent/download/${enc(b.os)}/${enc(b.arch)}" download>${icon("download")} Laden</a>` : pill("Fehlt", "red")}</td></tr>`))}` : `${empty("Keine Agent-Dateien", "Im Docker-Image liegen sie unter /opt/pk95monitoring/agents.", "", "download")}`}
           <p class="mo-none">Manuell: <code>PK95_ENROLL_KEY=SCHLÜSSEL pk95agent install --server URL --fingerprint SHA256</code>. Entfernen: <code>pk95agent uninstall</code>.
             Für einen Proxmox-Knoten oder ein anderes Gerät, das der Agent ergänzen soll: auf dessen Seite „Agent hinzufügen“ (oder <code>--device ID --node KNOTEN</code>).</p></div>
       </div>
@@ -313,7 +313,8 @@ PAGES["/discover"] = async (el, token) => {
       let btn = "";
       if (h.suggest === "agent") btn = `<a class="pk-btn pk-btn--small" href="/agents" data-go>${icon("download")} Agent installieren</a>`;
       else if (h.suggest) btn = `<button class="pk-btn pk-btn--small" type="button" data-add="${i}" data-fk="add:${esc(h.ip)}">${icon("plus")} Als ${esc(SCAN_TYPES[h.suggest] || h.suggest)}</button>`;
-      return `<div class="pk-small">${esc(h.suggest_text)}</div>${btn ? `<div class="pk-actions">${btn}</div>` : ""}`;
+      // the button for the agent says it all
+      return `${h.suggest === "agent" ? "" : `<div class="pk-small">${esc(h.suggest_text)}</div>`}${btn ? `<div class="pk-actions">${btn}</div>` : ""}`;
     };
     const btn = qs('button[type="submit"]', form);
     btn.disabled = !!st.running;

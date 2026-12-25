@@ -18,8 +18,16 @@ function alertSpan(a) {
 const alertWorst = (a) => (a.ended && a.crit_from ? { severity: "crit", message: a.crit_message } : a);
 const alertWord = (a) => (a.check_key === "reach" ? "Offline" : alertWorst(a).severity === "crit" ? "Kritisch" : "Warnung");
 
+// problemTd is what is wrong: the check, below it its message in one line (the hint shows all of it).
+const problemTd = (href, name, msg, more = "") => td("Problem", `<span class="pk-clamp pk-clamp--1"><a href="${href}" data-go>${esc(name)}</a></span>${msg ? `<small class="pk-clamp pk-clamp--1" data-pk-tip="${esc(msg)}">${esc(msg)}</small>` : ""}${more}`, "mo-problem");
+// alertIcon is the symbol of the device of an alert, from the data of the overview.
+function alertIcon(a) {
+  const ov = state.ov || {}, p = (ov.problems || []).concat(ov.offline || []).find((x) => x.device_id === a.device_id);
+  return devIcon((ov.devices || []).find((d) => d.id === a.device_id) || (p ? { icon: p.icon, type: p.device_type } : {}));
+}
+
 // alertsTable shows alerts like the problems of the overview. opts.mode "open" and "acked" list the
-// active alerts, the worst first and sortable; "all" is the history by day. device and check false
+// active alerts, each kind under its heading and sortable; "all" is the history by day. device and check false
 // leave out these columns; foot (the pages) goes below the table.
 function alertsTable(list, opts) {
   const now = nowSec(), mode = opts.mode || "all", hist = mode === "all", hasDev = !!opts.device, hasCheck = opts.check !== false;
@@ -30,26 +38,33 @@ function alertsTable(list, opts) {
     const when = `<span data-pk-tip="${esc(`Beginn ${fmtTime(a.started, true)}${a.ended ? `, Ende ${fmtTime(a.ended, true)}` : ""}`)}">${esc(hist ? alertSpan(a) : fmtSince(a.started))}</span>`;
     const dur = running ? "läuft noch" : esc(fmtUptime((a.ended || now) - a.started));
     const acked = a.acked_by ? `<span data-pk-tip="Quittiert am ${esc(fmtTime(a.acked_at, true))}">${esc(a.acked_by)}</span><small>${esc(ackWhen(a))}</small>${ackNoteHTML(a)}` : "";
+    const stateCell = td("Zustand", pill(alertWord(a), rank(a) < 2 ? "red" : "yellow"), "", rank(a));
     const cells = [
-      hasDev && `<td><a href="/devices/${enc(a.device_id)}" data-go><b>${esc(a.device_name)}</b></a>${hist ? `<small><a href="${href}" data-go>${esc(name)}</a></small>` : ""}</td>`,
-      !hist && hasCheck && td("Dienst", `<a href="${href}" data-go>${esc(name)}</a><small class="pk-alt-800">${msg}</small>`),
-      td("Zustand", pill(alertWord(a), rank(a) < 2 ? "red" : "yellow"), "", rank(a)),
-      td("Meldung", `<span class="mo-clamp" data-pk-tip="${msg}">${msg}</span>${hist && a.acked_by ? `<small>Quittiert von ${esc(a.acked_by)} am ${esc(fmtTime(a.acked_at, true))}</small>${ackNoteHTML(a)}` : ""}`, hist ? "" : "pk-col-800"),
+      !hist && stateCell,
+      hasDev && !hist && `<td data-label="Gerät"><span class="pk-withicon">${icon(alertIcon(a))}<a href="/devices/${enc(a.device_id)}" data-go>${esc(a.device_name)}</a></span></td>`,
+      hasDev && hist && `<td><a href="/devices/${enc(a.device_id)}" data-go><b>${esc(a.device_name)}</b></a><small><a href="${href}" data-go>${esc(name)}</a></small></td>`,
+      !hist && problemTd(href, name, alertWorst(a).message),
+      hist && stateCell,
+      hist && td("Meldung", `<span class="mo-clamp" data-pk-tip="${msg}">${msg}</span>${a.acked_by ? `<small>Quittiert von ${esc(a.acked_by)} am ${esc(fmtTime(a.acked_at, true))}</small>${ackNoteHTML(a)}` : ""}`),
       td(hist ? "Zeit" : "Seit", when + (hist ? `<small class="pk-alt-800">${dur}</small>` : ""), "pk-nowrap", -a.started),
       hist && td("Dauer", dur, "pk-nowrap pk-col-800"),
-      mode === "acked" && td("Quittiert", acked),
+      mode === "acked" && td("Quittiert", acked, "mo-acked"),
     ].filter(Boolean);
     const act = a.ended ? "" : a.acked_by
       ? `<button class="pk-iconbtn" type="button" data-unack="${esc(a.id)}" data-pk-tip="Quittierung aufheben, der Alarm zählt wieder als offen" aria-label="Quittierung aufheben: ${label}">${icon("restore")}</button>`
       : `<button class="pk-iconbtn" type="button" data-ack="${esc(a.id)}" data-ack-label="${label}" data-pk-tip="Quittieren" aria-label="${label} quittieren">${icon("check")}</button>`;
     return `<tr${hasCheck ? ` class="mo-rowlink" data-href="${href}"` : ""}>${cells.join("")}<td class="pk-table__act">${act}</td></tr>`;
   };
-  const head = [hasDev && (hist ? "Gerät und Dienst" : "Gerät"), !hist && hasCheck && "Dienst", "Zustand", hist ? "Meldung" : "Meldung@800", hist ? "Zeit" : "Seit", hist && "Dauer@800", mode === "acked" && "Quittiert"].filter(Boolean);
+  const head = (hist ? [hasDev && "Gerät und Dienst", "Zustand", "Meldung", "Zeit", "Dauer@800"] : ["Zustand", hasDev && "Gerät", "Problem", "Seit", mode === "acked" && "Quittiert"]).filter(Boolean);
   const foot = opts.foot || "";
-  if (!hist) return `<div class="pk-panel pk-panel--flush">${tableOf("alerts-" + mode, head, [...list].sort((a, b) => rank(a) - rank(b) || b.started - a.started).map(line))}${foot}</div>`;
+  if (!hist) {
+    const groups = [["Offline", "red"], ["Kritisch", "red"], ["Warnung", "yellow"]]
+      .map(([title, tone], i) => ({ title, tone, rows: list.filter((a) => rank(a) === i).sort((a, b) => b.started - a.started).map(line) })).filter((g) => g.rows.length);
+    return `<div class="pk-panel pk-panel--flush">${tableOf("alerts-" + mode, head, groups)}${foot}</div>`;
+  }
   const th = (h) => { const [l, col] = h.split("@"); return `<th${col ? ` class="pk-col-${col}"` : ""}>${esc(l)}</th>`; };
   return `<div class="pk-panel pk-panel--flush"><div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr>${head.map(th).join("")}<th><span class="pk-sr">Aktionen</span></th></tr></thead>
-    ${groupBy(list, (a) => dayLabel(a.started)).map(([l, g]) => `<tbody><tr class="mo-svc__group" data-day="${esc(l)}"><th colspan="${head.length + 1}" scope="rowgroup">${esc(l)}</th></tr>${g.map(line).join("")}</tbody>`).join("")}</table></div>${foot}</div>`;
+    ${groupBy(list, (a) => dayLabel(a.started)).map(([l, g]) => `<tbody><tr class="mo-svc__group pk-table__folder" data-day="${esc(l)}"><th colspan="${head.length + 1}" scope="rowgroup">${esc(l)}</th></tr>${g.map(line).join("")}</tbody>`).join("")}</table></div>${foot}</div>`;
 }
 
 // pagerHTML is the line below a paged list; r is the answer of the API.

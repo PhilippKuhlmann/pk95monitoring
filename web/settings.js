@@ -302,10 +302,10 @@ async function updatePanel(box, alive) {
     box.innerHTML = `<div class="pk-panel pk-stack"><div class="pk-panel__head"><h2 class="pk-panel__title">Aktualisierung</h2></div>
       <dl class="pk-kv">
         <div><dt>Installiert</dt><dd><b>PK95 Monitoring ${esc(i.current)}</b></dd></div>
-        <div><dt>Neueste Version</dt><dd>${i.latest ? `${esc(i.latest)} ${i.available ? pill("neu", "blue") : pill("aktuell")}${i.published ? ` <span class="pk-muted pk-small">vom ${esc(fmtTime(i.published, true))}</span>` : ""}${/^https:\/\//.test(i.url || "") ? ` · <a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Versionshinweise</a>` : ""}` : '<span class="pk-muted">noch nicht nachgesehen</span>'}</dd></div>
+        <div><dt>Neueste Version</dt><dd>${i.latest ? `${esc(i.latest)} ${i.available ? pill("Neu", "blue") : pill("Aktuell")}${i.published ? ` <span class="pk-muted pk-small">vom ${esc(fmtTime(i.published, true))}</span>` : ""}${/^https:\/\//.test(i.url || "") ? ` · <a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Versionshinweise</a>` : ""}` : '<span class="pk-muted">noch nicht nachgesehen</span>'}</dd></div>
         <div><dt>Zuletzt nachgesehen</dt><dd>${i.checked ? esc(fmtTime(i.checked, true)) : "—"}${i.error ? `<div class="mo-red pk-small">${esc(i.error)}</div>` : ""}</dd></div>
-        <div><dt>Update-Helfer</dt><dd>${i.helper ? `${pill("eingerichtet", "green")} <span class="pk-muted pk-small">${i.helper_mode === "update.sh" ? "mit update.sh (baut aus dem Repository)" : "mit docker compose pull"}</span>` : pill("nicht eingerichtet")}</dd></div>
-        <div><dt>Automatisch</dt><dd>${i.auto.enabled ? `${pill("ein", "green")} <span class="pk-muted pk-small">nächstes Mal ${esc(fmtTime(i.auto.next, true))}</span>` : pill("aus")}${i.helper || i.auto.enabled ? "" : ' <span class="pk-muted pk-small">braucht den Update-Helfer</span>'}</dd></div>
+        <div><dt>Update-Helfer</dt><dd>${i.helper ? `${pill("Eingerichtet", "green")} <span class="pk-muted pk-small">${i.helper_mode === "update.sh" ? "mit update.sh (baut aus dem Repository)" : "mit docker compose pull"}</span>` : pill("nicht eingerichtet")}</dd></div>
+        <div><dt>Automatisch</dt><dd>${i.auto.enabled ? `${pill("Ein", "green")} <span class="pk-muted pk-small">nächstes Mal ${esc(fmtTime(i.auto.next, true))}</span>` : pill("Aus")}${i.helper || i.auto.enabled ? "" : ' <span class="pk-muted pk-small">braucht den Update-Helfer</span>'}</dd></div>
       </dl>
       ${phase}
       ${i.auto.note ? callout("yellow", "Letztes automatisches Update nicht ausgeführt", esc(i.auto.note)) : ""}
@@ -616,8 +616,8 @@ async function bindTOTP(box) {
       ? `<button class="pk-btn pk-btn--plain" type="button" data-totp-codes>${icon("refresh")} Neue Wiederherstellungscodes</button><button class="pk-btn pk-btn--plain" type="button" data-totp-off>Abschalten</button>`
       : `<button class="pk-btn" type="button" data-totp-on>${icon("shield")} Einrichten</button>`}</div></div>
       <p class="pk-muted">Nach dem Passwort zusätzlich ein Code aus einer Authenticator-App, z. B. Microsoft Authenticator, Google Authenticator oder einem Passwortmanager. Die Anmeldung mit Passkey braucht keinen Code.</p>
-      <dl class="pk-kv"><div><dt>Status</dt><dd>${t.enabled ? pill("eingerichtet", "green") : pill("aus")}</dd></div>
-        ${t.enabled ? `<div><dt>Wiederherstellungscodes</dt><dd>${int(t.recovery_left)} übrig${t.recovery_left <= 3 ? ` – ${pill("bitte neue erzeugen", "yellow")}` : ""}</dd></div>` : ""}</dl>`;
+      <dl class="pk-kv"><div><dt>Status</dt><dd>${t.enabled ? pill("Eingerichtet", "green") : pill("Aus")}</dd></div>
+        ${t.enabled ? `<div><dt>Wiederherstellungscodes</dt><dd>${int(t.recovery_left)} übrig${t.recovery_left <= 3 ? ` – ${pill("Bitte neue erzeugen", "yellow")}` : ""}</dd></div>` : ""}</dl>`;
     const on = (sel, fn) => { const b = qs(sel, box); if (b) b.onclick = fn; };
     on("[data-totp-on]", () => formDialog({
       title: "Zwei-Faktor-Anmeldung einrichten", button: "Weiter", cls: "", fields: [pwField],
@@ -669,7 +669,7 @@ async function usersPanel(box) {
     return `<tr><td><div><b>${esc(u.username)}</b> ${u.me ? '<span class="pk-tag">du</span>' : ""}</div><div class="pk-small pk-muted">angelegt ${esc(fmtTime(u.created, true))}</div>${u.last_login ? `<small class="pk-alt-800">zuletzt angemeldet ${esc(fmtAgo(u.last_login))}</small>` : ""}</td>
         <td data-label="Rolle">${esc(ROLE_NAMES[u.role] || u.role)}</td>
         <td data-label="Passkeys" class="pk-col-1280">${u.passkeys ? int(u.passkeys) : '<span class="pk-muted">keine</span>'}</td>
-        <td data-label="2FA" class="pk-col-1280">${u.totp ? pill("an", "green") : '<span class="pk-muted">aus</span>'}</td>
+        <td data-label="2FA" class="pk-col-1280">${u.totp ? pill("An", "green") : '<span class="pk-muted">aus</span>'}</td>
         <td data-label="Zuletzt angemeldet" class="pk-nowrap pk-col-800" data-value="${u.last_login || 0}">${u.last_login ? `<span data-pk-tip="${esc(fmtTime(u.last_login, true))}">${esc(fmtAgo(u.last_login))}</span>` : '<span class="pk-muted">—</span>'}</td>
         <td class="pk-table__act">${u.me ? `<span class="pk-muted pk-small">siehe „Konto“</span>` : `<div class="pk-actions pk-nowrap">${ib("role", "pencil", "Rolle ändern")}${ib("pw", "key", "Neues Passwort")}${u.passkeys ? ib("pk", "lock", "Passkeys entfernen") : ""}${u.totp ? ib("totp", "shield", "Zwei-Faktor-Anmeldung zurücksetzen") : ""}${ib("del", "trash", "Löschen", true)}</div>`}</td></tr>`;
   }))}</div>
@@ -732,8 +732,8 @@ PAGES["/settings"] = async (el, token) => {
   const has = (k) => !!(n["has_" + k] || set["has_" + k]);
   const origin = location.origin;
   el.innerHTML = pageHead("Einstellungen", "Für diese Instanz – Geräte stellst du am jeweiligen Gerät ein.") +
-    `<div class="pk-tabs" role="tablist" aria-label="Bereiche">${STABS.map(([k, l]) => `<button type="button" role="tab" id="stab-${k}" aria-controls="spane-${k}" data-stab="${k}" aria-selected="false" tabindex="-1">${l}</button>`).join("")}</div>
-    <div class="pk-stack" role="tabpanel" id="spane-general" aria-labelledby="stab-general" data-spane="general" hidden><div class="pk-grid pk-grid--l">
+    `<nav class="pk-tabbar" aria-label="Bereiche">${STABS.map(([k, l, ic]) => `<a href="/settings${k === "general" ? "" : "#" + k}" data-stab="${k}">${icon(ic)}${l}</a>`).join("")}</nav>
+    <div class="pk-stack" data-spane="general" hidden><div class="pk-grid pk-grid--l">
       <div class="pk-panel pk-stack"><div class="pk-panel__head"><h2 class="pk-panel__title">Allgemein</h2></div>
         <form class="pk-stack" data-general novalidate>${formError()}
           <div class="pk-stack"><h3 class="pk-panel__title">Instanz</h3><div class="pk-form">
@@ -765,7 +765,7 @@ PAGES["/settings"] = async (el, token) => {
           ${field({ name: "max_hours", label: "Höchstens angemeldet", type: "select", value: sess.max_hours, options: times([8, 12, 24, 72, 168], sess.max_hours, 60), hint: "Danach ist eine neue Anmeldung nötig, auch bei Benutzung. Für eine dauerhafte Anzeige beides auf „Nie“ stellen." })}
         </div><div class="pk-actions pk-actions--end"><button class="pk-btn" type="submit">Speichern</button></div></form></div>
     </div></div>
-    <div class="pk-stack" role="tabpanel" id="spane-notify" aria-labelledby="stab-notify" data-spane="notify" hidden>
+    <div class="pk-stack" data-spane="notify" hidden>
       <div class="pk-panel pk-stack"><div class="pk-panel__head"><h2 class="pk-panel__title">Benachrichtigungen</h2></div>
         <p class="pk-muted">Wohin Alarme geschickt werden. Mehrere Wege gleichzeitig sind möglich; „Testnachricht senden“ prüft die Eingaben, ohne zu speichern.</p>
         <form class="pk-stack" data-notify novalidate>${formError()}
@@ -807,7 +807,7 @@ PAGES["/settings"] = async (el, token) => {
           <a class="pk-btn pk-btn--plain" href="/api/report/mail" target="_blank" rel="noopener">${icon("eye")} Vorschau (Vormonat)</a>
           <button class="pk-btn pk-btn--plain" type="button" data-report-send>${icon("bell")} Jetzt senden (Vormonat)</button><button class="pk-btn" type="submit">Speichern</button></div></form></div>
     </div>
-    <div class="pk-stack" role="tabpanel" id="spane-agents" aria-labelledby="stab-agents" data-spane="agents" hidden>
+    <div class="pk-stack" data-spane="agents" hidden>
       <div class="pk-panel pk-stack"><div class="pk-panel__head"><h2 class="pk-panel__title">Agents</h2></div>
         <form class="pk-stack" data-agentset novalidate>${formError()}
           <div class="pk-stack"><h3 class="pk-panel__title">Aktualisierung</h3>
@@ -824,9 +824,9 @@ PAGES["/settings"] = async (el, token) => {
           <div class="pk-actions pk-actions--end"><a class="pk-btn pk-btn--plain" href="/agents" data-go>Agents installieren und verwalten</a><button class="pk-btn" type="submit">Speichern</button></div></form></div>
 
     </div>
-    <div class="pk-stack" role="tabpanel" id="spane-backup" aria-labelledby="stab-backup" data-spane="backup" hidden><div data-srvbackup>${loadingPanel()}</div></div>
-    <div class="pk-stack" role="tabpanel" id="spane-update" aria-labelledby="stab-update" data-spane="update" hidden><div data-update>${loadingPanel()}</div></div>
-    <div class="pk-stack" role="tabpanel" id="spane-api" aria-labelledby="stab-api" data-spane="api" hidden><div class="pk-grid pk-grid--l">
+    <div class="pk-stack" data-spane="backup" hidden><div data-srvbackup>${loadingPanel()}</div></div>
+    <div class="pk-stack" data-spane="update" hidden><div data-update>${loadingPanel()}</div></div>
+    <div class="pk-stack" data-spane="api" hidden><div class="pk-grid pk-grid--l">
       <div class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">API-Token</h2><div class="pk-actions"><button class="pk-btn" type="button" data-tok-add>${icon("plus")} Token erstellen</button></div></div>
         <p class="mo-none">Für eine Zentrale oder andere Programme: nur lesender Zugriff auf Zusammenfassung, Geräte und Alarme.</p>
         <div data-tokens></div>
@@ -850,26 +850,24 @@ PAGES["/settings"] = async (el, token) => {
           ${field({ name: "interval", label: "Alle (Minuten)", type: "number", min: 1, max: 60, value: hbt.interval || 1, hint: "Beim anderen Dienst mindestens das Doppelte als Wartezeit einstellen." })}
         </div><div data-hb-state>${heartbeatState(hbt)}</div><div class="pk-actions pk-actions--end"><button class="pk-btn" type="submit">Speichern</button></div></form></div>
     </div></div>
-    <div class="pk-stack" role="tabpanel" id="spane-users" aria-labelledby="stab-users" data-spane="users" hidden>${loadingPanel()}</div>
-    <div class="pk-stack" role="tabpanel" id="spane-account" aria-labelledby="stab-account" data-spane="account" hidden>${accountPane(pks)}</div>`;
+    <div class="pk-stack" data-spane="users" hidden>${loadingPanel()}</div>
+    <div class="pk-stack" data-spane="account" hidden>${accountPane(pks)}</div>`;
   // tabs: #notify, #thresholds … in the address (shareable, survives a reload)
   const stabs = qsa("[data-stab]", el);
-  const showTab = (k, focus) => {
+  const showTab = (k) => {
     if (!STABS.some(([x]) => x === k)) k = "general";
     stabs.forEach((b) => {
       const on = b.dataset.stab === k;
-      b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1;
+      if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
       if (on) b.parentNode.scrollLeft = b.offsetLeft - b.parentNode.offsetLeft - 40; // on a phone the bar scrolls
-      if (on && focus) b.focus();
     });
     qsa("[data-spane]", el).forEach((p) => { p.hidden = p.dataset.spane !== k; });
     history.replaceState({}, "", location.pathname + (k === "general" ? "" : "#" + k));
   };
-  stabs.forEach((b, i) => {
-    b.onclick = () => showTab(b.dataset.stab);
-    b.onkeydown = (e) => {
-      if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); showTab(stabs[(i + (e.key === "ArrowRight" ? 1 : stabs.length - 1)) % stabs.length].dataset.stab, true); }
-    };
+  stabs.forEach((b) => b.onclick = (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return; // a new tab or window
+    e.preventDefault(); e.stopPropagation();
+    showTab(b.dataset.stab);
   });
   showTab(location.hash.slice(1));
 
