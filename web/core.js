@@ -585,10 +585,17 @@ function eventParts(ev) {
   return { st, title: (m ? m[2] : ev.title).replace(dev, ""), link: /^\/(?![\/\\])/.test(String(d.link || "")) ? d.link : "" }; // own pages only, not //host
 }
 
+// oneLine cuts a small line to one line in tables with equally high rows (evenRows), the hint has the
+// whole text; on the card of a phone it is whole.
+const oneLine = (text, cls = "") => (text ? `<small class="pk-clamp pk-clamp--1 mo-full${cls ? " " + cls : ""}" data-pk-tip="${esc(text)}">${esc(text)}</small>` : "");
+// oneName: the name above such a line; alone in its cell it may take both lines.
+const oneName = (name, alone) => `<b class="pk-clamp${alone ? "" : " pk-clamp--1"} mo-full" data-pk-tip="${esc(name)}">${esc(name)}</b>`;
+const evenRows = (html) => html.replace("pk-table--stack", "pk-table--stack pk-table--even");
+
 // dashEvent is an event as a line of the dashboard table.
 function dashEvent(ev) {
   const { st, title, link } = eventParts(ev), href = link || "/events";
-  return `<tr class="mo-rowlink" data-href="${esc(href)}"><td><a href="${esc(href)}" data-go><b>${esc(ev.source)}</b></a><small>${esc(title)}</small></td>${td("Zustand", st)}${td("Meldung", `<span class="mo-clamp">${esc(ev.body || "")}</span>`)}
+  return `<tr class="mo-rowlink" data-href="${esc(href)}"><td><a href="${esc(href)}" data-go>${oneName(ev.source)}</a>${oneLine(title)}</td>${td("Zustand", st)}${td("Meldung", `<span class="mo-clamp" data-pk-tip="${esc(ev.body || "")}">${esc(ev.body || "")}</span>`)}
     ${td("Seit", `<span data-pk-tip="${esc(fmtTime(ev.ts, true))}">${esc(fmtAgo(ev.ts))}</span>`, "pk-nowrap")}<td class="pk-table__act"></td></tr>`;
 }
 
@@ -615,17 +622,17 @@ function eventsTable(list, open, foot) {
   const devs = new Map(groupBy((state.ov && state.ov.devices) || [], (d) => d.name));
   const source = (name) => {
     const d = devs.get(name) || [];
-    if (d.length !== 1) return `<b>${esc(name)}</b>`; // the server itself, a removed device or an ambiguous name
-    return `<a href="/devices/${enc(d[0].id)}" data-go><b>${esc(name)}</b></a>`;
+    if (d.length !== 1) return oneName(name); // the server itself, a removed device or an ambiguous name
+    return `<a href="/devices/${enc(d[0].id)}" data-go>${oneName(name)}</a>`;
   };
   const line = (ev) => {
     const { st, title, link } = eventParts(ev), body = ev.body || "", det = eventDetails(ev), more = !!det || body.length > 90 || body.includes("\n"), on = more && open.has(ev.id);
-    return `<tr class="${more ? "mo-rowlink" : ""}" data-ev="${esc(ev.id)}"${more ? " data-ev-can" : ""}><td>${source(ev.source)}<small>${link ? `<a href="${esc(link)}" data-go>${esc(title)}</a>` : esc(title)}</small></td>${td("Zustand", st)}
+    return `<tr class="${more ? "mo-rowlink" : ""}" data-ev="${esc(ev.id)}"${more ? " data-ev-can" : ""}><td>${source(ev.source)}<small class="pk-clamp pk-clamp--1 mo-full" data-pk-tip="${esc(title)}">${link ? `<a href="${esc(link)}" data-go>${esc(title)}</a>` : esc(title)}</small></td>${td("Zustand", st)}
       ${td("Meldung", `<span class="${on ? "mo-prewrap" : "mo-clamp"}" data-ev-body>${esc(body)}</span>`)}${td("Zeit", `<span data-pk-tip="${esc(fmtTime(ev.ts, true))}">${esc(fmtTime(ev.ts).slice(-5))}</span>`, "pk-nowrap")}
       <td class="pk-table__act">${more ? `<button class="pk-iconbtn" type="button" data-ev-open aria-expanded="${on}" data-pk-tip="Details" aria-label="${esc(`Details: ${ev.source}, ${title}`)}">${icon("chevron-down")}</button>` : ""}</td></tr>
       ${det ? `<tr data-ev-more${on ? "" : " hidden"}><td colspan="5">${det}</td></tr>` : ""}`;
   };
-  return `<section class="pk-panel pk-panel--flush"><div class="pk-tablewrap"><table class="pk-table pk-table--stack mo-events"><thead><tr><th>Quelle</th><th>Zustand</th><th>Meldung</th><th>Zeit</th><th><span class="pk-sr">Details</span></th></tr></thead>
+  return `<section class="pk-panel pk-panel--flush"><div class="pk-tablewrap"><table class="pk-table pk-table--stack pk-table--even mo-events"><thead><tr><th>Quelle</th><th>Zustand</th><th>Meldung</th><th>Zeit</th><th><span class="pk-sr">Details</span></th></tr></thead>
     ${groupBy(list, (ev) => dayLabel(ev.ts)).map(([l, g]) => `<tbody><tr class="mo-svc__group pk-table__folder" data-day="${esc(l)}"><th colspan="5" scope="rowgroup">${esc(l)}</th></tr>${g.map(line).join("")}</tbody>`).join("")}</table></div>${foot}</section>`;
 }
 
