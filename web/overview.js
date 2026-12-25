@@ -164,7 +164,7 @@ PAGES["/"] = async (el, token) => {
     const evList = recent.filter((ev) => evFilter === "all" || ["warning", "critical"].includes(ev.severity));
     const evPanel = `<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Letzte 12 Stunden <span class="pk-muted pk-small">${evList.length}</span></h2>
         <div class="pk-actions"><div class="pk-segments" role="group" aria-label="Ereignisse filtern">${[["all", "Alle"], ["warn", "Nur Probleme"]].map(([k, l]) => `<button type="button" data-evf="${k}" aria-pressed="${evFilter === k}">${l}</button>`).join("")}</div><a class="pk-btn pk-btn--plain pk-btn--small" href="/events" data-go>Alle Ereignisse</a></div></div>
-        ${evList.length ? tableOf("dash-events", ["Ereignis", "Zustand", "Meldung", "Zeit"], evList.slice(0, DASH_EVENTS).map(dashEvent)) : `<p class="mo-none">${recent.length ? "Keine Warnungen oder Fehler in den letzten 12 Stunden." : "In den letzten 12 Stunden ist nichts passiert."}</p>`}</section>`;
+        ${evList.length ? evenRows(tableOf("dash-events", ["Ereignis", "Zustand", "Meldung", "Zeit"], evList.slice(0, DASH_EVENTS).map(dashEvent))) : `<p class="mo-none">${recent.length ? "Keine Warnungen oder Fehler in den letzten 12 Stunden." : "In den letzten 12 Stunden ist nichts passiert."}</p>`}</section>`;
 
     keepView(el, () => { el.innerHTML = head(frame.sub) + frame.notice + alarm + stats + frame.meta + outlookRow(r.outlook || {}) + probPanel + evPanel; });
     // redraw after a click and keep the keyboard focus on the control (or on the first badge button)

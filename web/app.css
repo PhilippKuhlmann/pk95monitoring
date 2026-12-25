@@ -407,4 +407,8 @@ button.mo-nm-gh { cursor: pointer; } button.mo-nm-gh:hover { color: var(--pk-blu
 .mo-nm-free { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 10px; align-items: start; }
 .mo-nm-free li { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
 .mo-nm-free .mo-nm-node { flex: 1 1 200px; min-height: 46px; }
-
+@media (max-width: 640px) { .pk-table .mo-full.pk-clamp { display: block; } } /* see oneLine */
+@media (min-width: 641px) { .mo-msg summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } .mo-msg details[open] summary { -webkit-line-clamp: none; } }
+@media (min-width: 641px) { .mo-cell { min-width: 90px; } }
+@media (min-width: 641px) and (max-width: 799px) { .mo-msg :is(summary, .pk-clamp) { -webkit-line-clamp: 1; } } /* the source stands below it there */
+@media (min-width: 641px) { .mo-full.pk-clamp--1 { word-break: break-all; } } /* cut inside a word, not already before it */

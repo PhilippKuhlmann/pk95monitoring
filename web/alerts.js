@@ -42,7 +42,7 @@ function alertsTable(list, opts) {
     const cells = [
       !hist && stateCell,
       hasDev && !hist && `<td data-label="Gerät"><span class="pk-withicon">${icon(alertIcon(a))}<a href="/devices/${enc(a.device_id)}" data-go>${esc(a.device_name)}</a></span></td>`,
-      hasDev && hist && `<td><a href="/devices/${enc(a.device_id)}" data-go><b>${esc(a.device_name)}</b></a><small><a href="${href}" data-go>${esc(name)}</a></small></td>`,
+      hasDev && hist && `<td><a href="/devices/${enc(a.device_id)}" data-go>${oneName(a.device_name)}</a><small class="pk-clamp pk-clamp--1 mo-full" data-pk-tip="${esc(name)}"><a href="${href}" data-go>${esc(name)}</a></small></td>`,
       !hist && problemTd(href, name, alertWorst(a).message),
       hist && stateCell,
       hist && td("Meldung", `<span class="mo-clamp" data-pk-tip="${msg}">${msg}</span>${a.acked_by ? `<small>Quittiert von ${esc(a.acked_by)} am ${esc(fmtTime(a.acked_at, true))}</small>${ackNoteHTML(a)}` : ""}`),
@@ -63,7 +63,7 @@ function alertsTable(list, opts) {
     return `<div class="pk-panel pk-panel--flush">${tableOf("alerts-" + mode, head, groups)}${foot}</div>`;
   }
   const th = (h) => { const [l, col] = h.split("@"); return `<th${col ? ` class="pk-col-${col}"` : ""}>${esc(l)}</th>`; };
-  return `<div class="pk-panel pk-panel--flush"><div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr>${head.map(th).join("")}<th><span class="pk-sr">Aktionen</span></th></tr></thead>
+  return `<div class="pk-panel pk-panel--flush"><div class="pk-tablewrap"><table class="pk-table pk-table--stack pk-table--even"><thead><tr>${head.map(th).join("")}<th><span class="pk-sr">Aktionen</span></th></tr></thead>
     ${groupBy(list, (a) => dayLabel(a.started)).map(([l, g]) => `<tbody><tr class="mo-svc__group pk-table__folder" data-day="${esc(l)}"><th colspan="${head.length + 1}" scope="rowgroup">${esc(l)}</th></tr>${g.map(line).join("")}</tbody>`).join("")}</table></div>${foot}</div>`;
 }
 
