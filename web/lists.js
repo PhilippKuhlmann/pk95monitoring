@@ -32,8 +32,9 @@ const availTone = (v) => (!isNum(v) || v >= 99.9 ? "" : v >= 99 ? "yellow" : "re
 const durOrDash = (s) => (s > 0 ? esc(fmtUptime(s)) : DASH);
 const zeroOr = (n) => (n ? String(n) : '<span class="pk-muted">0</span>');
 const availBar = (v) => `<div class="pk-usage"><div class="${tone("pk-bar", availTone(v))}" style="--pk-value:${isNum(v) ? Math.max(0, Math.min(100, v)).toFixed(2) : 0}%"><span></span></div><span>${fmtAvail(v)}</span></div>`;
-// statTiles: the key figures above a list, [label, value, sub, tone, symbol].
-const statTiles = (list) => `<div class="pk-grid mo-tiles">${list.map(([label, value, sub, t, ic]) => tileHTML({ ic, tone: t, value, label: `${esc(label)}${sub ? `<br>${sub}` : ""}` })).join("")}</div>`;
+// statTiles: the key figures above a list, [label, value, sub, tone, symbol]. sub is a few words: the
+// numbers stand on one line whatever its length, but a long one makes all tiles high.
+const statTiles = (list) => `<div class="pk-grid mo-tiles">${list.map(([label, value, sub, t, ic]) => tileHTML({ ic, tone: t, value, label: `<span class="mo-tiles__name">${esc(label)}</span>${sub}` })).join("")}</div>`;
 // listPanel: a table in its card, with a title and what stands beside it.
 const listPanel = (title, actions, body, foot = "") => `<section class="pk-panel pk-panel--flush">${title ? `<div class="pk-panel__head"><h2 class="pk-panel__title">${esc(title)}</h2>${actions ? `<div class="pk-actions">${actions}</div>` : ""}</div>` : ""}${body}${foot ? `<div class="pk-panel__foot"><span>${foot}</span></div>` : ""}</section>`;
 const filterSeg = (label, attr, cur, list) => `<div class="pk-segments" role="group" aria-label="${esc(label)}">${list.map(([k, l, n]) => `<button type="button" ${attr}="${k}" aria-pressed="${k === cur}">${esc(l)}${n === undefined ? "" : ` (${n})`}</button>`).join("")}</div>`;
@@ -99,12 +100,12 @@ PAGES["/reports"] = async (el, token) => {
     const worst = devs.filter((d) => d.availability < 100).length, nGuests = devs.filter((d) => d.guest).length, nDevs = devs.length - nGuests;
     const impaired = r.impaired > 0 ? esc(fmtUptime(r.impaired)) : "0";
     box.innerHTML = `<h1 class="mo-printonly">PK95 Monitoring${r.instance ? ", " + esc(r.instance) : ""}: Verfügbarkeitsbericht ${esc(period)}</h1>
-      <p class="pk-muted">Zeitraum ${esc(fmtTime(r.from, true))} bis ${esc(fmtTime(r.to, true))}, erstellt ${esc(fmtTime(nowSec(), true))}${r.instance ? `, ${esc(r.instance)}` : ""}</p>
+      <p class="pk-muted">Zeitraum ${esc(fmtTime(r.from, true))} bis ${esc(fmtTime(r.to, true))}, ${plural(nDevs, "Gerät", "Geräte")}${nGuests ? ` und ${nGuests} VMs, Container und UniFi-Geräte` : ""}, erstellt ${esc(fmtTime(nowSec(), true))}${r.instance ? `, ${esc(r.instance)}` : ""}</p>
       ${statTiles([
-        ["Verfügbarkeit", fmtAvail(r.availability), `${nDevs} ${nDevs === 1 ? "Gerät" : "Geräte"}${nGuests ? `, ${nGuests} VMs, Container und UniFi-Geräte` : ""}${worst ? `, ${worst} mit Ausfällen oder Beeinträchtigungen` : ", alle ohne Ausfall"}`, availTone(r.availability) || "green", "chart"],
-        ["Ausfälle", String(r.outages || 0), r.outages ? `nicht erreichbar, gestoppt oder getrennt, zusammen ${esc(fmtUptime(r.downtime))}` : "keine", r.outages ? "red" : "", "x"],
-        ["Beeinträchtigungen", String(r.impairments || 0), r.impairments ? `betriebskritische Checks kritisch, zusammen ${impaired}` : "keine", r.impairments ? "yellow" : "", "warn"],
-        ["Hinweise", String(r.notes || 0), "ohne Einfluss auf die Verfügbarkeit", "", "info"]])}
+        ["Verfügbarkeit", fmtAvail(r.availability), worst ? `${worst} von ${plural(devs.length, "System", "Systemen")} betroffen` : "alles ohne Ausfall", availTone(r.availability) || "green", "chart"],
+        ["Ausfälle", String(r.outages || 0), r.outages ? `zusammen ${esc(fmtUptime(r.downtime))}` : "keine", r.outages ? "red" : "", "x"],
+        ["Beeinträchtigungen", String(r.impairments || 0), r.impairments ? `zusammen ${impaired}` : "keine", r.impairments ? "yellow" : "", "warn"],
+        ["Hinweise", String(r.notes || 0), "zählen nicht zur Verfügbarkeit", "", "info"]])}
       ${devs.length ? listPanel("", "", tableOf("report", ["Gerät", "Verfügbarkeit", "#Ausfälle", "#Ausfallzeit", "#Längster Ausfall@1440", "#Beeinträchtigt@1280", "#Hinweise@800"], rows))
         : `<div class="pk-panel">${empty("Keine Geräte im Zeitraum", "Geräte erscheinen ab dem Tag, an dem sie angelegt wurden.", "", "chart")}</div>`}
       <div class="mo-printonly">${devs.map((d, i) => (has(d) ? `<h2>${esc(d.name)}</h2>${detail(d, "p" + i)}` : "")).join("")}</div>
