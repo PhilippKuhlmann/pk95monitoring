@@ -30,7 +30,8 @@ PAGES["/devices/:id"] = async (el, token) => {
   const shown = DTABS.filter(([k]) => k !== "settings" || can("admin"));
   let tab = shown.some(([k]) => k === hash) ? hash : "overview";
   let seq = 0;
-  el.innerHTML = `<div class="pk-stack" data-head></div><div class="pk-tabs" role="tablist" aria-label="Ansicht">${shown.map(([k, l]) => `<button type="button" role="tab" id="tab-${k}" aria-controls="tabpanel" data-tab="${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}">${l}</button>`).join("")}</div><div class="pk-stack" data-body id="tabpanel" role="tabpanel"></div>`;
+  // All tabs share one panel, only the open one names it: pk95-ui.js hides the panels of the others.
+  el.innerHTML = `<div class="pk-stack" data-head></div><div class="pk-tabs" role="tablist" aria-label="Ansicht">${shown.map(([k, l]) => `<button type="button" role="tab" id="tab-${k}" ${k === tab ? 'aria-controls="tabpanel"' : ""} data-tab="${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}">${l}</button>`).join("")}</div><div class="pk-stack" data-body id="tabpanel" role="tabpanel"></div>`;
   const head = qs("[data-head]", el), body = qs("[data-body]", el);
   const reload = async () => { const r = await GET(`/api/devices/${enc(id)}`); if (token !== pageToken || moved(r)) return; data = r; state.ovAt = 0; drawHead(); if (tab === "overview") drawTab(); };
   const ovAlive = () => token === pageToken && tab === "overview";
@@ -409,7 +410,8 @@ PAGES["/devices/:id"] = async (el, token) => {
   const tabs = qsa("[data-tab]", el);
   const select = (b, focus) => {
     tab = b.dataset.tab;
-    tabs.forEach((x) => { x.setAttribute("aria-selected", x === b); x.tabIndex = x === b ? 0 : -1; });
+    tabs.forEach((x) => { x.setAttribute("aria-selected", x === b); x.tabIndex = x === b ? 0 : -1; x.removeAttribute("aria-controls"); });
+    b.setAttribute("aria-controls", "tabpanel");
     if (focus) b.focus();
     history.replaceState({}, "", location.pathname + (tab === "overview" ? "" : tab === "settings" && setDev !== id ? "#settings=" + enc(setDev) : "#" + tab));
     drawTab();
