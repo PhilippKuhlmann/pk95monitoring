@@ -31,6 +31,9 @@ body:not([data-role="admin"]) #page a:not(.pk-btn):is([href^="/settings"], [href
 /* ---- overview and lists ---- */
 .mo-tiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); }
 .mo-tiles small, .mo-tiles span { hyphens: auto; }
+.mo-tiles .pk-tile { align-items: flex-start; } /* all numbers on one line, however long the text below */
+.mo-tiles .pk-tile__icon { margin-top: 3px; } /* centred on number and name */
+.mo-tiles .mo-tiles__name { color: var(--pk-ink); font-weight: 600; }
 .pk-tile .mo-word { font-size: var(--pk-text-section); }
 .pk-tile .mo-word span { display: inline; font-size: inherit; }
 .mo-steps { display: grid; list-style: decimal; gap: var(--pk-space-3); padding-left: 20px; }
