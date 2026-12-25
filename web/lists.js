@@ -472,7 +472,7 @@ function eventTable(events, { device = true, rule = true, ignore = false } = {})
     const fk = esc([e.device_id, e.check_key, e.t, e.id, first].join("|")); // the event, however the list moves
     return `<tr><td class="pk-nowrap" data-value="${int(e.t)}">${esc(fmtTime(e.t))}<small>${esc(fmtAgo(e.t))}</small></td>
       ${device ? td("Gerät", `<a href="/devices/${enc(e.device_id)}" data-go>${esc(e.device)}</a>`) : ""}
-      ${rule ? td("Regel", `<a href="${checkPath(e.device_id, e.check_key)}" data-go><span class="pk-clamp">${esc(e.rule)}</span></a>`, "pk-col-1280") : ""}
+      ${rule ? td("Regel", `<a href="${checkPath(e.device_id, e.check_key)}" data-go><span class="pk-clamp" data-pk-tip="${esc(e.rule)}">${esc(e.rule)}</span></a>`, "pk-col-1280") : ""}
       ${td("Quelle", `<div><span class="pk-clamp pk-clamp--1 mo-full" data-pk-tip="${esc(e.src)}">${esc(e.src)}</span>${oneLine(sub)}</div>`, "pk-col-800")}
       ${td("Stufe", evLevelPill(e.lvl, lx), "", lx ? int(e.lvl) : int(e.lvl) || 9)}
       ${td("Meldung", `${!e.msg ? DASH : more ? `<details data-keep="${fk}"><summary data-fk="msg:${fk}">${esc(first)}</summary><div class="mo-prewrap">${esc(e.msg)}</div></details>` : `<span class="pk-clamp mo-full">${esc(first)}</span>`}<small class="pk-alt-800">${esc(e.src)}, ${esc(sub)}</small>`, "mo-msg")}
