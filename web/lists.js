@@ -154,6 +154,9 @@ PAGES["/events"] = async (el, token) => {
     const id = Number(tr.dataset.ev), on = !open.has(id), det = tr.nextElementSibling;
     if (on) open.add(id); else open.delete(id);
     if (det && det.hasAttribute("data-ev-more")) det.hidden = !on;
+    // the same state as eventsTable draws: the arrow turns, a long text shows in full
+    qs("[data-ev-open]", tr).setAttribute("aria-expanded", on);
+    qs("[data-ev-body]", tr).className = on ? "mo-prewrap" : "mo-clamp";
   };
   const pl = pagedList(box, { url: () => `/api/events?severity=${enc(sev)}`, key: "events", noun: "Ereignisse", alive: () => token === pageToken,
     html: (list, foot) => eventsTable(list, open, foot), emptyHTML: () => empty("Keine Ereignisse", "", "", "bell"),
