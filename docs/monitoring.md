@@ -150,6 +150,7 @@ Alles dazu steht im Menü **Schwellwerte**:
 | `mem.usage` – Arbeitsspeicher | ≥ 90 % | ≥ 97 % | 3 Werte in Folge |
 | `disk.usage` – Festplatte | ≥ 85 % | ≥ 95 % | sofort |
 | `storage.usage` – Proxmox-Speicher | ≥ 85 % | ≥ 95 % | sofort |
+| `guest.disk` – Root-Platte eines LXC-Containers | ≥ 85 % | ≥ 95 % | sofort |
 | `ping.loss` – Paketverlust | ≥ 20 % | 100 % | 2 Werte in Folge |
 | `http.time` – Antwortzeit | ≥ 5000 ms | ≥ 15000 ms | 2 Werte in Folge |
 | `cert.days` – Zertifikat gültig | ≤ 21 Tage | ≤ 7 Tage | sofort |

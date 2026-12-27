@@ -17,7 +17,7 @@ var units = map[string]string{
 	"cpu.usage": "%", "cpu.load1": "", "mem.usage": "%", "mem.used": "B", "mem.total": "B",
 	"swap.usage": "%", "disk.usage": "%", "uptime": "s",
 	"updates.pending": "", "updates.security": "",
-	"guest.cpu": "%", "guest.mem": "%", "guest.mem_used": "B",
+	"guest.cpu": "%", "guest.mem": "%", "guest.mem_used": "B", "guest.disk": "%",
 	"backup.age": "h", "backup.size": "B",
 	"guest.netin": "B/s", "guest.netout": "B/s", "guest.diskread": "B/s", "guest.diskwrite": "B/s",
 	"storage.usage": "%", "storage.used": "B", "storage.total": "B",
@@ -211,6 +211,38 @@ func TestCollectChecks(t *testing.T) {
 	}
 	if ct, _ := metric(m["pve:bak:201"], "backup.age"); ct.Instance != "ct/201" {
 		t.Errorf("container instance %q", ct.Instance)
+	}
+}
+
+// The root disk of a container is known to PVE, the disks of a VM are not.
+func TestContainerDisk(t *testing.T) {
+	srv, c, d := setup(t)
+	srv.SetGuestDisk(200, 0.93)
+	m := collect(t, c, d)
+	ct := m["pve:ct:200"]
+	mt, ok := metric(ct, "guest.disk")
+	if !ok || mt.Instance != "ct/200" || mt.Unit != "%" || mt.Value != 93 {
+		t.Errorf("guest.disk %+v (present %v)", mt, ok)
+	}
+	if !strings.Contains(ct.Message, " · Platte 93") || ct.Facts["Root-Platte"] == "" || ct.Unreadable {
+		t.Errorf("message %q, facts %v, unreadable %v", ct.Message, ct.Facts, ct.Unreadable)
+	}
+	vm := m["pve:vm:100"]
+	if _, ok := metric(vm, "guest.disk"); ok || strings.Contains(vm.Message, "Platte") || vm.Facts["Root-Platte"] != "" || vm.Unreadable {
+		t.Errorf("VM reports a disk: %+v", vm)
+	}
+
+	// A running container without the value keeps its alert: unreadable, not empty.
+	srv.SetGuestDisk(200, 0)
+	ct = collect(t, c, d)["pve:ct:200"]
+	if _, ok := metric(ct, "guest.disk"); ok || !ct.Unreadable || ct.State != model.StateOK {
+		t.Errorf("missing value: %+v", ct)
+	}
+	// Stopped, nothing is missing.
+	srv.SetGuestStatus(200, "stopped")
+	ct = collect(t, c, d)["pve:ct:200"]
+	if _, ok := metric(ct, "guest.disk"); ok || ct.Unreadable || ct.State != model.StateCrit {
+		t.Errorf("stopped: %+v", ct)
 	}
 }
 

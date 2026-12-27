@@ -43,6 +43,10 @@ Proxmox-Knoten [nicht überwacht werden](monitoring.md#updates-überwachen-oder-
 Welche Gäste laufen müssen, steht im Gerät: „Beim Booten starten“ (Standard), alle oder keine; einzelne VMIDs
 (Vorlagen, Testmaschinen) lassen sich ausnehmen.
 
+**Speicherplatz der Container:** Bei laufenden LXC-Containern zeigt der Check, wie voll die Root-Platte ist (Messwert
+`guest.disk`, Warnung ab 85 %, kritisch ab 95 %) – ganz ohne Agent. Weitere Einhängepunkte (`mp0`, `mp1` …) meldet
+Proxmox nicht, und bei VMs sieht es nicht in die Platten hinein: Dafür braucht es den [Agent](agents.md).
+
 **Snapshots:** Jeder Gast zeigt, wie viele Snapshots er hat und wie alt der älteste ist (Messwert `snapshot.age`,
 Warnung ab 7, kritisch ab 30 Tagen) – vergessene Snapshots lassen LVM-Thin, ZFS und Ceph stetig volllaufen. Die
 Listen werden je Gast alle 30 Minuten gelesen; `PVEAuditor` genügt.

@@ -461,6 +461,7 @@ const PVE_TILES = (cluster) => {
     { title: "ZFS-Pools", kind: "donut", metric: "zfs.usage", limit: 8, at: M },
     { title: "CPU der VMs und Container", kind: "bar", metric: "guest.cpu", stat: "avg", range: "15m", limit: 8, at: M },
     { title: "Arbeitsspeicher der VMs und Container", kind: "bar", metric: "guest.mem", limit: 8, at: M },
+    { title: "Vollste Container (Root-Platte)", kind: "bar", metric: "guest.disk", limit: 8, at: M },
     { title: "Netzwerk der VMs und Container (Empfang)", kind: "line", metric: "guest.netin", limit: 5, at: M },
     { title: "Schreiblast der VMs und Container", kind: "line", metric: "guest.diskwrite", limit: 5, at: M },
     { title: "Plattentemperaturen", kind: "gauge", metric: "disk.temp", limit: 6, min: 0, max: 100, at: M },

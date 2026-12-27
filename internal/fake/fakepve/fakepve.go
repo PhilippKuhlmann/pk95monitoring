@@ -150,7 +150,18 @@ func (s *Server) AddGuest(vmid int, name, nodeName, typ string) {
 	s.removeGuest(vmid)
 	now := s.now()
 	s.guests = append(s.guests, &guest{vmid: vmid, name: name, node: nodeName, typ: typ, onboot: true, status: "running", cores: 2,
-		maxmem: 4 * gib, maxdisk: 64 * gib, cpuBase: 0.08, memBase: 0.45, net: 120e3, io: 200e3, startedAt: now, phase: float64(vmid%17) * 0.37})
+		maxmem: 4 * gib, maxdisk: 64 * gib, cpuBase: 0.08, memBase: 0.45, diskPct: 0.35, net: 120e3, io: 200e3, startedAt: now, phase: float64(vmid%17) * 0.37})
+}
+
+// SetGuestDisk sets the fill level (0…1) of the root disk of a container; 0 = not reported.
+func (s *Server) SetGuestDisk(vmid int, pct float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, g := range s.guests {
+		if g.vmid == vmid {
+			g.diskPct = pct
+		}
+	}
 }
 
 // RemoveGuest deletes a guest.
@@ -482,7 +493,7 @@ func (s *Server) resources(now time.Time, typ string) []map[string]any {
 			r["diskread"] = int64(counter(g.io*0.7, g.startedAt, now, 53*time.Minute, g.phase+2))
 			r["diskwrite"] = int64(counter(g.io*0.3, g.startedAt, now, 29*time.Minute, g.phase+3))
 			if g.typ == "lxc" {
-				r["disk"] = int64(g.maxdisk * 0.35)
+				r["disk"] = int64(g.maxdisk * g.diskPct)
 			}
 		}
 		out = append(out, r)
