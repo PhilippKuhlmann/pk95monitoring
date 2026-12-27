@@ -207,7 +207,7 @@ func vary(tpl []model.Check, ts, end int64, growth map[string]float64) []model.C
 				v += ago / 86400
 			case m.Unit == "%":
 				v = clamp(v*(1+0.25*w), 0, 100)
-				if strings.HasPrefix(m.Name, "ups.battery") || strings.HasSuffix(m.Name, "storage.usage") || m.Name == "disk.usage" {
+				if strings.HasPrefix(m.Name, "ups.battery") || strings.HasSuffix(m.Name, "storage.usage") || m.Name == "disk.usage" || m.Name == "guest.disk" {
 					v = clamp(m.Value+0.5*w, 0, 100)
 				}
 			case m.Unit == "B/s" || m.Unit == "1/s" || m.Unit == "ms":

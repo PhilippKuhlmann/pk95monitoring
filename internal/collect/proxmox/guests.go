@@ -40,6 +40,10 @@ func (c *Collector) guestChecks(ctx context.Context, cl *client, d model.Device,
 		if g.MaxMem > 0 {
 			ch.Facts["RAM"] = fmtBytes(float64(g.MaxMem))
 		}
+		if g.Type == "lxc" && g.MaxDisk > 0 {
+			ch.Facts["Root-Platte"] = fmtBytes(float64(g.MaxDisk))
+		}
+		noDisk := false
 		switch {
 		case !inv.online[g.Node]:
 			ch.State, ch.Message = model.StateUnknown, "Knoten "+g.Node+" offline"
@@ -56,6 +60,15 @@ func (c *Collector) guestChecks(ctx context.Context, cl *client, d model.Device,
 				{Name: "guest.cpu", Instance: inst, Value: round2(float64(g.CPU) * 100), Unit: "%"},
 				{Name: "guest.mem", Instance: inst, Value: round2(memPct), Unit: "%"},
 				{Name: "guest.mem_used", Instance: inst, Value: float64(g.Mem), Unit: "B"},
+			}
+			// PVE sees into the root disk of a container, not into the disks of a VM (always 0) and not
+			// into further mount points. A used one is never empty: 0 is a value that is missing for now.
+			if g.Type == "lxc" && g.MaxDisk > 0 {
+				if noDisk = g.Disk <= 0; !noDisk {
+					p := pct(float64(g.Disk), float64(g.MaxDisk))
+					ch.Message += " · Platte " + fmtPct(p)
+					ch.Metrics = append(ch.Metrics, model.Metric{Name: "guest.disk", Instance: inst, Value: round2(p), Unit: "%"})
+				}
 			}
 			ch.Metrics = append(ch.Metrics, c.rates(d.ID, inst, g, now)...)
 		default:
@@ -80,7 +93,7 @@ func (c *Collector) guestChecks(ctx context.Context, cl *client, d model.Device,
 			list, err := c.guestSnapshots(ctx, cl, d.ID, g, now, &snapReads)
 			addSnapshots(&ch, inst, list, now)
 			// The age of the snapshots is missing for now, not gone (an unknown check keeps its alerts anyway).
-			ch.Unreadable = err != nil && !lasting(err) && ch.State != model.StateUnknown
+			ch.Unreadable = noDisk || err != nil && !lasting(err) && ch.State != model.StateUnknown
 		}
 		checks = append(checks, ch)
 	}

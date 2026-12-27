@@ -44,6 +44,7 @@ var metricLabels = map[string][2]string{
 	"guest.cpu":            {"Gast-CPU", "%"},
 	"guest.mem":            {"Gast-Arbeitsspeicher", "%"},
 	"guest.mem_used":       {"Gast-Arbeitsspeicher belegt", "B"},
+	"guest.disk":           {"Gast-Root-Platte belegt", "%"},
 	"guest.netin":          {"Gast-Netzwerk empfangen", "B/s"},
 	"guest.netout":         {"Gast-Netzwerk gesendet", "B/s"},
 	"guest.diskread":       {"Gast-Datenträger lesen", "B/s"},

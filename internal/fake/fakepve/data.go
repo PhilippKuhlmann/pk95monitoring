@@ -30,6 +30,7 @@ type guest struct {
 	cores            int
 	maxmem, maxdisk  float64
 	cpuBase, memBase float64
+	diskPct          float64 // fill level of the root disk; only reported for containers
 	net, io          float64 // average B/s (in/out, read/write)
 	startedAt        time.Time
 	phase            float64
@@ -96,7 +97,7 @@ func (s *Server) seed(now time.Time) {
 	}
 	g := func(id int, name, nodeName, typ string, cores int, mem, dsk, cpu, memPct, net, io float64, up time.Duration) *guest {
 		return &guest{vmid: id, name: name, node: nodeName, typ: typ, onboot: true, status: "running", cores: cores,
-			maxmem: mem, maxdisk: dsk, cpuBase: cpu, memBase: memPct, net: net, io: io,
+			maxmem: mem, maxdisk: dsk, cpuBase: cpu, memBase: memPct, diskPct: 0.35, net: net, io: io,
 			startedAt: now.Add(-up), phase: float64(id%17) * 0.37}
 	}
 	s.guests = []*guest{
@@ -122,6 +123,10 @@ func (s *Server) seed(now time.Time) {
 			x.status = "stopped"
 		case 9000:
 			x.status, x.onboot, x.template = "stopped", false, true
+		case 200:
+			x.diskPct = 0.62
+		case 202: // time series grow
+			x.diskPct = 0.74
 		case 102: // forgotten snapshot before an update (warning) and a recent one
 			x.snaps = []snap{{"vor-update", "vor Exchange-CU", 12 * day}, {"test-regeln", "", 3 * day}}
 		case 105: // taken yesterday before a change

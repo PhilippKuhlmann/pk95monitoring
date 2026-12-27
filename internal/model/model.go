@@ -892,6 +892,7 @@ func DefaultThresholds() []Threshold {
 		{Metric: "mem.usage", Warn: f(90), Crit: f(97), Count: 3},
 		{Metric: "disk.usage", Warn: f(85), Crit: f(95)},
 		{Metric: "storage.usage", Warn: f(85), Crit: f(95)},
+		{Metric: "guest.disk", Warn: f(85), Crit: f(95)},
 		{Metric: "ping.loss", Warn: f(20), Crit: f(100), Count: 2},
 		{Metric: "http.time", Warn: f(5000), Crit: f(15000), Count: 2},
 		{Metric: "cert.days", Warn: f(21), Crit: f(7), Below: true},
