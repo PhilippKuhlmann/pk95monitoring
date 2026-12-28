@@ -219,21 +219,28 @@ function aiSetupPanel(box, st, redraw) {
     if (await confirmDialog({ title: "KI-Zusatz trennen?", text: "Sein Token gilt dann nicht mehr. Bisherige Auswertungen und das Protokoll bleiben.", button: "Trennen" })) run(off, async () => { await DEL("/api/ai/token"); await redraw(); }, "KI-Zusatz getrennt.");
   };
 }
+// aiTokenDialog shows a whole docker-compose.yml. The add-on may run in a folder or on a host of its own,
+// where the name of the service is not known: it gets the address this page was opened with.
 function aiTokenDialog(r) {
-  const yaml = `  pk95ai:
+  const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
+  const server = !local ? location.origin : r.https ? "https://pk95monitoring:8443" : "http://pk95monitoring:8080";
+  const yaml = `services:
+  pk95ai:
     image: ghcr.io/philippkuhlmann/pk95monitoring-ai:latest
     container_name: pk95ai
     restart: unless-stopped
     environment:
-      PK95AI_SERVER: "${r.https ? "https://pk95monitoring:8443" : "http://pk95monitoring:8080"}"
+      PK95AI_SERVER: "${server}"
       PK95AI_TOKEN: "${r.token}"${r.fingerprint ? `\n      PK95AI_FINGERPRINT: "${r.fingerprint}"` : ""}
       PK95AI_HETZNER_KEY: "\${HETZNER_KEY}"`;
   const d = openDialog(dialogHTML({ title: "KI-Zusatz einrichten", body: `
       <ol class="mo-steps"><li>Erstelle in der Hetzner Console einen Schlüssel für die Inference API und setze dort ein kleines Monatslimit.</li>
-        <li>Lege den Schlüssel neben der <code>docker-compose.yml</code> in die Datei <code>.env</code>, als Zeile <code>HETZNER_KEY=…</code>. Hier im Monitoring wird er nie eingetragen.</li>
-        <li>Ergänze diese Zeilen unter <code>services:</code> und starte mit <code>docker compose up -d</code>. Heißt der Dienst des Monitorings anders als <code>pk95monitoring</code>, passe die Adresse an.</li></ol>
+        <li>Speichere diese Datei als <code>docker-compose.yml</code> in einem eigenen Ordner, z. B. <code>pk95ai</code>.</li>
+        <li>Schreibe den Schlüssel im selben Ordner in die Datei <code>.env</code>, als Zeile <code>HETZNER_KEY=…</code>. Hier im Monitoring wird er nie eingetragen.</li>
+        <li>Starte dort mit <code>docker compose up -d</code>. Nach einer Minute steht hier „Verbunden“.</li></ol>
       ${codeBlock(yaml)}
-      ${callout("yellow", "Das Token wird nur jetzt angezeigt", "Kopiere die Zeilen, bevor du das Fenster schließt.")}`,
+      <p class="pk-muted pk-small">Unter <code>PK95AI_SERVER</code> muss der Zusatz das Monitoring erreichen.${local ? " Du hast es über diesen Rechner selbst geöffnet, deshalb steht dort der Name des Containers. Der gilt nur im selben Docker-Netz, sonst trage die Adresse des Servers ein." : ""}${r.fingerprint ? " Hat diese Adresse ein gültiges Zertifikat, z. B. über einen Reverse Proxy, lösche die Zeile <code>PK95AI_FINGERPRINT</code>." : ""} Soll der Zusatz in die vorhandene Datei des Monitorings, übernimm nur den Abschnitt <code>pk95ai:</code> unter das <code>services:</code>, das dort schon steht.</p>
+      ${callout("yellow", "Das Token wird nur jetzt angezeigt", "Kopiere die Datei, bevor du das Fenster schließt.")}`,
     foot: `<button class="pk-btn" type="button" data-pk-close>Fertig</button>` }), "pk-dialog--wide");
   qs("[data-pk-copy]", d).focus();
 }

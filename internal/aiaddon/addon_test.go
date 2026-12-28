@@ -252,3 +252,25 @@ func TestWithMonitoring(t *testing.T) {
 		t.Errorf("old token: %v", err)
 	}
 }
+
+// The two addresses that work on the host, but not inside a container, are explained in the log.
+func TestUnreachable(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := "http://" + ln.Addr().String()
+	ln.Close()
+	for server, want := range map[string]string{closed: "is the container itself", "http://pk95monitoring.invalid:8080": "only works in the same Docker network"} {
+		_, err := http.Get(server)
+		if err == nil {
+			t.Fatalf("%s answers", server)
+		}
+		if got := unreachable(server, err); !strings.Contains(got, want) || !strings.Contains(got, "PK95AI_SERVER") {
+			t.Errorf("%s: %s", server, got)
+		}
+	}
+	if got := unreachable("https://192.0.2.1", &errStatus{401, "Token"}); strings.Contains(got, "PK95AI_SERVER") {
+		t.Errorf("an answer of the monitoring: %s", got)
+	}
+}

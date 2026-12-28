@@ -28,11 +28,12 @@ Administrator bei einer Auffälligkeit auf „Erklären“ klickt und die Vorsch
 
 1. In der Hetzner Console einen Schlüssel für die Inference API erstellen und dort ein kleines Monatslimit setzen. Für
    Daten von Kunden im Kundenkonto den Vertrag zur Auftragsverarbeitung abschließen.
-2. Im Monitoring unter **Einstellungen → API-Zugriff → KI-Zusatz** auf „Einrichten“ klicken. Es erscheinen fertige
-   Zeilen für die `docker-compose.yml` mit einem Token, das nur dieses eine Mal angezeigt wird.
-3. Den Hetzner-Schlüssel als `HETZNER_KEY=…` in die Datei `.env` neben der `docker-compose.yml` schreiben. Im Monitoring
-   wird er nirgends eingetragen.
-4. Mit `docker compose up -d` starten. Nach einer Minute steht der Zusatz als „Verbunden“ da.
+2. Im Monitoring unter **Einstellungen → API-Zugriff → KI-Zusatz** auf „Einrichten“ klicken. Es erscheint eine fertige
+   `docker-compose.yml` mit einem Token, das nur dieses eine Mal angezeigt wird. Sie kommt in einen eigenen Ordner, auch
+   auf einem anderen Host.
+3. Den Hetzner-Schlüssel als `HETZNER_KEY=…` in die Datei `.env` im selben Ordner schreiben. Im Monitoring wird er
+   nirgends eingetragen.
+4. Dort mit `docker compose up -d` starten. Nach einer Minute steht der Zusatz als „Verbunden“ da.
 5. Unter **Einstellungen → KI-Auswertung** einschalten, Modell und Monatslimit wählen und festlegen, was gesendet
    werden darf.
 
@@ -43,11 +44,16 @@ services:
     container_name: pk95ai
     restart: unless-stopped
     environment:
-      PK95AI_SERVER: "https://pk95monitoring:8443"
+      PK95AI_SERVER: "https://monitor.example.de:8443"
       PK95AI_TOKEN: "pk95ai_…"
       PK95AI_FINGERPRINT: "AA:BB:…"        # nur bei selbst erzeugtem Zertifikat
       PK95AI_HETZNER_KEY: "${HETZNER_KEY}"
 ```
+
+`PK95AI_SERVER` ist die Adresse, unter der auch der Browser das Monitoring öffnet. Hat sie ein gültiges Zertifikat, zum
+Beispiel über einen Reverse Proxy, entfällt `PK95AI_FINGERPRINT`. Soll der Zusatz in die vorhandene `docker-compose.yml` des
+Monitorings, kommt nur der Abschnitt `pk95ai:` unter das `services:`, das dort schon steht; dann genügt als Adresse der Name
+des Dienstes, z. B. `https://pk95monitoring:8443`.
 
 Der Zusatz baut nur Verbindungen nach außen auf: zum Monitoring und zu Hetzner. Er braucht keinen offenen Port und
 speichert nichts. Sein Token kann ausschließlich gestartete Auswertungen abholen und Ergebnisse abliefern, keine Geräte
@@ -127,6 +133,9 @@ beendete Alarme (Standard 400 Tage).
 
 | Meldung | Lösung |
 |---|---|
+| `Additional property pk95ai is not allowed` beim Start | In der `docker-compose.yml` fehlt ganz oben die Zeile `services:` |
+| `127.0.0.1 … connection refused` im Protokoll des Zusatzes | Im Container ist `127.0.0.1` der Container selbst: die Adresse aus dem Browser eintragen. Erreicht der Host seine eigene Adresse nicht, geht `network_mode: host` zusammen mit `127.0.0.1` |
+| `no such host` im Protokoll des Zusatzes | Der Name in `PK95AI_SERVER` gilt nur im selben Docker-Netz: die Adresse aus dem Browser eintragen |
 | „Der KI-Zusatz meldet sich nicht“ | `docker logs pk95ai` ansehen; Adresse und Token prüfen |
 | „… does not have the fingerprint …“ im Protokoll des Zusatzes | Das Zertifikat des Monitorings ist neu: unter „API-Zugriff“ ein neues Token erstellen, dort steht der aktuelle Fingerabdruck |
 | „Hetzner lehnt den Schlüssel ab“ | Schlüssel in der `.env` prüfen, danach `docker compose up -d` |
