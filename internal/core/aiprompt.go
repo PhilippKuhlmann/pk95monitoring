@@ -149,7 +149,8 @@ func (c *Core) aiMaintenance(a store.Anomaly) (out []string) {
 }
 
 func (c *Core) aiSubject(p *pseudonyms, a store.Anomaly) aiSubject {
-	s := aiSubject{Device: p.name("GERAET", c.anomalyView(a).DeviceName), Check: p.check(a.CheckKey, a.CheckName), Metric: anomalyLabel(a), When: aiSpan(a.Started, a.Ended),
+	v := c.anomalyView(a)
+	s := aiSubject{Device: p.name("GERAET", v.DeviceName), Check: p.check(a.CheckKey, v.CheckName), Metric: anomalyLabel(a), When: aiSpan(a.Started, a.Ended),
 		Value: aiValue(a.Value, a), Usual: aiValue(a.Usual, a), High: aiValue(a.High, a)}
 	if a.Instance != "" && !model.GuestCheck(a.CheckKey) && !strings.HasPrefix(a.CheckKey, "net:") {
 		s.Part = p.part(a.Instance)

@@ -72,6 +72,7 @@ async function checkSession() {
   try { s = await GET("/api/session"); } catch (e) { return; } // server away: the next round asks again
   if (!state.user) return;
   if (!s.user) return sessionEnded();
+  if (!!s.ai !== !!state.ai && !unsaved()) { state.ai = !!s.ai; shell(); render(); return; } // the add-on came or went
   qsa("[data-signed-out]").forEach((x) => x.remove()); // signed in again in another tab
   if (s.user !== state.user && !unsaved()) { location.reload(); return; }
   const ss = s.session;
@@ -142,6 +143,8 @@ const NAV = [
   { path: "/map", label: "Netzwerkkarte", icon: "sitemap" },
   { path: "/alerts", label: "Alarme", icon: "bell" },
   { path: "/events", label: "Ereignisse", icon: "list" },
+  { path: "/anomalies", label: "Auffälligkeiten", icon: "trend" },
+  { path: "/ai", label: "KI-Auswertung", icon: "sparkles", role: "admin", ai: true }, // only with the AI add-on
   { path: "/updates", label: "Updates", icon: "shield" },
   { path: "/backups", label: "Sicherungen", icon: "archive" },
   { path: "/eventlog", label: "Systemprotokolle", icon: "eventlog" },
@@ -188,7 +191,7 @@ const navOn = (path, cur) => cur === path || (path !== "/" && cur.startsWith(pat
 
 function shell() {
   const cur = navPath(location.pathname);
-  const nav = NAV.filter((n) => !n.role || can(n.role)).map((n) => (n.path === "/settings" && !can("admin") ? { ...n, label: "Mein Konto", icon: "user" } : n));
+  const nav = NAV.filter((n) => (!n.role || can(n.role)) && (!n.ai || state.ai)).map((n) => (n.path === "/settings" && !can("admin") ? { ...n, label: "Mein Konto", icon: "user" } : n));
   const version = `PK95 Monitoring v${esc(state.version)}`;
   document.body.dataset.role = state.role;
   app.innerHTML = `
@@ -301,7 +304,7 @@ async function render() {
   if (!state.user) {
     try {
       const s = await GET("/api/session");
-      state.setup = s.setup; state.passkeys = !!s.passkeys; state.version = s.version || ""; state.user = s.user || null; state.role = s.role || ""; state.demo = s.demo || null;
+      state.setup = s.setup; state.passkeys = !!s.passkeys; state.version = s.version || ""; state.user = s.user || null; state.role = s.role || ""; state.ai = !!s.ai; state.demo = s.demo || null;
       setInstance(s.instance);
     } catch (e) {
       app.innerHTML = sheet("Fehler", `<div class="pk-note pk-note--red" role="alert"><div><b>Keine Verbindung zum Server</b>${esc(e.message)} Die Seite versucht es von selbst wieder.</div></div>`);

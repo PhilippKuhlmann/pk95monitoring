@@ -423,13 +423,20 @@ func (c *Core) Anomalies(from, to int64) (AnomalyList, error) {
 	return out, nil
 }
 
-// anomalyView adds what is known now: the current name of the device, or that it is gone.
+// anomalyView adds what is known now: the current names of device and check, or that the device is gone.
 func (c *Core) anomalyView(a store.Anomaly) AnomalyView {
 	v := AnomalyView{Anomaly: a, Label: anomalyLabel(a), Gone: true}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if d, ok := c.devices[a.DeviceID]; ok {
 		v.DeviceName, v.Gone = c.displayName(d), false
+		if rt := c.rt[a.DeviceID]; rt != nil {
+			for _, cs := range rt.st.Checks {
+				if cs.Key == a.CheckKey && cs.Name != "" {
+					v.CheckName = cs.Name
+				}
+			}
+		}
 	}
 	return v
 }

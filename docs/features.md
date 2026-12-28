@@ -91,3 +91,8 @@
   optional [Zwei-Faktor-Anmeldung](installation.md#zwei-faktor-anmeldung) per Authenticator-App.
 - **Externe API** (nur lesend, API-Token) und optional Push der Zusammenfassung an eine **Zentrale**, die alle
   Kunden-Container zusammenführt.
+- **Auffälligkeiten:** Werte weit über dem, was zu dieser Uhrzeit üblich ist (Datenmengen, CPU, Temperaturen,
+  Antwortzeiten …), aus dem eigenen Verlauf berechnet, ohne KI und ohne Alarm.
+- **KI-Auswertung (optional, eigener Container):** erklärt eine Auffälligkeit auf Knopfdruck über die Hetzner Inference
+  API. Vorschau des genauen Textes, Platzhalter statt Namen und Adressen, Monatslimit, Protokoll mit Token, Kosten und
+  Wortlaut. Ohne den Zusatz kann das Monitoring nichts an eine KI senden.

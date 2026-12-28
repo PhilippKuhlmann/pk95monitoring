@@ -117,6 +117,24 @@ jobs:
           build-args: VERSION=${{ steps.meta.outputs.version || 'dev' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # The AI add-on is an image of its own (Dockerfile.ai): the image above cannot reach an AI.
+      - uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
+        id: aimeta
+        with:
+          images: ${{ steps.image.outputs.name }}-ai
+          flavor: latest=auto
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: Dockerfile.ai
+          platforms: linux/amd64,linux/arm64
+          push: ${{ env.PUSH == 'true' }}
+          tags: ${{ steps.aimeta.outputs.tags }}
+          labels: ${{ steps.aimeta.outputs.labels }}
+          build-args: VERSION=${{ steps.aimeta.outputs.version || 'dev' }}
 
   # After the image: a release is the signal for "Einstellungen → Aktualisierung", so its image
   # must already be on ghcr.io.

@@ -19,6 +19,7 @@ Checks auswählen, Schwellwerte, Alarme, Benachrichtigungen, Wartung, eigene Das
 - [Systemprotokolle](#systemprotokolle)
 - [Berichte](#berichte)
 - [Speicherprognose](#speicherprognose)
+- [Auffälligkeiten](#auffälligkeiten)
 - [Netzwerk-Scan](#netzwerk-scan)
 
 ## Was wird überwacht? – Checks auswählen
@@ -601,6 +602,24 @@ Wechseldatenträger an manchen Tagen nur einmal Werte liefert. Stabiler oder sch
 ein Jahr erscheinen nicht. Die Karte zeigt „voll in N Tagen“, die Fakten „Voll voraussichtlich“ und „Zuwachs“, die
 Seite **Ablaufdaten** listet allen Speicher, der in den nächsten 90 Tagen voll ist. Auf der Seite des Checks setzt
 eine gestrichelte Linie die Belegung als Prognose fort (bis zur Hälfte des gewählten Zeitraums in die Zukunft).
+
+## Auffälligkeiten
+
+Die Seite **Auffälligkeiten** listet Werte, die deutlich über dem liegen, was üblich ist – etwa eine Nacht, in der ein
+Server hundertmal so viele Daten sendet wie sonst. Das Monitoring rechnet das selbst aus, ohne KI und ohne Einstellung.
+
+- **Vergleich:** Einmal pro Stunde wird jede Stunde mit derselben Uhrzeit am selben Wochentag der letzten sechs Wochen
+  verglichen, bei weniger Verlauf mit den Werktagen oder Wochenenden der letzten vier Wochen. Bei Datenmengen zählt
+  zusätzlich der ganze Tag. Etwa eine Woche Messwerte ist nötig.
+- **Aufgeführt** wird ein Wert nur, wenn er mehrfach über dem üblichen liegt, weit außerhalb der normalen Schwankung und
+  klar über dem bisher höchsten vergleichbaren Wert. Was jede Nacht oder jeden Sonntag passiert, ist nicht auffällig.
+- **Betrachtet** werden Netzwerk- und Plattenverkehr von Servern, Ports und Gästen, CPU, Arbeitsspeicher, IO-Wartezeit,
+  Temperaturen, Antwortzeiten, Leistungsaufnahme, Prozesse und Firewall-Verbindungen.
+- **Kein Alarm:** Auffällig heißt nicht defekt. Auffälligkeiten ändern keinen Zustand und benachrichtigen niemanden.
+  Ungewöhnlich niedrige Werte stehen nicht in der Liste; an Feiertagen wäre sie sonst voll.
+
+Aufbewahrt werden sie so lange wie Ereignisse. Auf Wunsch erklärt eine KI einzelne Auffälligkeiten, siehe
+[KI-Auswertung](ki.md).
 
 ## Netzwerk-Scan
 

@@ -54,13 +54,17 @@ func TestUnusual(t *testing.T) {
 		rule anomalyRule
 		f    func(day int, t time.Time) float64
 	}{
-		"nothing special":              {40, trafficRule, func(_ int, t time.Time) float64 { return quiet(t) }},
-		"every night the same":         {40, trafficRule, func(_ int, t time.Time) float64 { return quiet(t) + 100*mib*b2f(t.Hour() == 3) }},
-		"every Wednesday the same":     {40, trafficRule, func(_ int, t time.Time) float64 { return quiet(t) + 100*mib*b2f(t.Hour() == 3 && t.Weekday() == time.Wednesday) }},
-		"many times nothing":           {40, trafficRule, func(_ int, t time.Time) float64 { return 100 + 50000*b2f(last(t)) }},
-		"less than usual":              {40, trafficRule, func(_ int, t time.Time) float64 { return 100 * mib * b2f(!last(t)) }},
-		"CPU a little higher":          {40, anomalyRules["cpu.usage"], func(_ int, t time.Time) float64 { return 20 + 15*b2f(last(t)) }},
-		"it was as high two weeks ago": {40, trafficRule, func(day int, t time.Time) float64 { return quiet(t) + 100*mib*b2f(t.Hour() == 3 && (last(t) || t.Weekday() == time.Wednesday && day > 24)) }},
+		"nothing special":      {40, trafficRule, func(_ int, t time.Time) float64 { return quiet(t) }},
+		"every night the same": {40, trafficRule, func(_ int, t time.Time) float64 { return quiet(t) + 100*mib*b2f(t.Hour() == 3) }},
+		"every Wednesday the same": {40, trafficRule, func(_ int, t time.Time) float64 {
+			return quiet(t) + 100*mib*b2f(t.Hour() == 3 && t.Weekday() == time.Wednesday)
+		}},
+		"many times nothing":  {40, trafficRule, func(_ int, t time.Time) float64 { return 100 + 50000*b2f(last(t)) }},
+		"less than usual":     {40, trafficRule, func(_ int, t time.Time) float64 { return 100 * mib * b2f(!last(t)) }},
+		"CPU a little higher": {40, anomalyRules["cpu.usage"], func(_ int, t time.Time) float64 { return 20 + 15*b2f(last(t)) }},
+		"it was as high two weeks ago": {40, trafficRule, func(day int, t time.Time) float64 {
+			return quiet(t) + 100*mib*b2f(t.Hour() == 3 && (last(t) || t.Weekday() == time.Wednesday && day > 24))
+		}},
 	} {
 		if hits, judged := find(c.days, c.rule, c.f); !judged || len(hits) != 0 {
 			t.Errorf("%s: judged %v, %+v", name, judged, hits)
@@ -75,7 +79,9 @@ func TestUnusual(t *testing.T) {
 		t.Errorf("a week: %+v", hits)
 	}
 	// Two nights in a row: the first one must not make the second one normal.
-	if hits, _ := find(8, trafficRule, func(_ int, t time.Time) float64 { return quiet(t) + 100*mib*b2f(end.Sub(t) <= 48*time.Hour && t.Hour() == 3) }); len(hits) < 2 {
+	if hits, _ := find(8, trafficRule, func(_ int, t time.Time) float64 {
+		return quiet(t) + 100*mib*b2f(end.Sub(t) <= 48*time.Hour && t.Hour() == 3)
+	}); len(hits) < 2 {
 		t.Errorf("second night: %+v", hits)
 	}
 	// A day that is not over has no total; gaps and NaN do not matter.

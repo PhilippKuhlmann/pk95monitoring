@@ -1,0 +1,134 @@
+[← Zurück zur Übersicht](../README.md)
+
+# KI-Auswertung (optional)
+
+Das Monitoring findet [Auffälligkeiten](monitoring.md#auffälligkeiten) selbst, ohne KI. Mit einem Zusatz lässt sich eine
+Auffälligkeit auf Knopfdruck von einer KI erklären: was wahrscheinlich dahintersteckt, was dafür spricht und was du
+prüfen kannst. Gedacht ist das für Techniker.
+
+- [Was ohne den Zusatz gilt](#was-ohne-den-zusatz-gilt)
+- [Einrichten](#einrichten)
+- [So läuft eine Auswertung](#so-läuft-eine-auswertung)
+- [Was gesendet wird](#was-gesendet-wird)
+- [Kosten und Limit](#kosten-und-limit)
+- [Protokoll](#protokoll)
+- [Umgebungsvariablen](#umgebungsvariablen)
+- [Wenn etwas nicht geht](#wenn-etwas-nicht-geht)
+
+## Was ohne den Zusatz gilt
+
+Der Zusatz ist ein eigener Container. Das Monitoring selbst enthält keinen Code, der eine KI erreichen könnte, und kennt
+weder ihre Adresse noch einen Schlüssel. Ist der Zusatz nicht installiert, gibt es im Menü keinen Punkt
+„KI-Auswertung“ und nichts geht an eine KI.
+
+Auch mit dem Zusatz ist die Auswertung zuerst ausgeschaltet. Eingeschaltet wird nur etwas gesendet, wenn ein
+Administrator bei einer Auffälligkeit auf „Erklären“ klickt und die Vorschau bestätigt.
+
+## Einrichten
+
+1. In der Hetzner Console einen Schlüssel für die Inference API erstellen und dort ein kleines Monatslimit setzen. Für
+   Daten von Kunden im Kundenkonto den Vertrag zur Auftragsverarbeitung abschließen.
+2. Im Monitoring unter **Einstellungen → API-Zugriff → KI-Zusatz** auf „Einrichten“ klicken. Es erscheinen fertige
+   Zeilen für die `docker-compose.yml` mit einem Token, das nur dieses eine Mal angezeigt wird.
+3. Den Hetzner-Schlüssel als `HETZNER_KEY=…` in die Datei `.env` neben der `docker-compose.yml` schreiben. Im Monitoring
+   wird er nirgends eingetragen.
+4. Mit `docker compose up -d` starten. Nach einer Minute steht der Zusatz als „Verbunden“ da.
+5. Unter **Einstellungen → KI-Auswertung** einschalten, Modell und Monatslimit wählen und festlegen, was gesendet
+   werden darf.
+
+```yaml
+services:
+  pk95ai:
+    image: ghcr.io/philippkuhlmann/pk95monitoring-ai:latest
+    container_name: pk95ai
+    restart: unless-stopped
+    environment:
+      PK95AI_SERVER: "https://pk95monitoring:8443"
+      PK95AI_TOKEN: "pk95ai_…"
+      PK95AI_FINGERPRINT: "AA:BB:…"        # nur bei selbst erzeugtem Zertifikat
+      PK95AI_HETZNER_KEY: "${HETZNER_KEY}"
+```
+
+Der Zusatz baut nur Verbindungen nach außen auf: zum Monitoring und zu Hetzner. Er braucht keinen offenen Port und
+speichert nichts. Sein Token kann ausschließlich gestartete Auswertungen abholen und Ergebnisse abliefern, keine Geräte
+oder Einstellungen lesen. Zum Entfernen den Container löschen und unter „API-Zugriff“ auf „Trennen“ klicken;
+Auswertungen und Protokoll bleiben lesbar.
+
+## So läuft eine Auswertung
+
+1. Unter **Auffälligkeiten** auf „Erklären“ klicken.
+2. Die Vorschau zeigt den vollständigen Text, das Modell und die höchstmöglichen Kosten. Bis hier wurde nichts gesendet.
+3. Nach „Senden“ holt der Zusatz genau diesen Text ab, fragt die KI und liefert die Antwort zurück. Das dauert je nach
+   Modell Sekunden bis wenige Minuten. Sie steht dann bei der Auffälligkeit, für alle Benutzer sichtbar.
+
+Die Antwort ist nur Text. Die KI kann nichts ändern, keine Alarme öffnen oder schließen und nichts abfragen. Sie kann sich
+irren: Das Monitoring kennt Mengen und Zeiten, aber nicht das Ziel einer Verbindung und nicht das Programm.
+
+## Was gesendet wird
+
+| Angabe | Einstellung |
+|---|---|
+| Messwert, Zeitraum, üblicher Wert und Verlauf einige Stunden davor und danach | immer |
+| Weitere Auffälligkeiten zur selben Zeit, Zeiten von Wartungsfenstern | immer |
+| Alarme aus dieser Zeit (Check, Stufe, Beginn, Ende; nicht der Meldungstext) | nur mit Haken |
+| Sicherungen aus dieser Zeit (Beginn, Ende, Ergebnis) | nur mit Haken |
+| Echte Namen von Geräten, VMs und Aufträgen | nur mit Haken |
+| IP- und MAC-Adressen, Mailadressen | nie |
+
+Ohne den Haken bei den Namen stehen im Text Platzhalter wie `GERAET_1` oder `GAST_2`. Welcher Name dahintersteckt, bleibt
+im Monitoring; in der Antwort setzt es die echten Namen wieder ein. Namen von Diensten („Dienst nginx“), übliche
+Bezeichnungen von Schnittstellen und Laufwerken sowie das Betriebssystem werden im Klartext gesendet. Einen Namen, den das
+Monitoring nicht als solchen kennt, kann es nicht ersetzen – deshalb gibt es die Vorschau.
+
+Hetzner verarbeitet die Anfragen nach eigenen Angaben nur in Rechenzentren in Deutschland und Finnland und
+[speichert weder Anfragen noch Antworten](https://docs.hetzner.com/ai/inference-api/data-protection/).
+
+## Kosten und Limit
+
+Abgerechnet wird nach Token, also Textstücken von etwa drei bis vier Zeichen. Der Zusatz kennt die Preise aus der
+[Preisliste von Hetzner](https://www.hetzner.com/ai/inference-api/) (Euro je Million Token, ohne MwSt.):
+
+| Modell | Gesendet | Vergünstigt | Empfangen | Stand |
+|---|---|---|---|---|
+| GLM 5.3 Flash (Standard) | 0,10 | 0,025 | 0,40 | 11/2026 |
+| GLM 5.3 | 0,63 | 0,158 | 2,52 | 11/2026 |
+| Bienenelfe 1 | 0,07 | 0,018 | 0,28 | 11/2026 |
+| Qwen4 35B | 0,055 | 0,010 | 0,33 | 12/2026 |
+
+Eine Auswertung mit GLM 5.3 Flash kostet höchstens etwa 0,2 Cent. Ändert Hetzner die Preise, stimmen die angezeigten
+Kosten erst nach einem Update des Zusatzes wieder. Maßgeblich ist die Rechnung von Hetzner; dort wird je Monat und
+Posten auf ganze Cent aufgerundet.
+
+Das **Monatslimit** (Standard 1 Euro) prüft das Monitoring vor jedem Senden: Verbrauchtes, laufende Anfragen und die
+höchstmöglichen Kosten der neuen müssen zusammen hineinpassen. Kommt zu einer gesendeten Anfrage kein Ergebnis zurück,
+zählt die Schätzung. Setze zusätzlich das Limit des Schlüssels bei Hetzner, es wirkt unabhängig davon.
+
+## Protokoll
+
+Unter **KI-Auswertung** (nur Administratoren) steht jede Anfrage mit Zeit, Benutzer, Modell, Token, Kosten und Dauer. Ein
+Klick zeigt den Wortlaut: gesendete Daten, Anweisung an die KI, Platzhalter mit den echten Namen, Antwort im Original und
+die Rohdaten beider Richtungen. Einträge lassen sich nicht ändern oder löschen; sie werden so lange aufbewahrt wie
+beendete Alarme (Standard 400 Tage).
+
+## Umgebungsvariablen
+
+| Variable | Bedeutung |
+|---|---|
+| `PK95AI_SERVER` | Adresse des Monitorings. `http://` nur im selben Docker-Netz oder privaten Netz |
+| `PK95AI_TOKEN` | Token aus den Einstellungen |
+| `PK95AI_FINGERPRINT` | SHA-256-Fingerabdruck des Zertifikats, wenn es selbst erzeugt ist |
+| `PK95AI_HETZNER_KEY` | Schlüssel der Hetzner Inference API |
+| `PK95AI_API_URL` | andere Adresse der KI (Standard `https://inference.hetzner.com/v1`) |
+| `PK95AI_DEMO` | `1` = simulierte KI im Zusatz selbst: ohne Schlüssel, ohne Kosten |
+
+`PK95AI_TOKEN_FILE` und `PK95AI_HETZNER_KEY_FILE` lesen den Wert stattdessen aus einer Datei (Docker Secrets).
+
+## Wenn etwas nicht geht
+
+| Meldung | Lösung |
+|---|---|
+| „Der KI-Zusatz meldet sich nicht“ | `docker logs pk95ai` ansehen; Adresse und Token prüfen |
+| „… does not have the fingerprint …“ im Protokoll des Zusatzes | Das Zertifikat des Monitorings ist neu: unter „API-Zugriff“ ein neues Token erstellen, dort steht der aktuelle Fingerabdruck |
+| „Hetzner lehnt den Schlüssel ab“ | Schlüssel in der `.env` prüfen, danach `docker compose up -d` |
+| „… ist zu alt …“ | Monitoring und Zusatz passen nicht zusammen: den genannten Teil aktualisieren |
+| „Das Monatslimit … reicht nicht“ | Limit unter Einstellungen → KI-Auswertung erhöhen oder den nächsten Monat abwarten |
