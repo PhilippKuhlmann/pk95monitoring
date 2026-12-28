@@ -214,6 +214,58 @@ UPDATE alerts SET crit_threshold = 1 WHERE crit_from > 0 AND metrics != '';
 	`
 ALTER TABLE alerts ADD COLUMN progress TEXT NOT NULL DEFAULT '';
 `,
+	// anomalies: values far above what is usual (core/anomaly.go); ai_analyses: everything that was
+	// asked of an AI through the add-on, with the exact texts, tokens and cost (core/ai.go)
+	`
+CREATE TABLE anomalies (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	device_id   TEXT    NOT NULL,
+	device_name TEXT    NOT NULL,
+	check_key   TEXT    NOT NULL,
+	check_name  TEXT    NOT NULL,
+	metric      TEXT    NOT NULL,
+	instance    TEXT    NOT NULL,
+	unit        TEXT    NOT NULL,
+	kind        TEXT    NOT NULL,
+	started     INTEGER NOT NULL,
+	ended       INTEGER NOT NULL,
+	value       REAL    NOT NULL,
+	usual       REAL    NOT NULL,
+	high        REAL    NOT NULL,
+	created     INTEGER NOT NULL
+);
+CREATE INDEX anomalies_series ON anomalies (device_id, metric, instance, kind, ended);
+CREATE INDEX anomalies_ended ON anomalies (ended);
+CREATE TABLE ai_analyses (
+	id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	anomaly_id     INTEGER NOT NULL,
+	title          TEXT    NOT NULL,
+	facts          TEXT    NOT NULL,
+	created        INTEGER NOT NULL,
+	started        INTEGER NOT NULL DEFAULT 0,
+	finished       INTEGER NOT NULL DEFAULT 0,
+	created_by     TEXT    NOT NULL,
+	state          TEXT    NOT NULL,
+	model          TEXT    NOT NULL,
+	messages       TEXT    NOT NULL,
+	names          TEXT    NOT NULL,
+	max_tokens     INTEGER NOT NULL,
+	estimate       REAL    NOT NULL,
+	cost           REAL    NOT NULL,
+	cost_estimated INTEGER NOT NULL DEFAULT 1,
+	input          INTEGER NOT NULL DEFAULT 0,
+	cached         INTEGER NOT NULL DEFAULT 0,
+	output         INTEGER NOT NULL DEFAULT 0,
+	reasoning      INTEGER NOT NULL DEFAULT 0,
+	duration_ms    INTEGER NOT NULL DEFAULT 0,
+	answer         TEXT    NOT NULL DEFAULT '',
+	error          TEXT    NOT NULL DEFAULT '',
+	request        TEXT    NOT NULL DEFAULT '',
+	response       TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX ai_analyses_created ON ai_analyses (created);
+CREATE INDEX ai_analyses_anomaly ON ai_analyses (anomaly_id);
+`,
 }
 
 // ErrNotFound is returned when an object does not exist.

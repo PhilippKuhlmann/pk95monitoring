@@ -57,6 +57,10 @@ func newDemo(t *testing.T) *demoEnv {
 	if err := AddDemoUser(st); err != nil {
 		t.Fatal(err)
 	}
+	// without a history there is no anomaly and nothing to explain
+	if _, err := st.AddAIAnalysis(store.AIAnalysis{Title: "Beispiel", Facts: []byte("{}"), State: store.AIDone}); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		stop()
 		st.Close()
@@ -153,6 +157,9 @@ func demoPath(s *Server, pattern string) (method, path string) {
 		id = list[0].ID
 	} else if strings.Contains(path, "alerts/{id}") {
 		list, _ := s.C.St.ActiveAlerts()
+		id = fmt.Sprint(list[0].ID)
+	} else if strings.Contains(path, "ai/analyses/{id}") {
+		list, _ := s.C.St.AIAnalyses(0, 1)
 		id = fmt.Sprint(list[0].ID)
 	} else if strings.Contains(path, "status/{token}") {
 		id = s.C.StatusPages()[0].Token

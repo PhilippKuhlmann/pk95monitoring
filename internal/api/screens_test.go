@@ -97,7 +97,7 @@ func TestScreenAccess(t *testing.T) {
 	}
 	// the secret is no sign-in: no other route accepts it
 	for _, rt := range e.s.routeList {
-		if rt.access != "session" && rt.access != "token" && rt.access != "agent" {
+		if rt.access != "session" && rt.access != "token" && rt.access != "agent" && rt.access != "addon" {
 			continue
 		}
 		method, path, _ := strings.Cut(rt.pattern, " ")

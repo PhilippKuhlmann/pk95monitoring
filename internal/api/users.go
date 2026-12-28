@@ -33,6 +33,7 @@ var routeRole = map[string]string{
 	"GET /api/devices/{id}/sparks":  store.RoleViewer,
 	"GET /api/alerts":               store.RoleViewer,
 	"GET /api/events":               store.RoleViewer,
+	"GET /api/anomalies":            store.RoleViewer,
 	"GET /api/updates":              store.RoleViewer,
 	"GET /api/expiry":               store.RoleViewer,
 	"GET /api/backups":              store.RoleViewer,

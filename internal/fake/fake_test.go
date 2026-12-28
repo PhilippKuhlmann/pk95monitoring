@@ -162,3 +162,25 @@ func TestBackfillTimes(t *testing.T) {
 		}
 	}
 }
+
+// The demo shows an unusual night and one explanation of it, without any alert.
+func TestDemoAnomaly(t *testing.T) {
+	now := time.Now()
+	checks := func(id, metric, inst string) []model.Check {
+		return []model.Check{{Metrics: []model.Metric{{Name: metric, Instance: inst, Value: 1}}}}
+	}
+	night := time.Date(now.Year(), now.Month(), now.Day()-1, 2, 0, 0, 0, now.Location())
+	for _, c := range []struct {
+		id, metric, inst string
+		at               time.Time
+		more             bool
+	}{
+		{"demo-fs01", "net.tx", "Ethernet0", night, true}, {"demo-nas", "if.rx", "eth0", night, true},
+		{"demo-fs01", "net.rx", "Ethernet0", night, false}, {"demo-nas", "if.rx", "eth1", night, false},
+		{"demo-db01", "net.tx", "ens18", night, false}, {"demo-fs01", "net.tx", "Ethernet0", night.Add(12 * time.Hour), false},
+	} {
+		if v := nightCopy(c.id, checks(c.id, c.metric, c.inst), c.at.Unix(), now)[0].Metrics[0].Value; (v > 1e8) != c.more {
+			t.Errorf("%+v: %v", c, v)
+		}
+	}
+}

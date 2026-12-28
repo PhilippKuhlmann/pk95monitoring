@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"pk95monitoring/internal/agentdist"
+	"pk95monitoring/internal/aiproto"
 	"pk95monitoring/internal/collect/m365"
 	"pk95monitoring/internal/collect/nut"
 	"pk95monitoring/internal/collect/opnsense"
@@ -72,6 +73,7 @@ func DefaultSettings() Settings {
 		Agent:      AgentSettings{AutoUpdate: true},
 		Updates:    UpdateSettings{Windows: true, Linux: true, Proxmox: true},
 		Sessions:   SessionSettings{IdleMinutes: 60, MaxHours: 12},
+		AI:         AISettings{Model: aiproto.DefaultModel, MonthlyLimit: aiDefaultLimit},
 	}
 }
 
@@ -104,6 +106,9 @@ func New(st *store.Store, opt Options) (*Core, error) {
 	}
 	if err := st.GetSetting(keyMap, &c.mapLayout); err != nil {
 		return nil, fmt.Errorf("network map: %w", err)
+	}
+	if err := c.loadAI(); err != nil {
+		return nil, fmt.Errorf("ai add-on: %w", err)
 	}
 	devs, err := store.List[model.Device](st, KindDevice)
 	if err != nil {
@@ -260,6 +265,8 @@ func (c *Core) Run(ctx context.Context) {
 			c.updateTick(ctx)
 			c.serverBackupTick(ctx)
 			c.forecastTick()
+			c.anomalyTick()
+			c.aiTick()
 			c.heartbeatTick(ctx)
 			if c.centralReset.Swap(false) {
 				c.centralNext = time.Time{}
@@ -332,6 +339,12 @@ func (c *Core) prune() {
 	}
 	if err := c.St.PruneSessions(set.Sessions.limits()); err != nil {
 		log.Printf("prune sessions: %v", err)
+	}
+	if err := c.St.PruneAnomalies(now.AddDate(0, 0, -eventDays).Unix()); err != nil {
+		log.Printf("prune anomalies: %v", err)
+	}
+	if err := c.St.PruneAIAnalyses(now.AddDate(0, 0, -alertDays).Unix()); err != nil {
+		log.Printf("prune ai analyses: %v", err)
 	}
 }
 
@@ -513,6 +526,7 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 	}
 	validateEvents(&ag.EventRules, &ag.EventIgnore, c.Now().Unix(), "agent.", errs)
 	validateSessions(s.Sessions, errs)
+	c.validateAI(&s.AI, errs)
 	if len(errs) > 0 {
 		return errs, nil
 	}

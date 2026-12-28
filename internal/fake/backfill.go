@@ -44,7 +44,7 @@ func backfill(c *core.Core, agents []*simAgent, now time.Time, growth map[string
 		}
 		wrote = true
 		if err := c.St.WriteHistory(a.id, times, func(ts int64) []model.Check {
-			return visible(d, a.checks(c, ts, d.Agent.Services))
+			return nightCopy(a.id, visible(d, a.checks(c, ts, d.Agent.Services)), ts, now)
 		}); err != nil {
 			return err
 		}
@@ -92,7 +92,7 @@ func backfill(c *core.Core, agents []*simAgent, now time.Time, growth map[string
 	}
 	wg.Wait()
 	for id, tpl := range templates {
-		if err := c.St.WriteHistory(id, times, func(ts int64) []model.Check { return vary(tpl, ts, end, growth) }); err != nil {
+		if err := c.St.WriteHistory(id, times, func(ts int64) []model.Check { return nightCopy(id, vary(tpl, ts, end, growth), ts, now) }); err != nil {
 			return err
 		}
 		wrote = true
@@ -107,6 +107,26 @@ func backfill(c *core.Core, agents []*simAgent, now time.Time, growth map[string
 		}
 	}
 	return c.St.Rollup(now.Unix())
+}
+
+// nightCopy lets fs01 copy a lot of data to the NAS last night from 1 to 5 o'clock, so the page
+// "Auffälligkeiten" has something to show. It changes and returns checks.
+func nightCopy(id string, checks []model.Check, ts int64, now time.Time) []model.Check {
+	from := time.Date(now.Year(), now.Month(), now.Day()-1, 1, 0, 0, 0, now.Location())
+	if t := time.Unix(ts, 0); t.Before(from) || !t.Before(from.Add(4*time.Hour)) {
+		return checks
+	}
+	for i, ch := range checks {
+		for j, m := range ch.Metrics {
+			if id == "demo-fs01" && m.Name == "net.tx" || id == "demo-nas" && m.Name == "if.rx" && m.Instance == "eth0" {
+				metrics := slices.Clone(ch.Metrics)
+				metrics[j].Value = 104e6 + 9e6*noise(2.2, ts)
+				checks[i].Metrics = metrics
+				break
+			}
+		}
+	}
+	return checks
 }
 
 // backfillTimes are the sample times of days days before end. The public demo shows 30 days

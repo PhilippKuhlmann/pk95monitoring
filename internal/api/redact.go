@@ -202,6 +202,7 @@ type settingsOut struct {
 	Report      core.ReportSettings   `json:"report"`
 	Updates     core.UpdateSettings   `json:"updates"`
 	Sessions    core.SessionSettings  `json:"sessions"`
+	AI          core.AISettings       `json:"ai"`
 }
 
 func redactSettings(s core.Settings) settingsOut {
@@ -223,6 +224,7 @@ func redactSettings(s core.Settings) settingsOut {
 		Report:      s.Report,
 		Updates:     s.Updates,
 		Sessions:    s.Sessions,
+		AI:          s.AI,
 	}
 }
 
@@ -267,6 +269,11 @@ func mergeSettings(cur core.Settings, body []byte) (core.Settings, error) {
 	if raw, ok := present("sessions"); ok {
 		if err := json.Unmarshal(raw, &cur.Sessions); err != nil {
 			return cur, fmt.Errorf("sessions: %w", err)
+		}
+	}
+	if raw, ok := present("ai"); ok {
+		if err := json.Unmarshal(raw, &cur.AI); err != nil {
+			return cur, fmt.Errorf("ai: %w", err)
 		}
 	}
 	if raw, ok := present("central"); ok {

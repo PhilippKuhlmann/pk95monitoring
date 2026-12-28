@@ -18,10 +18,12 @@ import (
 	"sync"
 	"time"
 
+	"pk95monitoring/internal/aiproto"
 	"pk95monitoring/internal/collect/netcheck"
 	"pk95monitoring/internal/collect/snmp"
 	"pk95monitoring/internal/core"
 	"pk95monitoring/internal/fake/fakegraph"
+	"pk95monitoring/internal/fake/fakehetzner"
 	"pk95monitoring/internal/fake/fakenut"
 	"pk95monitoring/internal/fake/fakeopnsense"
 	"pk95monitoring/internal/fake/fakepbs"
@@ -176,6 +178,7 @@ func Setup(c *core.Core) (stop func(), err error) {
 		}
 	}
 	report()
+	demoAnomalies(c)
 	wg.Go(func() {
 		t := time.NewTicker(ReportEvery)
 		defer t.Stop()
@@ -221,6 +224,47 @@ func Setup(c *core.Core) (stop func(), err error) {
 			}
 		})
 	}, nil
+}
+
+// demoAnomalies looks for the unusual values of the back-filled history and has one explained, as if
+// the AI add-on had been asked. A real one can be connected to the demo (PK95AI_DEMO=1).
+func demoAnomalies(c *core.Core) {
+	if list, err := c.St.AIAnalyses(0, 1); err != nil || len(list) > 0 {
+		return
+	}
+	s := c.Settings()
+	s.AI.Enabled, s.AI.SendAlerts, s.AI.SendBackups = true, true, true
+	if errs, err := c.SaveSettings(s); err != nil || len(errs) > 0 {
+		log.Printf("demo: ai settings: %v %v", errs, err)
+	}
+	if err := c.FindAnomalies(); err != nil {
+		log.Printf("demo: anomalies: %v", err)
+		return
+	}
+	now := time.Now()
+	list, err := c.St.Anomalies(now.AddDate(0, 0, -7).Unix(), now.Unix(), 100)
+	if err != nil {
+		log.Printf("demo: anomalies: %v", err)
+		return
+	}
+	i := slices.IndexFunc(list, func(a store.Anomaly) bool {
+		return a.DeviceID == "demo-fs01" && a.Kind == store.AnomalyHours && a.Metric == "net.tx"
+	})
+	if i < 0 {
+		return
+	}
+	m := aiproto.Model{ID: aiproto.DefaultModel, Input: .10, Cached: .025, Output: .40}
+	if err := c.ExampleAI(context.Background(), list[i].ID, m, "demo", func(messages []store.AIMessage) aiproto.Result {
+		r := aiproto.Result{Text: fakehetzner.Write(messages[len(messages)-1].Content), DurationMS: 4300}
+		for _, x := range messages {
+			r.Usage.Input += fakehetzner.Tokens(x.Content)
+		}
+		r.Usage.Reasoning = 180
+		r.Usage.Output = fakehetzner.Tokens(r.Text) + r.Usage.Reasoning
+		return r
+	}); err != nil {
+		log.Printf("demo: analysis: %v", err)
+	}
 }
 
 // createWindows adds two maintenance windows on the first demo start.
