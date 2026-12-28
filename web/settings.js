@@ -712,7 +712,7 @@ async function usersPanel(box) {
 
 // Settings tabs: key (URL hash), label, icon.
 const STABS = [["general", "Allgemein", "cog"], ["update", "Aktualisierung", "download"], ["backup", "Sicherung", "archive"],
-  ["notify", "Benachrichtigungen", "bell"], ["agents", "Agents", "desktop"], ["api", "API-Zugriff", "link"], ["users", "Benutzer", "users"], ["account", "Mein Konto", "user"]];
+  ["notify", "Benachrichtigungen", "bell"], ["agents", "Agents", "desktop"], ["api", "API-Zugriff", "link"], ["ai", "KI-Auswertung", "sparkles"], ["users", "Benutzer", "users"], ["account", "Mein Konto", "user"]];
 
 PAGES["/settings"] = async (el, token) => {
   if (location.hash === "#thresholds") { history.replaceState({}, "", "/thresholds"); render(); return; } // moved to its own page
@@ -723,8 +723,9 @@ PAGES["/settings"] = async (el, token) => {
     bindAccount(el, pks);
     return;
   }
-  const [sys, set, tok, pks] = await Promise.all([GET("/api/system"), GET("/api/settings"), state.demo ? {} : GET("/api/tokens").catch(() => ({})), state.demo ? {} : GET("/api/passkeys").catch(() => ({}))]);
+  const [ai, sys, set, tok, pks] = await Promise.all([GET("/api/ai"), GET("/api/system"), GET("/api/settings"), state.demo ? {} : GET("/api/tokens").catch(() => ({})), state.demo ? {} : GET("/api/passkeys").catch(() => ({}))]);
   if (token !== pageToken) return;
+  const tabs = STABS.filter(([k]) => k !== "ai" || ai.token || ai.visible); // the AI only with its add-on
   const g = set.general || {}, n = set.notify || {}, cen = set.central || {}, hbt = set.heartbeat || {}, agc = set.agent || {}, rpt = set.report || {};
   const sess = set.sessions;
   // the offered times (in units of `unit` minutes), "Nie" and a stored value that is not among them
@@ -732,7 +733,7 @@ PAGES["/settings"] = async (el, token) => {
   const has = (k) => !!(n["has_" + k] || set["has_" + k]);
   const origin = location.origin;
   el.innerHTML = pageHead("Einstellungen", "Für diese Instanz – Geräte stellst du am jeweiligen Gerät ein.") +
-    `<nav class="pk-tabbar" aria-label="Bereiche">${STABS.map(([k, l, ic]) => `<a href="/settings${k === "general" ? "" : "#" + k}" data-stab="${k}">${icon(ic)}${l}</a>`).join("")}</nav>
+    `<nav class="pk-tabbar" aria-label="Bereiche">${tabs.map(([k, l, ic]) => `<a href="/settings${k === "general" ? "" : "#" + k}" data-stab="${k}">${icon(ic)}${l}</a>`).join("")}</nav>
     <div class="pk-stack" data-spane="general" hidden><div class="pk-grid pk-grid--l">
       <div class="pk-panel pk-stack"><div class="pk-panel__head"><h2 class="pk-panel__title">Allgemein</h2></div>
         <form class="pk-stack" data-general novalidate>${formError()}
@@ -849,13 +850,15 @@ PAGES["/settings"] = async (el, token) => {
           ${field({ name: "url", label: "Adresse", value: hbt.url, mono: true, wide: true, placeholder: "https://uptime.example.org/api/push/TOKEN", hint: "Wird mit GET aufgerufen, solange die Abfragen laufen und die Datenbank beschreibbar ist." })}
           ${field({ name: "interval", label: "Alle (Minuten)", type: "number", min: 1, max: 60, value: hbt.interval || 1, hint: "Beim anderen Dienst mindestens das Doppelte als Wartezeit einstellen." })}
         </div><div data-hb-state>${heartbeatState(hbt)}</div><div class="pk-actions pk-actions--end"><button class="pk-btn" type="submit">Speichern</button></div></form></div>
+      <div class="pk-panel pk-stack" data-aisetup></div>
     </div></div>
+    <div class="pk-stack" data-spane="ai" hidden></div>
     <div class="pk-stack" data-spane="users" hidden>${loadingPanel()}</div>
     <div class="pk-stack" data-spane="account" hidden>${accountPane(pks)}</div>`;
   // tabs: #notify, #thresholds … in the address (shareable, survives a reload)
   const stabs = qsa("[data-stab]", el);
   const showTab = (k) => {
-    if (!STABS.some(([x]) => x === k)) k = "general";
+    if (!tabs.some(([x]) => x === k)) k = "general";
     stabs.forEach((b) => {
       const on = b.dataset.stab === k;
       if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
@@ -983,6 +986,15 @@ PAGES["/settings"] = async (el, token) => {
     await PUT("/api/settings", { agent: { auto_update: v.auto_update, windows_services: lines(v.windows_services), linux_services: lines(v.linux_services) } });
     toast("Gespeichert – gilt ab dem nächsten Bericht der Agents.");
   }, "agent");
+
+  // KI
+  aiSettingsPane(qs('[data-spane="ai"]', el), ai, set);
+  const aiSetup = (st) => aiSetupPanel(qs("[data-aisetup]", el), st, async () => {
+    const now = await GET("/api/ai");
+    if (!!now.token !== tabs.some(([k]) => k === "ai") && !unsaved()) return render(); // the tab comes or goes
+    aiSetup(now); aiSettingsPane(qs('[data-spane="ai"]', el), now, await GET("/api/settings"));
+  });
+  aiSetup(ai);
 
   // Benutzer, Konto
   usersPanel(qs('[data-spane="users"]', el)).catch((e) => { qs('[data-spane="users"]', el).innerHTML = callout("red", "Die Benutzer konnten nicht geladen werden", esc(e.message)); });

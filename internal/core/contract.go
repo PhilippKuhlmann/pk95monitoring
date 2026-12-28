@@ -172,6 +172,7 @@ type Settings struct {
 	Agent    AgentSettings    `json:"agent"`
 	Updates  UpdateSettings   `json:"updates"`
 	Sessions SessionSettings  `json:"sessions"`
+	AI       AISettings       `json:"ai"`
 
 	fromCentral []model.Threshold // set by Core.Settings, never saved with the settings
 }
@@ -301,6 +302,9 @@ type Core struct {
 	growth    map[string]float64
 	fcNext    time.Time   // next forecast run (Run goroutine only)
 	fcRunning atomic.Bool // a forecast run is in progress
+	anNext    time.Time   // next search for anomalies (Run goroutine only)
+	anRunning atomic.Bool // a search for anomalies is in progress
+	ai        aiState     // the AI add-on (ai.go)
 
 	spMu    sync.Mutex            // guards status and spCache; never held together with mu
 	status  []StatusPage          // statuspage.go; replaced, never changed in place

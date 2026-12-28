@@ -40,6 +40,20 @@ services:
       - NET_RAW
 
   # ---------------------------------------------------------------------------------------------
+  # Optional: AI add-on, explains unusual values on request (docs/ki.md). The settings of the
+  # monitoring (API-Zugriff → KI-Zusatz) show these lines with the token; the key goes into .env.
+  #
+  # pk95ai:
+  #   image: ghcr.io/philippkuhlmann/pk95monitoring-ai:latest
+  #   container_name: pk95ai
+  #   restart: unless-stopped
+  #   environment:
+  #     PK95AI_SERVER: "https://pk95monitoring:8443"
+  #     PK95AI_TOKEN: "pk95ai_…"
+  #     PK95AI_FINGERPRINT: "AA:BB:…"
+  #     PK95AI_HETZNER_KEY: "${HETZNER_KEY}"
+  #
+  # ---------------------------------------------------------------------------------------------
   # Several customers on one host: one service, one volume and one port per customer.
   #
   # kunde-a:

@@ -64,7 +64,8 @@ func TestLock(t *testing.T) {
 }
 
 // TestNothingPastTheGuard: server code does not open connections on its own. The agent
-// (internal/agent, internal/docker) runs on other machines, the fakes only listen.
+// (internal/agent, internal/docker) runs on other machines, the AI add-on (internal/aiaddon) is a
+// program of its own, the fakes only listen.
 func TestNothingPastTheGuard(t *testing.T) {
 	own := regexp.MustCompile(`net\.Dial|tls\.Dial|http\.(Get|Post|Head|DefaultClient|DefaultTransport)\b|net\.DefaultResolver|net\.Lookup|http\.Client\{(Timeout: [^,}]*)?\}|\)\.DialContext|smtp\.(Dial|SendMail)`)
 	guarded := regexp.MustCompile(`netguard\.Dial|net\.Dialer\{`)
@@ -75,7 +76,7 @@ func TestNothingPastTheGuard(t *testing.T) {
 		}
 		if d.IsDir() {
 			switch d.Name() {
-			case "agent", "docker", "fake", "netguard":
+			case "agent", "aiaddon", "docker", "fake", "netguard":
 				return filepath.SkipDir
 			}
 			return nil

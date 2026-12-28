@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"pk95monitoring/internal/aiproto"
 	"pk95monitoring/internal/core"
 	"pk95monitoring/internal/store"
 )
@@ -98,7 +99,7 @@ type Server struct {
 // route is one registered pattern and how it is protected.
 type route struct {
 	pattern string
-	access  string // "public", "session", "token" (external API), "agent"
+	access  string // "public", "session", "token" (external API), "agent", "addon" (AI add-on), "screen"
 }
 
 // New builds the handler.
@@ -249,6 +250,14 @@ func (s *Server) routes() {
 	a("GET /api/report/mail", s.reportMailPreview)
 	a("POST /api/report/send", s.sendReport)
 	a("GET /api/events", s.events)
+	a("GET /api/anomalies", s.anomalies)
+	a("GET /api/ai", s.aiStatus)
+	a("GET /api/ai/analyses", s.aiLog)
+	a("GET /api/ai/analyses/{id}", s.aiEntry)
+	a("GET /api/ai/preview", s.aiPreview)
+	a("POST /api/ai/analyses", s.startAI)
+	a("POST /api/ai/token", s.newAIToken)
+	a("DELETE /api/ai/token", s.removeAIToken)
 	a("GET /api/agents", s.agents)
 	a("POST /api/agents/key", s.rotateKey)
 	a("GET /api/settings", s.getSettings)
@@ -291,6 +300,15 @@ func (s *Server) routes() {
 	pub("POST /agent/v1/register", s.register)
 	s.routeList = append(s.routeList, route{"POST /agent/v1/report", "agent"})
 	m.HandleFunc("POST /agent/v1/report", s.report)
+
+	// AI add-on (its own token): it only fetches requests an administrator started and delivers answers
+	ai := func(pattern string, h http.HandlerFunc) {
+		s.routeList = append(s.routeList, route{pattern, "addon"})
+		m.Handle(pattern, s.addon(h))
+	}
+	ai("POST "+aiproto.PathHello, s.aiHello)
+	ai("POST "+aiproto.PathNext, s.aiNext)
+	ai("POST "+aiproto.PathResult, s.aiResult)
 
 	// external API (API token, read-only)
 	x := func(pattern string, h http.HandlerFunc) {
@@ -358,7 +376,7 @@ func fail(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusNotFound, "Nicht gefunden.")
 		return
 	}
-	if errors.Is(err, core.ErrDeviceChanged) {
+	if errors.Is(err, core.ErrDeviceChanged) || core.IsAIErr(err) {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
@@ -557,6 +575,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		}
 		if err == nil {
 			resp["user"], resp["role"] = ss.User.Username, ss.User.Role
+			resp["ai"] = s.C.AIVisible() // whether the menu has "KI-Auswertung"
 			resp["session"] = map[string]any{"left": ss.Left, "max": ss.Max, "idle_minutes": s.C.Sessions().IdleMinutes}
 		}
 	}

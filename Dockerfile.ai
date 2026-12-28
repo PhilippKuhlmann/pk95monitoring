@@ -1,0 +1,32 @@
+# syntax=docker/dockerfile:1
+# AI add-on of PK95 Monitoring (cmd/pk95ai), an image of its own: the image of the monitoring
+# (Dockerfile) holds no code that could reach an AI. See docs/ki.md.
+#
+#   docker buildx build -f Dockerfile.ai --platform linux/amd64,linux/arm64 --build-arg VERSION=1.0.0 -t pk95monitoring-ai .
+
+ARG GO_VERSION=1.26
+ARG ALPINE_VERSION=3.22
+
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS build
+WORKDIR /src
+ENV CGO_ENABLED=0 GOFLAGS=-trimpath
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY . .
+ARG TARGETOS
+ARG TARGETARCH
+ARG VERSION=dev
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+	GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/pk95ai ./cmd/pk95ai
+
+FROM alpine:${ALPINE_VERSION}
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="PK95 Monitoring AI add-on" \
+	org.opencontainers.image.description="KI-Zusatz für PK95 Monitoring: lässt Auffälligkeiten über die Hetzner Inference API erklären" \
+	org.opencontainers.image.source="https://github.com/PhilippKuhlmann/pk95monitoring" \
+	org.opencontainers.image.version="${VERSION}"
+RUN apk add --no-cache ca-certificates
+COPY --from=build /out/pk95ai /usr/local/bin/pk95ai
+# It keeps nothing and listens on nothing.
+USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/pk95ai"]

@@ -28,6 +28,10 @@ body:not([data-role="admin"]) #page a:not(.pk-btn):is([href^="/settings"], [href
 [data-ev-open][aria-expanded="true"] .pk-icon { transform: rotate(180deg); }
 .mo-picklist { display: grid; gap: 4px; max-height: 320px; padding: var(--pk-space-3); border: 1px solid var(--pk-line); border-radius: var(--pk-radius); overflow-y: auto; }
 
+/* ---- unusual values and AI analyses ---- */
+.mo-ai__text { max-width: 90ch; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.mo-anomalies .pk-table__act { white-space: nowrap; }
+
 /* ---- overview and lists ---- */
 .mo-tiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); }
 .mo-tiles small, .mo-tiles span { hyphens: auto; }

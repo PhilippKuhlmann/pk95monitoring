@@ -48,6 +48,9 @@ the overview for them. Shared types: `internal/model/model.go` (read it first �
 | `internal/hyperv` | Hyper-V: PowerShell query, parser and checks of the VMs and their replication (pure Go; used by the Windows agent and the demo) |
 | `internal/agentdist` | server side of agent distribution: install scripts (embedded templates), binary catalog with SHA-256 |
 | `internal/core` | scheduler, threshold evaluation, hysteresis, alerts, notifications, agent ingestion, rollup/retention, central push, summary |
+| `internal/aiproto` | contract between the server and the AI add-on (types, prices, protocol version) |
+| `internal/aiaddon`, `cmd/pk95ai` | AI add-on: fetches requests from the server, asks the Hetzner Inference API, delivers the results. A program and image of its own (`Dockerfile.ai`); the server must not import it (`TestServerWithoutAI`) |
+| `internal/fake/fakehetzner` | simulated Hetzner Inference API (models, chat completions with token counts, failures) – used by tests and the add-on with `PK95AI_DEMO=1` |
 | `internal/backup` | backups of the server itself: archive, encryption, checked restore at the next start (see "Backup and restore") |
 | `internal/api` | HTTP: session auth, JSON API for the UI, agent endpoints, external API v1 |
 | `internal/app` | wiring, TLS (self-signed or cert.pem/key.pem), setup code |
@@ -952,6 +955,49 @@ the last value with the same rate, up to half the range into the future (`drawCh
 now with a dotted line; the tooltip interpolates the line).
 The first run is part of `core.New`, before any report or poll: otherwise a restart would resolve the forecast alerts and raise them again.
 
+## Anomalies (`core/anomaly.go`)
+
+`anomalyTick` (Run loop, a few minutes past every hour) calls `FindAnomalies`: the hourly averages of all series with an
+entry in `anomalyRules` (rates, CPU, memory, IO delay, temperatures, response times, power, processes, connections) of
+the last 2 days (first run and after a longer stop up to 7) against 6 weeks before. Plain statistics, no AI.
+
+- `sameHours`: the hour ±1 on comparable days – the same weekday (at least 3 days), else working days or weekends (4),
+  else any day (5) of the last 4 weeks; without enough days the series is not judged.
+- `deviates`: at least `min` above and `ratio` times the median, 5 times the spread (MAD, at least 5 % of the median and
+  `min`/20) and a fifth of the deviation above the highest comparable value; from 5 days on the highest day does not count
+  there, so one anomaly does not make the next one normal.
+- Hours in a row (one normal hour in between allowed) are one entry (`hours`); for rates the total of a finished day is
+  judged as well (`day`, unit B, 2.5 times and 5 GiB more). Only high values: low ones are mostly holidays.
+- Table `anomalies` (migration 15), kept as long as events. `SaveAnomalies` continues an entry that touches the new one.
+  No alert, no state, no event. 2000 series take about 3.5 s.
+
+## AI analyses (`core/ai.go`, `core/aiprompt.go`, `internal/aiaddon`)
+
+An administrator can have an anomaly explained by an AI. The server never connects to an AI: it writes the request, the
+add-on fetches it, asks and delivers the result.
+
+- Flow: `PreviewAI` writes the messages (kept 15 minutes in memory) → `StartAI(preview)` stores exactly these as `queued`
+  → `NextAIJob` hands them out once (`running`) → `FinishAI` (`done`, `failed`, or `lost` = sent, outcome unknown).
+  `aiTick` ends requests nobody fetched (5 min, no cost) or finished (8 min, `lost`); a late result still counts.
+- Table `ai_analyses` (migration 15): messages, names behind the placeholders, raw bodies, tokens, cost, user. No route
+  changes or deletes an entry; pruned with the ended alerts.
+- Budget: `cost` holds the upper estimate until the tokens are known, `StartAI` checks sum of the month + estimate against
+  `ai.monthly_limit` under `Core.ai` (mutex). The server computes the cost from the prices the add-on named in its hello.
+- Privacy: `pseudonyms` replaces the names of devices, guests, jobs and the instance (unless `ai.send_names`), always IP, MAC
+  and mail addresses; host names outside of `send_names`. Free texts (alert messages, notes) are never sent. Data go as
+  JSON in a message of their own, the instructions say that it holds no orders; the answer is only text and escaped.
+- Add-on protocol (`Authorization: Bearer pk95ai_…`, one token, only its hash is stored under `ai_addon`):
+  `POST /addon/v1/hello` (every minute: protocol, version, models with prices, problem) → `{protocol, version, problem?}`;
+  `POST /addon/v1/next` → job or 204 after 5 s; `POST /addon/v1/result`. `aiproto.Version` differs = both sides say which one
+  to update, no jobs.
+- Hetzner: `POST /v1/chat/completions` with `max_tokens` 4000 and `reasoning_effort` low. Only a 429 with a short
+  `Retry-After` is repeated, everything else could cost twice. The name of the field for cached tokens
+  (`usage.prompt_tokens_details.cached_tokens`) is the one of OpenAI; the documentation does not name it.
+- UI (`web/ai.js`): `/anomalies` (everybody; the texts of the AI, too), `/ai` and the settings tab `#ai` only for administrators and only
+  after an add-on was connected or while there are analyses (`ai` in `GET /api/session`, `AIStatus.visible`).
+- Demo: the back-filled history has an unusual night (`nightCopy`) with one finished analysis; a real add-on with
+  `PK95AI_DEMO=1` can be connected to `PK95MON_DEMO=1`.
+
 ## Status pages (`core/statuspage.go`)
 
 Public, read-only pages for the customer, each behind its own secret link. Configuration `[]StatusPage` (≤ 10) in
@@ -1391,6 +1437,12 @@ Authenticated:
   time) also `{page, pages, total, keep_days}`, `keep_days` being the retention
 - `GET /api/agents[?device=<id>&node=<node>]` → `{enroll_key, server_url, fingerprint, version, auto_update, linux_cmd, windows_cmd, binaries:[{os, arch, file, size, sha256, available}], agents:[DeviceRow], rollout:[{os, stopped, text}]}` (`linux_cmd`/`windows_cmd` empty when the binary is missing; see Agent → one-liners; with `device` the commands include `--device <id> [--node <node>]`, 404 for an unknown device, 400 for an agent; `agents` = all agent devices incl. attached ones)
 - `POST /api/agents/key` → `{enroll_key}` (rotate)
+- `GET /api/anomalies?days=` (1–180, default 7) → `{last, series, total, anomalies:[{id, device_id, device, check_key, check_name, metric, label, instance, unit, kind, started, ended, value, usual, high, gone?, analysis?:{id, state, text?, error?, …}}], capped?, ai}`
+  (`ai`: an analysis can be started now).
+- `GET /api/ai` → `AIStatus` `{visible, token?, seen?, connected, version, provider, region, models, ready, problem?, limit, month, total}`;
+  `GET /api/ai/preview?anomaly=` → the request as it would be sent, nothing is sent; `POST /api/ai/analyses {preview}` sends it (409 with the
+  reason: limit, add-on away, preview too old); `GET /api/ai/analyses?before=` → `{analyses, more}` (50 per page, without the texts of the request),
+  `GET /api/ai/analyses/{id}` with all texts; `POST /api/ai/token` → `{token, https, fingerprint?}` (once, replaces the old one), `DELETE /api/ai/token`.
 - `GET /api/settings` → `{general:{instance, public_url, retention_raw_days, retention_5m_days, retention_1h_days, retention_event_days, retention_alert_days, renotify_hours, notify_delay_min}, notify: notify.Settings (redacted), thresholds:[Threshold], threshold_profiles:[{id, name, thresholds:[Threshold]}], defaults:[Threshold], central:{enabled, url, has_token, interval}, agent:{auto_update, windows_services:[string], linux_services:[string], event_rules:[EventRule], event_ignore:[EventIgnore]}, updates:{windows, linux, proxmox}, sessions:{idle_minutes, max_hours}}` (`sessions`: 0 = never, else 5–1440 minutes and 1–720 hours, the idle time shorter than the maximum; `updates`, default all true: whose OS update checks are monitored – `UpdateSettings.watches`; a source that is off has its `updates` / `pve:updates:<node>` checks dropped on ingest, saving drops the current ones and ends their alerts without notification, and `AgentReply.skip_updates` stops the search on the agent; firmware checks are not affected; service lists: names or patterns, ≤ 200 entries of ≤ 256 characters, never `null`; `event_rules` holds only changed built-in and own central rules – the UI edits them through `/api/eventlog`)
 - `PUT /api/settings` (same shape; missing sections unchanged) → same as GET. `threshold_profiles` replaces the whole
   list: a profile without `id` gets one, names are required, unique (case-insensitive) and ≤ 60 characters (errors

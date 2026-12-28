@@ -41,6 +41,8 @@ Dazu kommen:
 - **Netzwerkkarte**, die zeigt, welches Gerät und welche VM hinter welchem Gerät hängt
 - **Statusseiten** für Kunden hinter einem geheimen Link, je Seite für die letzte Stunde, 24 Stunden oder 30 Tage
 - **Prognosen und Fristen:** wann ein Speicher voll ist, wann Zertifikate, Domains und Lizenzen ablaufen
+- **Auffälligkeiten:** ungewöhnlich hohe Werte im Vergleich zu den Wochen davor, ohne Einrichtung – auf Wunsch von einer
+  KI erklärt, mit einem [eigenen Zusatz-Container](docs/ki.md), Vorschau, Kostenlimit und vollständigem Protokoll
 - **Netzwerk-Scan**, der noch nicht überwachte Geräte findet und einen passenden Vorschlag macht
 - **Verlauf** bis zu einem Jahr und Verfügbarkeitsberichte, auf Wunsch jeden Monat per E-Mail
 - **Benutzer** mit drei Rollen, Anmeldung mit Passkey oder Zwei-Faktor-Code
@@ -168,6 +170,7 @@ unter [Releases](https://github.com/PhilippKuhlmann/pk95monitoring/releases).
 | [Geräte anbinden](docs/devices.md) | Proxmox, Backup-Server, Veeam, SNMP, USV, Redfish, Firewalls, UniFi, Microsoft 365 |
 | [Agent für Linux und Windows](docs/agents.md) | Installation, Befehle, Virenschutz, Active Directory, Hyper-V, SQL Server, Docker |
 | [Überwachen und benachrichtigen](docs/monitoring.md) | Checks auswählen, Schwellwerte, Benachrichtigungen, Abhängigkeiten, Wartungsfenster, Dashboards, Statusseiten, Systemprotokolle, Berichte, Netzwerk-Scan |
+| [KI-Auswertung](docs/ki.md) | Optionaler Zusatz-Container, was gesendet wird, Kosten, Protokoll |
 | [Externe API und Zentrale](docs/api.md) | Nur lesende API und Push an eine zentrale Instanz |
 | [Alle Funktionen](docs/features.md) | Die vollständige Liste |
 | [Entwicklung](docs/development.md) | Bauen, testen, Releases; Architektur in [DESIGN.md](DESIGN.md) (englisch) |
