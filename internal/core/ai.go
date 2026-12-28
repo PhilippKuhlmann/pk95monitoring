@@ -48,6 +48,7 @@ const (
 type AISettings struct {
 	Enabled      bool    `json:"enabled"`
 	Model        string  `json:"model"`
+	ReviewModel  string  `json:"review_model"`  // for the review of everything (aireview.go)
 	MonthlyLimit float64 `json:"monthly_limit"` // EUR
 	// What a request may hold besides the measured values. Without SendNames the names of devices,
 	// guests and jobs are replaced by placeholders; addresses are always replaced.
@@ -191,6 +192,17 @@ type AIStatus struct {
 	Limit     float64         `json:"limit"`             // EUR per month
 	Month     store.AISum     `json:"month"`             // this month so far
 	Total     store.AISum     `json:"total"`             // everything in the log
+	// Review is the latest finished review, ReviewRun a later one that is not finished or failed.
+	Review    *AIReview `json:"review,omitempty"`
+	ReviewRun *AIBrief  `json:"review_run,omitempty"`
+}
+
+// AIReview is a finished review with its facts.
+type AIReview struct {
+	AIBrief
+	From int64            `json:"from"`
+	To   int64            `json:"to"`
+	Refs map[string]AIRef `json:"refs"` // with the real names
 }
 
 // AIVisible reports whether the menu has the page "KI-Auswertung".
@@ -221,8 +233,33 @@ func (c *Core) AIStatus() (AIStatus, error) {
 	if st.Month, err = c.St.AISum(c.monthStart()); err != nil {
 		return st, err
 	}
-	st.Total, err = c.St.AISum(0)
+	if st.Total, err = c.St.AISum(0); err != nil {
+		return st, err
+	}
+	list, err := c.St.AIReviews(20)
+	for i, a := range list { // newest first
+		if a.State == store.AIDone {
+			f := reviewRefs(a)
+			st.Review = &AIReview{AIBrief: aiBrief(a), From: f.From, To: f.To, Refs: f.Refs}
+			break
+		}
+		if i == 0 {
+			b := aiBrief(a)
+			st.ReviewRun = &b
+		}
+	}
 	return st, err
+}
+
+// reviewRefs are the facts of a review with the real names.
+func reviewRefs(a store.AIAnalysis) reviewFacts {
+	var f reviewFacts
+	_ = json.Unmarshal(a.Facts, &f) // no review: empty
+	for k, r := range f.Refs {
+		r.Text = restoreNames(r.Text, a.Names)
+		f.Refs[k] = r
+	}
+	return f
 }
 
 func (c *Core) aiConnected(a aiAddon) bool {
@@ -236,12 +273,12 @@ func (c *Core) monthStart() int64 {
 
 // aiReady returns why no analysis can be started, nil when one can.
 func (c *Core) aiReady() error {
-	_, err := c.aiModel()
+	_, err := c.aiModel(false)
 	return err
 }
 
 // aiModel returns the chosen model when everything is ready.
-func (c *Core) aiModel() (aiproto.Model, error) {
+func (c *Core) aiModel(review bool) (aiproto.Model, error) {
 	set := c.Settings().AI
 	c.ai.Lock()
 	a := c.ai.addon
@@ -261,18 +298,24 @@ func (c *Core) aiModel() (aiproto.Model, error) {
 	case !set.Enabled:
 		return none, aiErr("Die KI-Auswertung ist ausgeschaltet.")
 	}
+	id := set.Model
+	if review {
+		id = set.ReviewModel
+	}
 	for _, m := range a.Hello.Models {
-		if m.ID == set.Model {
+		if m.ID == id {
 			return m, nil
 		}
 	}
-	return none, aiErr("Das gewählte Modell „%s“ bietet der KI-Zusatz nicht an. Bitte ein anderes wählen.", set.Model)
+	return none, aiErr("Das gewählte Modell „%s“ bietet der KI-Zusatz nicht an. Bitte ein anderes wählen.", id)
 }
 
 // AIPreview is a request that was not sent yet: exactly this text goes out when it is started.
 type AIPreview struct {
 	ID           string            `json:"id"`
-	Anomaly      AnomalyView       `json:"anomaly"`
+	Title        string            `json:"title"`
+	Review       bool              `json:"review"`
+	Left         []string          `json:"left,omitempty"` // review: what the settings keep out
 	Model        aiproto.Model     `json:"model"`
 	Provider     string            `json:"provider"`
 	Region       string            `json:"region"`
@@ -286,6 +329,8 @@ type AIPreview struct {
 
 	created time.Time
 	names   map[string]string
+	anomaly int64 // 0 = review
+	facts   json.RawMessage
 }
 
 // Placeholder stands for a name in the texts of a request.
@@ -302,23 +347,54 @@ func placeholders(names map[string]string) []Placeholder {
 	return out
 }
 
-// PreviewAI writes the request about an anomaly without sending anything.
-func (c *Core) PreviewAI(ctx context.Context, anomalyID int64) (AIPreview, error) {
-	model, err := c.aiModel()
-	if err != nil {
-		return AIPreview{}, err
+// draftAI writes a request: about an anomaly, or with ID 0 the review of everything.
+func (c *Core) draftAI(ctx context.Context, anomalyID int64, set AISettings) (AIPreview, error) {
+	p := AIPreview{anomaly: anomalyID, Review: anomalyID == 0, MaxTokens: aiMaxTokens}
+	var facts any
+	if p.Review {
+		messages, names, f, err := c.aiReview(ctx, set)
+		if err != nil {
+			return p, err
+		}
+		p.Title, p.Messages, p.names, p.MaxTokens, facts = reviewTitle, messages, names, reviewMaxTokens, f
+		if !set.SendAlerts {
+			p.Left = append(p.Left, "Alarme")
+		}
+		if !set.SendBackups {
+			p.Left = append(p.Left, "Sicherungen")
+		}
+	} else {
+		a, err := c.St.Anomaly(anomalyID)
+		if err != nil {
+			return p, err
+		}
+		if p.Messages, p.names, err = c.aiRequest(ctx, a, set); err != nil {
+			return p, err
+		}
+		v := c.anomalyView(a)
+		p.Title, facts = v.DeviceName+" – "+v.CheckName+": "+v.Label, v
 	}
-	a, err := c.St.Anomaly(anomalyID)
+	var err error
+	p.facts, err = json.Marshal(facts)
+	p.Placeholders = placeholders(p.names)
+	return p, err
+}
+
+const reviewTitle = "Gesamtanalyse der letzten 30 Tage"
+
+// PreviewAI writes the request about an anomaly (0 = the review) without sending anything.
+func (c *Core) PreviewAI(ctx context.Context, anomalyID int64) (AIPreview, error) {
+	model, err := c.aiModel(anomalyID == 0)
 	if err != nil {
 		return AIPreview{}, err
 	}
 	set := c.Settings().AI
-	messages, names, err := c.aiRequest(ctx, a, set)
+	p, err := c.draftAI(ctx, anomalyID, set)
 	if err != nil {
 		return AIPreview{}, err
 	}
 	size := 0
-	for _, m := range messages {
+	for _, m := range p.Messages {
 		size += len(m.Content) + 20
 	}
 	spent, err := c.St.AISum(c.monthStart())
@@ -329,8 +405,7 @@ func (c *Core) PreviewAI(ctx context.Context, anomalyID int64) (AIPreview, error
 	if _, err := rand.Read(b); err != nil {
 		return AIPreview{}, err
 	}
-	p := AIPreview{ID: hex.EncodeToString(b), Anomaly: c.anomalyView(a), Model: model, Messages: messages, Placeholders: placeholders(names),
-		InputTokens: aiproto.Estimate(size), MaxTokens: aiMaxTokens, Spent: spent.Cost, Limit: set.MonthlyLimit, created: c.Now(), names: names}
+	p.ID, p.Model, p.InputTokens, p.Spent, p.Limit, p.created = hex.EncodeToString(b), model, aiproto.Estimate(size), spent.Cost, set.MonthlyLimit, c.Now()
 	p.Estimate = model.Cost(aiproto.Usage{Input: p.InputTokens, Output: p.MaxTokens})
 	c.ai.Lock()
 	defer c.ai.Unlock()
@@ -346,15 +421,16 @@ func (c *Core) PreviewAI(ctx context.Context, anomalyID int64) (AIPreview, error
 
 // StartAI hands the previewed request to the add-on.
 func (c *Core) StartAI(previewID, user string) (AIBrief, error) {
-	model, err := c.aiModel()
-	if err != nil {
+	if err := c.aiReady(); err != nil {
 		return AIBrief{}, err
 	}
+	normal, _ := c.aiModel(false)
+	review, _ := c.aiModel(true)
 	limit := c.Settings().AI.MonthlyLimit
 	c.ai.Lock()
 	defer c.ai.Unlock() // held until the request is stored: two at once must not both fit into the limit
 	p := c.ai.previews[previewID]
-	if p == nil || c.Now().Sub(p.created) > aiPreviewAge || p.Model != model {
+	if p == nil || c.Now().Sub(p.created) > aiPreviewAge || p.Model != map[bool]aiproto.Model{false: normal, true: review}[p.Review] {
 		return AIBrief{}, aiErr("Die Vorschau ist nicht mehr aktuell. Bitte noch einmal öffnen.")
 	}
 	sum, err := c.St.AISum(c.monthStart())
@@ -364,13 +440,8 @@ func (c *Core) StartAI(previewID, user string) (AIBrief, error) {
 	if sum.Cost+p.Estimate > limit {
 		return AIBrief{}, aiErr("Das Monatslimit von %s reicht nicht: verbraucht sind %s, diese Auswertung kostet höchstens %s.", fmtEUR(limit), fmtEUR(sum.Cost), fmtEUR(p.Estimate))
 	}
-	v := p.Anomaly
-	facts, err := json.Marshal(v)
-	if err != nil {
-		return AIBrief{}, err
-	}
-	a := store.AIAnalysis{AnomalyID: v.ID, Title: aiTitle(v), Facts: facts, Created: c.Now().Unix(), CreatedBy: user,
-		State: store.AIQueued, Model: model.ID, Messages: p.Messages, Names: p.names, MaxTokens: p.MaxTokens, Estimate: p.Estimate, Cost: p.Estimate, CostEstimated: true}
+	a := store.AIAnalysis{AnomalyID: p.anomaly, Title: p.Title, Facts: p.facts, Created: c.Now().Unix(), CreatedBy: user,
+		State: store.AIQueued, Model: p.Model.ID, Messages: p.Messages, Names: p.names, MaxTokens: p.MaxTokens, Estimate: p.Estimate, Cost: p.Estimate, CostEstimated: true}
 	if a.ID, err = c.St.AddAIAnalysis(a); err != nil {
 		return AIBrief{}, err
 	}
@@ -503,30 +574,19 @@ func (c *Core) aiTick() {
 	}
 }
 
-// ExampleAI stores a finished analysis of an anomaly as if the add-on had delivered it (demo).
+// ExampleAI stores a finished analysis (anomaly 0 = the review) as if the add-on had delivered it (demo).
 func (c *Core) ExampleAI(ctx context.Context, anomalyID int64, m aiproto.Model, user string, answer func(messages []store.AIMessage) aiproto.Result) error {
-	a, err := c.St.Anomaly(anomalyID)
+	p, err := c.draftAI(ctx, anomalyID, c.Settings().AI)
 	if err != nil {
 		return err
 	}
-	messages, names, err := c.aiRequest(ctx, a, c.Settings().AI)
-	if err != nil {
-		return err
-	}
-	v := c.anomalyView(a)
-	facts, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	r, now := answer(messages), c.Now().Unix()
+	r, now := answer(p.Messages), c.Now().Unix()
 	u := r.Usage
-	_, err = c.St.AddAIAnalysis(store.AIAnalysis{AnomalyID: a.ID, Title: aiTitle(v), Facts: facts, Created: now - 600, Started: now - 598, Finished: now - 598 + r.DurationMS/1000, CreatedBy: user,
-		State: store.AIDone, Model: m.ID, Messages: messages, Names: names, MaxTokens: aiMaxTokens, Estimate: m.Cost(aiproto.Usage{Input: u.Input * 3 / 2, Output: aiMaxTokens}), Cost: m.Cost(u),
+	_, err = c.St.AddAIAnalysis(store.AIAnalysis{AnomalyID: anomalyID, Title: p.Title, Facts: p.facts, Created: now - 600, Started: now - 598, Finished: now - 598 + r.DurationMS/1000, CreatedBy: user,
+		State: store.AIDone, Model: m.ID, Messages: p.Messages, Names: p.names, MaxTokens: p.MaxTokens, Estimate: m.Cost(aiproto.Usage{Input: u.Input * 3 / 2, Output: p.MaxTokens}), Cost: m.Cost(u),
 		Input: u.Input, Cached: u.Cached, Output: u.Output, Reasoning: u.Reasoning, DurationMS: r.DurationMS, Answer: r.Text, Request: r.Request, Response: r.Response})
 	return err
 }
-
-func aiTitle(v AnomalyView) string { return v.DeviceName + " – " + v.CheckName + ": " + v.Label }
 
 // AIBrief is an analysis as everybody sees it next to the anomaly.
 type AIBrief struct {
@@ -547,8 +607,9 @@ func aiBrief(a store.AIAnalysis) AIBrief {
 // AIEntry is a line of the log; the texts of the request only with one entry (AIEntry).
 type AIEntry struct {
 	store.AIAnalysis
-	Text         string        `json:"text"` // answer with the real names
-	Placeholders []Placeholder `json:"placeholders,omitempty"`
+	Text         string           `json:"text"` // answer with the real names
+	Placeholders []Placeholder    `json:"placeholders,omitempty"`
+	Refs         map[string]AIRef `json:"refs,omitempty"` // review: its facts with the real names
 }
 
 // AILog lists the requests newest first.
@@ -560,7 +621,7 @@ func (c *Core) AILog(before int64, limit int) ([]AIEntry, error) {
 	out := make([]AIEntry, len(list))
 	for i, a := range list {
 		out[i] = AIEntry{AIAnalysis: a, Text: restoreNames(a.Answer, a.Names)}
-		out[i].Request, out[i].Response, out[i].Messages = "", "", nil
+		out[i].Request, out[i].Response, out[i].Messages, out[i].Facts = "", "", nil, nil
 	}
 	return out, nil
 }
@@ -571,7 +632,7 @@ func (c *Core) AIEntry(id int64) (AIEntry, error) {
 	if err != nil {
 		return AIEntry{}, err
 	}
-	return AIEntry{AIAnalysis: a, Text: restoreNames(a.Answer, a.Names), Placeholders: placeholders(a.Names)}, nil
+	return AIEntry{AIAnalysis: a, Text: restoreNames(a.Answer, a.Names), Placeholders: placeholders(a.Names), Refs: reviewRefs(a).Refs}, nil
 }
 
 // validateAI checks the settings of the AI analyses.
@@ -582,6 +643,12 @@ func (c *Core) validateAI(s *AISettings, errs map[string]string) {
 	}
 	if len(s.Model) > 100 {
 		errs["ai.model"] = "Ungültiges Modell."
+	}
+	if s.ReviewModel = strings.TrimSpace(s.ReviewModel); s.ReviewModel == "" {
+		s.ReviewModel = aiproto.DefaultReviewModel
+	}
+	if len(s.ReviewModel) > 100 {
+		errs["ai.review_model"] = "Ungültiges Modell."
 	}
 	if !(s.MonthlyLimit > 0 && s.MonthlyLimit <= aiMaxLimit) {
 		errs["ai.monthly_limit"] = fmt.Sprintf("Betrag über 0 bis %d Euro angeben.", aiMaxLimit)

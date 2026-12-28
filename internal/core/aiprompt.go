@@ -321,7 +321,21 @@ func (c *Core) newPseudonyms(real bool) *pseudonyms {
 			for _, cs := range rt.st.Checks {
 				if model.GuestCheck(cs.Key) {
 					add("GAST", guestName(cs.Name))
+				} else if node, ok := strings.CutPrefix(cs.Key, "pve:node:"); ok {
+					add("GERAET", node)
 				}
+			}
+		}
+	}
+	for _, rt := range c.rt { // after the devices and guests: a job is often called like its VM
+		for _, cs := range rt.st.Checks {
+			if o, own := ownNameOf(cs.Key); own {
+				if n := o.name(cs.Name); n != "" {
+					add(o.kind, n)
+				}
+			}
+			for _, j := range cs.Jobs {
+				add("AUFTRAG", j.Name)
 			}
 		}
 	}
@@ -403,7 +417,51 @@ func (p *pseudonyms) check(key, name string) string {
 		}
 		return kind + " " + p.placeholder("GAST", g)
 	}
+	if o, own := ownNameOf(key); own && !p.real {
+		if n := o.name(name); n != "" {
+			return o.word + " " + p.placeholder(o.kind, n)
+		}
+		return o.word
+	}
 	return p.text(name)
+}
+
+// ownName is a kind of check whose name somebody chose: it may name a customer, a person or a site.
+type ownName struct {
+	prefix string // of the check key
+	word   string // what it is, sent instead of the name
+	kind   string // of its placeholder
+	drop   string // start of the name of the check that is no part of the chosen name
+}
+
+var ownNames = []ownName{
+	{"veeam:job:", "Sicherungsauftrag", "AUFTRAG", ""}, {"pbs:task:", "Sicherungsauftrag", "AUFTRAG", ""}, {"mssql:job:", "SQL-Auftrag", "AUFTRAG", ""},
+	{"mssql:db:", "Datenbank", "DB", ""}, {"pbs:group:", "Sicherungsgruppe", "GRUPPE", ""},
+	{"pve:storage:", "Speicher", "SPEICHER", "Speicher "}, {"veeam:repo:", "Sicherungsspeicher", "SPEICHER", "Repository "},
+	{"pbs:ds:", "Sicherungsspeicher", "SPEICHER", "Datastore "}, {"pbs:verify:", "Verifizierung", "SPEICHER", "Verifizierung "},
+	{"opn:gw:", "Gateway", "VPN", "Gateway "}, {"opn:ipsec:", "VPN", "VPN", "IPsec "}, {"opn:wg:", "VPN", "VPN", "WireGuard "},
+	{"snmp:vpn:", "VPN", "VPN", "VPN "}, {"snmp:wg:", "VPN", "VPN", "WireGuard "}, {"snmp:ovpn:", "VPN", "VPN", "OpenVPN "},
+	{"unifi:cam:", "Kamera", "KAMERA", ""}, {"unifi:wan:", "Internet", "STANDORT", "Internet "}, {"m365:app:", "App-Registrierung", "APP", ""},
+	{"ad:repl:", "Replikation von", "GERAET", "Replikation von "}, {"smart:", "Platte", "PLATTE", "Platte "},
+	{"net:", "Netzwerk-Check", "CHECK", ""}, {"snmp:custom:", "Eigener Wert", "WERT", ""},
+}
+
+func ownNameOf(key string) (ownName, bool) {
+	for _, o := range ownNames {
+		if strings.HasPrefix(key, o.prefix) {
+			return o, true
+		}
+	}
+	return ownName{}, false
+}
+
+// name is the chosen part of the name of a check, "" without one ("Internet" of a single site).
+func (o ownName) name(check string) string {
+	n := cleanName(check)
+	if n == strings.TrimSpace(o.drop) {
+		return ""
+	}
+	return strings.TrimPrefix(n, o.drop)
 }
 
 // ordinaryPart are names of interfaces and drives that say nothing about the customer.

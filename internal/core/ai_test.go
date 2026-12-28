@@ -341,7 +341,7 @@ func TestAIPrivacy(t *testing.T) {
 			t.Errorf("%q goes out:\n%s", secret, s)
 		}
 	}
-	for _, want := range []string{"GERAET_1", "GAST_1", "IP_1", "Alarme im Zeitraum", "Sicherungen im Zeitraum", "Ethernet0", "Gleichzeitig auffällig"} {
+	for _, want := range []string{"GERAET_1", "GAST_1", "Netzwerk-Check CHECK_1", "AUFTRAG_1", "Alarme im Zeitraum", "Sicherungen im Zeitraum", "Ethernet0", "Gleichzeitig auffällig"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("%q is missing:\n%s", want, s)
 		}

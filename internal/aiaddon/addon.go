@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -200,6 +201,25 @@ func (a *Addon) state(format string, args ...any) {
 	}
 }
 
+// unreachable describes why the monitoring did not answer, with a hint for the usual mistakes.
+func unreachable(server string, err error) string {
+	msg := fmt.Sprintf("monitoring not reachable: %v", err)
+	u, perr := url.Parse(server)
+	if perr != nil {
+		return msg
+	}
+	var op *net.OpError
+	var dns *net.DNSError
+	a, aerr := netip.ParseAddr(u.Hostname())
+	switch {
+	case errors.As(err, &dns):
+		return msg + " - PK95AI_SERVER: the name is not known here (the name of a service only works in the same Docker network); use the address the browser opens the monitoring with"
+	case errors.As(err, &op) && op.Op == "dial" && (u.Hostname() == "localhost" || aerr == nil && a.IsLoopback()):
+		return msg + " - PK95AI_SERVER: inside a container " + u.Hostname() + " is the container itself; use the address the browser opens the monitoring with"
+	}
+	return msg
+}
+
 // Run works until ctx is done.
 func (a *Addon) Run(ctx context.Context) {
 	var helloAt time.Time
@@ -208,7 +228,7 @@ func (a *Addon) Run(ctx context.Context) {
 		if time.Since(helloAt) >= a.tm.hello || !fit {
 			var err error
 			if fit, err = a.hello(ctx); err != nil {
-				a.state("monitoring not reachable: %v", err)
+				a.state("%s", unreachable(a.cfg.Server, err))
 			}
 			helloAt = time.Now()
 			if !fit {
@@ -219,7 +239,7 @@ func (a *Addon) Run(ctx context.Context) {
 		var j aiproto.Job
 		ok, err := a.call(ctx, aiproto.PathNext, struct{}{}, &j) // answers after a few seconds without a job
 		if err != nil {
-			a.state("monitoring not reachable: %v", err)
+			a.state("%s", unreachable(a.cfg.Server, err))
 			fit = false
 			pause(ctx, a.tm.retry)
 			continue

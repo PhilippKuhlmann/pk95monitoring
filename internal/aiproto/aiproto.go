@@ -19,8 +19,12 @@ const (
 // TokenPrefix starts every token of an add-on.
 const TokenPrefix = "pk95ai_"
 
-// DefaultModel is suggested in the settings.
-const DefaultModel = "zai-org/GLM-5.3-Flash"
+// Models suggested in the settings: DefaultModel to explain an anomaly, DefaultReviewModel for the
+// review, which has to weigh many facts against each other.
+const (
+	DefaultModel       = "zai-org/GLM-5.3-Flash"
+	DefaultReviewModel = "zai-org/GLM-5.3"
+)
 
 // Model is a model the add-on can ask, with its price in EUR per million tokens without VAT.
 type Model struct {

@@ -98,6 +98,39 @@ PAGES["/anomalies"] = async (el, token) => {
   every(60000, token, load);
 };
 
+// ---------- review of everything ----------
+const REVIEW_HEADS = { "Das läuft gut": "green", "Darum solltest du dich kümmern": "red", "Im Auge behalten": "yellow", "Das lässt sich nicht beurteilen": "" };
+// reviewText shows a review: a card per part, and behind each point the facts it names as links. A
+// point of the first three parts without a known fact says so.
+function reviewText(text, refs = {}) {
+  const parts = [];
+  for (const raw of String(text || "").split("\n")) {
+    const l = raw.trim(), head = l.replace(/^[#*\s]+|[:*\s]+$/g, "");
+    if (!l) continue;
+    if (Object.hasOwn(REVIEW_HEADS, head)) { parts.push([head, []]); continue; }
+    if (!parts.length) parts.push(["", []]);
+    const list = parts[parts.length - 1][1];
+    if (/^[-•*]\s+/.test(l) || !list.length) list.push(l.replace(/^[-•*]\s+/, "")); else list[list.length - 1] += " " + l; // a line that goes on
+  }
+  const point = (t, head) => {
+    const ids = [];
+    const body = t.replace(/\s*\[([F\d,;\s]+)\]/g, (m, x) => { ids.push(...x.split(/[,;\s]+/).filter(Boolean)); return ""; });
+    const known = [...new Set(ids)].filter((x) => Object.hasOwn(refs, x)), need = head && head !== "Das lässt sich nicht beurteilen";
+    const chip = (x) => { const r = refs[x], own = /^\/(?![\/\\])/.test(r.link || ""); return own ? `<a class="pk-badge mo-ref" href="${esc(r.link)}" data-go data-ai-link data-pk-tip="${esc(r.text)}">${esc(x)}</a>` : `<span class="pk-badge" data-pk-tip="${esc(r.text)}">${esc(x)}</span>`; };
+    return `<li>${esc(body)} ${known.map(chip).join(" ")}${need && !known.length ? `<span class="pk-badge pk-badge--yellow" data-pk-tip="Die KI nennt keinen Fakt, der das belegt.">ohne Beleg</span>` : ""}</li>`;
+  };
+  return parts.map(([head, list]) => `<div class="mo-review__part">${head ? `<h3>${pill(head, REVIEW_HEADS[head])}</h3>` : ""}<ul>${list.map((t) => point(t, head)).join("")}</ul></div>`).join("");
+}
+// reviewPanel is the latest review on the page "KI-Auswertung" with the button for a new one.
+function reviewPanel(st) {
+  const r = st.review, run = st.review_run, busyAI = run && AI_OPEN[run.state];
+  const btn = busyAI ? pill(busyAI, "blue", true) : st.ready ? `<button class="pk-btn" type="button" data-ai-review>${icon("sparkles")} ${r ? "Neue Gesamtanalyse" : "Gesamtanalyse starten"}</button>` : "";
+  return `<div class="pk-panel pk-stack"><div class="pk-panel__head"><h2 class="pk-panel__title">Gesamtanalyse</h2>${btn ? `<div class="pk-actions">${btn}</div>` : ""}</div>
+    ${run && !busyAI ? callout("yellow", "Die letzte Gesamtanalyse hat nicht geklappt", esc(run.error || "")) : ""}
+    ${r ? `<p class="pk-muted">Vom ${esc(fmtTime(r.finished || r.created, true))}, über die Zeit seit ${esc(fmtTime(r.from, true))}. Die Nummern führen zu den Fakten dahinter.</p><div class="mo-review">${reviewText(r.text, r.refs)}</div>${r.error ? callout("yellow", "", esc(r.error)) : ""}${aiNote}`
+      : `<p class="pk-muted">Eine zweite Meinung zur ganzen Umgebung: Was läuft gut, worum solltest du dich kümmern, was solltest du im Auge behalten? Das Monitoring stellt dafür die Fakten der letzten 30 Tage zusammen: Ausfälle, offene Probleme, Sicherungen, Auslastung, Updates und Fristen.</p>`}</div>`;
+}
+
 // ---------- asking the AI ----------
 // sentHTML shows a request: the data, the instructions and what the placeholders stand for.
 const sentHTML = (messages, names, open = true) => {
@@ -107,12 +140,13 @@ const sentHTML = (messages, names, open = true) => {
     (names.length ? more(`${plural(names.length, "Platzhalter", "Platzhalter")} – die echten Namen bleiben hier`, factsHTML(names.map((n) => [n.key, esc(n.name)]))) : "");
 };
 
-// askAI shows the request about an anomaly first and sends it when the person says so.
+// askAI shows the request about an anomaly (null = the review) first and sends it when the person says so.
 async function askAI(a, after) {
-  const p = await GET(`/api/ai/preview?anomaly=${enc(a.id)}`);
+  const p = await GET(`/api/ai/preview?${a ? `anomaly=${enc(a.id)}` : "review=1"}`);
   const real = !p.placeholders.some((x) => /^(GERAET|GAST)_/.test(x.key));
-  const d = openDialog(`<form method="dialog" novalidate>${dialogHTML({ title: "Von der KI erklären lassen",
-    body: `<p>${esc(a.device)}: <b>${esc(a.label)}</b>, ${esc(dayLabel(a.started))} ${esc(anomalySpan(a))}</p>${formError()}
+  const d = openDialog(`<form method="dialog" novalidate>${dialogHTML({ title: a ? "Von der KI erklären lassen" : "Gesamtanalyse",
+    body: `${a ? `<p>${esc(a.device)}: <b>${esc(a.label)}</b>, ${esc(dayLabel(a.started))} ${esc(anomalySpan(a))}</p>` : ""}${formError()}
+      ${(p.left || []).length ? callout("yellow", "Ein Teil fehlt", `${esc(p.left.join(" und "))} dürfen laut Einstellungen nicht gesendet werden. Die Analyse kann dazu nichts sagen. <a href="/settings#ai" data-go data-ai-link>Einstellungen</a>`) : ""}
       ${factsHTML([["Geht an", `${esc(p.provider)}${p.region ? `, ${esc(p.region)}` : ""}`], ["Modell", esc(p.model.name)],
         ["Kosten", `höchstens ${esc(fmtCost(p.estimate))} <span class="pk-muted">(bis ${esc(fmtTokens(p.input_tokens))} Token hin, bis ${esc(fmtTokens(p.max_tokens))} zurück, ohne MwSt.)</span>`],
         ["Diesen Monat", `${esc(fmtCost(p.spent))} von ${esc(fmtCost(p.limit))} verbraucht`]])}
@@ -120,12 +154,16 @@ async function askAI(a, after) {
       ${sentHTML(p.messages, p.placeholders)}`,
     foot: `<button class="pk-btn pk-btn--plain" type="button" data-pk-close>Abbrechen</button><button class="pk-btn" type="submit">${icon("sparkles")} Senden</button>` })}</form>`, "pk-dialog--wide");
   const form = qs("form", d);
+  closeOnLink(d);
   form.onsubmit = async (e) => {
     e.preventDefault();
     try { await busy(qs('button[type="submit"]', form), () => POST("/api/ai/analyses", { preview: p.id })); d.close(); await after(); }
     catch (err) { showErrors(form, err); }
   };
 }
+
+// closeOnLink: a link to a page of the app closes the dialog it is in.
+const closeOnLink = (d) => qsa("[data-ai-link]", d).forEach((l) => l.addEventListener("click", () => d.close()));
 
 // ---------- log ----------
 const AI_STATES = { queued: ["Wartet", "blue"], running: ["Läuft", "blue"], done: ["Fertig", "green"], failed: ["Fehler", "red"], lost: ["Ohne Ergebnis", "yellow"] };
@@ -136,17 +174,18 @@ const aiCost = (x) => (x.cost_estimated ? "bis " : "") + fmtCost(x.cost);
 function aiStateNote(st, here) {
   const set = here ? "" : `<a class="pk-btn pk-btn--plain pk-btn--small" href="/settings#ai" data-go>Einstellungen</a>`;
   if (state.demo) return callout("", "Beispiel", "In dieser Demo ist kein KI-Zusatz verbunden. So sieht das Protokoll aus, wenn einer läuft.");
-  if (st.ready) return callout("green", "Bereit", `Verbunden mit dem KI-Zusatz ${esc(st.version || "")}. Gesendet wird nur, wenn ein Administrator bei einer <a href="/anomalies" data-go>Auffälligkeit</a> auf „Erklären“ klickt.`, set);
+  if (st.ready) return callout("green", "Bereit", `Verbunden mit dem KI-Zusatz ${esc(st.version || "")}. Gesendet wird nur, wenn ein Administrator bei einer <a href="/anomalies" data-go>Auffälligkeit</a> auf „Erklären“ klickt oder hier eine Gesamtanalyse startet.`, set);
   return callout(st.token ? "yellow" : "", st.token ? "Zurzeit nicht möglich" : "Kein KI-Zusatz verbunden", esc(st.problem || ""), set);
 }
 
 PAGES["/ai"] = async (el, token) => {
-  let list = [], more = false, shown = 0;
+  let list = [], more = false, shown = 0, timer = 0;
   el.innerHTML = pageHead("KI-Auswertung", "Alles, was je an eine KI ging und was zurückkam: Wortlaut, Token und Kosten. Einträge lassen sich hier nicht ändern oder löschen.") + `<div class="pk-stack" data-ai>${loadingPanel()}</div>`;
   const box = qs("[data-ai]", el);
   const draw = (st) => {
     const m = st.month, part = st.limit > 0 ? m.cost / st.limit : 0;
     box.innerHTML = `${aiStateNote(st)}
+      ${reviewPanel(st)}
       ${statTiles([["Kosten diesen Monat", fmtCost(m.cost), `von höchstens ${esc(fmtCost(st.limit))}`, part >= 1 ? "red" : part >= .8 ? "yellow" : "", "chart"],
         ["Anfragen", fmtTokens(m.requests), `diesen Monat, insgesamt ${esc(fmtTokens(st.total.requests))}`, "", "sparkles"],
         ["Token gesendet", fmtTokens(m.input), m.cached ? `davon ${esc(fmtTokens(m.cached))} vergünstigt` : "diesen Monat", "", "link"],
@@ -157,6 +196,10 @@ PAGES["/ai"] = async (el, token) => {
           more ? `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-ai-more>Ältere laden</button>` : "Preise ohne MwSt., gerechnet mit der Preisliste von Hetzner. Maßgeblich ist deren Rechnung.")
         : `<div class="pk-panel">${empty("Noch keine Auswertung", "Hier steht jede Anfrage, sobald eine Auffälligkeit erklärt wurde.", `<a class="pk-btn pk-btn--plain" href="/anomalies" data-go>Zu den Auffälligkeiten</a>`, "sparkles")}</div>`}`;
     qsa("tr[data-ai-id]", box).forEach((tr) => tr.onclick = () => { if (!String(getSelection() || "")) show(Number(tr.dataset.aiId)); });
+    const rev = qs("[data-ai-review]", box);
+    if (rev) rev.onclick = () => run(rev, () => askAI(null, load));
+    clearTimeout(timer);
+    if (st.review_run && AI_OPEN[st.review_run.state]) timer = setTimeout(() => { if (token === pageToken) load().catch(() => {}); }, 3000);
     const b = qs("[data-ai-more]", box);
     if (b) b.onclick = () => run(b, async () => {
       const r = await GET(`/api/ai/analyses?before=${list[list.length - 1].id}`);
@@ -189,7 +232,7 @@ function aiEntryDialog(x, closed) {
   const a = x.facts || {}, more = (title, body) => `<details class="pk-more"><summary>${icon("chevron-down")} ${title}</summary><div>${body}</div></details>`;
   const raw = (s) => { try { return JSON.stringify(JSON.parse(s), null, 2); } catch (e) { return s; } };
   const d = openDialog(dialogHTML({ title: x.title, body: `
-      ${x.text ? aiText(x.text) + aiNote : ""}${x.error ? callout("yellow", "", esc(x.error)) : ""}
+      ${x.text ? (a.review ? `<div class="mo-review">${reviewText(x.text, x.refs)}</div>` : aiText(x.text)) + aiNote : ""}${x.error ? callout("yellow", "", esc(x.error)) : ""}
       ${a.device_id ? factsHTML([["Messwert", `<a href="${esc(checkPath(a.device_id, a.check_key))}" data-go data-ai-link>${esc(fmtVal(a.value, a.unit))}</a>, üblich ${esc(fmtVal(a.usual, a.unit))}`], ["Zeitraum", `${esc(fmtTime(a.started, true))} bis ${esc(fmtTime(a.ended, true))}`]]) : ""}
       ${factsHTML([["Zustand", aiState(x)], ["Gestartet", `${esc(fmtTime(x.created, true))} von ${esc(x.created_by)}`], ["Modell", esc(x.model)], ["Dauer", x.duration_ms ? `${esc(fmtNum(x.duration_ms / 1000, 1))}${NNBSP}s` : "—"],
         ["Token gesendet", `${esc(fmtTokens(x.input))}${x.cached ? `, davon ${esc(fmtTokens(x.cached))} vergünstigt` : ""}`], ["Token empfangen", `${esc(fmtTokens(x.output))}${x.reasoning ? `, davon ${esc(fmtTokens(x.reasoning))} Nachdenken` : ""}`],
@@ -199,7 +242,7 @@ function aiEntryDialog(x, closed) {
       ${x.request ? more("Rohdaten der Anfrage", codeBlock(raw(x.request))) : ""}${x.response ? more("Rohdaten der Antwort", codeBlock(raw(x.response))) : ""}`,
     foot: `<button class="pk-btn" type="button" data-pk-close>Schließen</button>` }), "pk-dialog--wide");
   d.addEventListener("close", closed);
-  qsa("[data-ai-link]", d).forEach((l) => l.addEventListener("click", () => d.close()));
+  closeOnLink(d);
 }
 
 // ---------- settings ----------
@@ -219,33 +262,43 @@ function aiSetupPanel(box, st, redraw) {
     if (await confirmDialog({ title: "KI-Zusatz trennen?", text: "Sein Token gilt dann nicht mehr. Bisherige Auswertungen und das Protokoll bleiben.", button: "Trennen" })) run(off, async () => { await DEL("/api/ai/token"); await redraw(); }, "KI-Zusatz getrennt.");
   };
 }
+// aiTokenDialog shows a whole docker-compose.yml. The add-on may run in a folder or on a host of its own,
+// where the name of the service is not known: it gets the address this page was opened with.
 function aiTokenDialog(r) {
-  const yaml = `  pk95ai:
+  const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
+  const server = !local ? location.origin : r.https ? "https://pk95monitoring:8443" : "http://pk95monitoring:8080";
+  const yaml = `services:
+  pk95ai:
     image: ghcr.io/philippkuhlmann/pk95monitoring-ai:latest
     container_name: pk95ai
     restart: unless-stopped
     environment:
-      PK95AI_SERVER: "${r.https ? "https://pk95monitoring:8443" : "http://pk95monitoring:8080"}"
+      PK95AI_SERVER: "${server}"
       PK95AI_TOKEN: "${r.token}"${r.fingerprint ? `\n      PK95AI_FINGERPRINT: "${r.fingerprint}"` : ""}
       PK95AI_HETZNER_KEY: "\${HETZNER_KEY}"`;
   const d = openDialog(dialogHTML({ title: "KI-Zusatz einrichten", body: `
       <ol class="mo-steps"><li>Erstelle in der Hetzner Console einen Schlüssel für die Inference API und setze dort ein kleines Monatslimit.</li>
-        <li>Lege den Schlüssel neben der <code>docker-compose.yml</code> in die Datei <code>.env</code>, als Zeile <code>HETZNER_KEY=…</code>. Hier im Monitoring wird er nie eingetragen.</li>
-        <li>Ergänze diese Zeilen unter <code>services:</code> und starte mit <code>docker compose up -d</code>. Heißt der Dienst des Monitorings anders als <code>pk95monitoring</code>, passe die Adresse an.</li></ol>
+        <li>Speichere diese Datei als <code>docker-compose.yml</code> in einem eigenen Ordner, z. B. <code>pk95ai</code>.</li>
+        <li>Schreibe den Schlüssel im selben Ordner in die Datei <code>.env</code>, als Zeile <code>HETZNER_KEY=…</code>. Hier im Monitoring wird er nie eingetragen.</li>
+        <li>Starte dort mit <code>docker compose up -d</code>. Nach einer Minute steht hier „Verbunden“.</li></ol>
       ${codeBlock(yaml)}
-      ${callout("yellow", "Das Token wird nur jetzt angezeigt", "Kopiere die Zeilen, bevor du das Fenster schließt.")}`,
+      <p class="pk-muted pk-small">Unter <code>PK95AI_SERVER</code> muss der Zusatz das Monitoring erreichen.${local ? " Du hast es über diesen Rechner selbst geöffnet, deshalb steht dort der Name des Containers. Der gilt nur im selben Docker-Netz, sonst trage die Adresse des Servers ein." : ""}${r.fingerprint ? " Hat diese Adresse ein gültiges Zertifikat, z. B. über einen Reverse Proxy, lösche die Zeile <code>PK95AI_FINGERPRINT</code>." : ""} Soll der Zusatz in die vorhandene Datei des Monitorings, übernimm nur den Abschnitt <code>pk95ai:</code> unter das <code>services:</code>, das dort schon steht.</p>
+      ${callout("yellow", "Das Token wird nur jetzt angezeigt", "Kopiere die Datei, bevor du das Fenster schließt.")}`,
     foot: `<button class="pk-btn" type="button" data-pk-close>Fertig</button>` }), "pk-dialog--wide");
   qs("[data-pk-copy]", d).focus();
 }
 
 // aiSettingsPane (Einstellungen → KI-Auswertung): what may be sent, the model and the limit.
 function aiSettingsPane(box, st, set) {
-  const cur = set.ai || {}, models = st.models || [], known = models.some((m) => m.id === cur.model);
+  const cur = set.ai || {}, models = st.models || [];
   const price = (m) => `${m.name}: ${fmtNum(m.input, 3)} € / ${fmtNum(m.output, 3)} € je Million Token`;
+  const modelField = (name, label, hint) => field({ name, label, type: "select", value: cur[name], wide: true, hint,
+    options: [...(models.some((m) => m.id === cur[name]) ? [] : [[cur[name], cur[name] + " (zurzeit nicht verfügbar)"]]), ...models.map((m) => [m.id, price(m)])] });
   box.innerHTML = `${aiStateNote(st, true)}<div class="pk-grid pk-grid--l"><div class="pk-panel pk-stack"><div class="pk-panel__head"><h2 class="pk-panel__title">KI-Auswertung</h2></div>
       <form class="pk-stack" data-aiset novalidate>${formError()}<div class="pk-form">
         ${field({ name: "enabled", label: "KI-Auswertung einschalten", type: "checkbox", value: cur.enabled, wide: true, hint: "Administratoren können dann Auffälligkeiten erklären lassen. Von selbst wird nie etwas gesendet." })}
-        ${field({ name: "model", label: "Modell", type: "select", value: cur.model, wide: true, options: [...(known ? [] : [[cur.model, cur.model + " (zurzeit nicht verfügbar)"]]), ...models.map((m) => [m.id, price(m)])], hint: "Preise für gesendete / empfangene Token, ohne MwSt." })}
+        ${modelField("model", "Modell für einzelne Auffälligkeiten", "Preise für gesendete / empfangene Token, ohne MwSt.")}
+        ${modelField("review_model", "Modell für die Gesamtanalyse", "Hier muss die KI vieles gegeneinander abwägen. Das gründlichere Modell kostet je Analyse wenige Cent.")}
         ${field({ name: "monthly_limit", label: "Monatslimit (Euro)", type: "number", min: 0.01, max: 1000, step: 0.01, value: cur.monthly_limit, hint: "Ist es erreicht, wird bis zum nächsten Monat nichts mehr gesendet." })}
       </div><div class="pk-stack"><h3 class="pk-panel__title">Was zusätzlich zu den Messwerten gesendet werden darf</h3><div class="pk-form">
         ${field({ name: "send_alerts", label: "Alarme aus derselben Zeit", type: "checkbox", value: cur.send_alerts, wide: true, hint: "Nur Check, Stufe, Beginn und Ende, nicht der Meldungstext. Empfohlen, sonst fehlen der KI Zusammenhänge." })}

@@ -73,7 +73,7 @@ func DefaultSettings() Settings {
 		Agent:      AgentSettings{AutoUpdate: true},
 		Updates:    UpdateSettings{Windows: true, Linux: true, Proxmox: true},
 		Sessions:   SessionSettings{IdleMinutes: 60, MaxHours: 12},
-		AI:         AISettings{Model: aiproto.DefaultModel, MonthlyLimit: aiDefaultLimit},
+		AI:         AISettings{Model: aiproto.DefaultModel, ReviewModel: aiproto.DefaultReviewModel, MonthlyLimit: aiDefaultLimit},
 	}
 }
 

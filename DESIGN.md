@@ -971,9 +971,9 @@ the last 2 days (first run and after a longer stop up to 7) against 6 weeks befo
 - Table `anomalies` (migration 15), kept as long as events. `SaveAnomalies` continues an entry that touches the new one.
   No alert, no state, no event. 2000 series take about 3.5 s.
 
-## AI analyses (`core/ai.go`, `core/aiprompt.go`, `internal/aiaddon`)
+## AI analyses (`core/ai.go`, `core/aiprompt.go`, `core/aireview.go`, `internal/aiaddon`)
 
-An administrator can have an anomaly explained by an AI. The server never connects to an AI: it writes the request, the
+An administrator can have an anomaly explained or the whole environment reviewed by an AI. The server never connects to an AI: it writes the request, the
 add-on fetches it, asks and delivers the result.
 
 - Flow: `PreviewAI` writes the messages (kept 15 minutes in memory) → `StartAI(preview)` stores exactly these as `queued`
@@ -983,6 +983,12 @@ add-on fetches it, asks and delivers the result.
   changes or deletes an entry; pruned with the ended alerts.
 - Budget: `cost` holds the upper estimate until the tokens are known, `StartAI` checks sum of the month + estimate against
   `ai.monthly_limit` under `Core.ai` (mutex). The server computes the cost from the prices the add-on named in its hello.
+- Review (`aireview.go`, `ai_analyses.anomaly_id` 0, model `ai.review_model`, 8000 tokens): `aiReview` collects facts of the last
+  30 days by topic, numbered F1, F2 … (`factList`), each with the page that shows it. All counting and judging happens here,
+  lists end after 12 facts with "Dazu kommen n weitere". The AI has to end each point with the numbers (`[F7, F12]`);
+  `reviewText` (`web/ai.js`) turns known ones into links and marks points without one "ohne Beleg". The facts are
+  stored with the request (`facts.refs`). Reasons only of broken thresholds (`thresholdReason`), never messages of devices.
+  `send_alerts` and `send_backups` leave their topics out, the request and the preview say so.
 - Privacy: `pseudonyms` replaces the names of devices, guests, jobs and the instance (unless `ai.send_names`), always IP, MAC
   and mail addresses; host names outside of `send_names`. Free texts (alert messages, notes) are never sent. Data go as
   JSON in a message of their own, the instructions say that it holds no orders; the answer is only text and escaped.
@@ -1439,8 +1445,8 @@ Authenticated:
 - `POST /api/agents/key` → `{enroll_key}` (rotate)
 - `GET /api/anomalies?days=` (1–180, default 7) → `{last, series, total, anomalies:[{id, device_id, device, check_key, check_name, metric, label, instance, unit, kind, started, ended, value, usual, high, gone?, analysis?:{id, state, text?, error?, …}}], capped?, ai}`
   (`ai`: an analysis can be started now).
-- `GET /api/ai` → `AIStatus` `{visible, token?, seen?, connected, version, provider, region, models, ready, problem?, limit, month, total}`;
-  `GET /api/ai/preview?anomaly=` → the request as it would be sent, nothing is sent; `POST /api/ai/analyses {preview}` sends it (409 with the
+- `GET /api/ai` → `AIStatus` `{visible, token?, seen?, connected, version, provider, region, models, ready, problem?, limit, month, total, review?:{id, text, from, to, refs:{F1:{text, link}}, …}, review_run?}`;
+  `GET /api/ai/preview?anomaly=` (or `?review=1`) → the request as it would be sent, nothing is sent; `POST /api/ai/analyses {preview}` sends it (409 with the
   reason: limit, add-on away, preview too old); `GET /api/ai/analyses?before=` → `{analyses, more}` (50 per page, without the texts of the request),
   `GET /api/ai/analyses/{id}` with all texts; `POST /api/ai/token` → `{token, https, fingerprint?}` (once, replaces the old one), `DELETE /api/ai/token`.
 - `GET /api/settings` → `{general:{instance, public_url, retention_raw_days, retention_5m_days, retention_1h_days, retention_event_days, retention_alert_days, renotify_hours, notify_delay_min}, notify: notify.Settings (redacted), thresholds:[Threshold], threshold_profiles:[{id, name, thresholds:[Threshold]}], defaults:[Threshold], central:{enabled, url, has_token, interval}, agent:{auto_update, windows_services:[string], linux_services:[string], event_rules:[EventRule], event_ignore:[EventIgnore]}, updates:{windows, linux, proxmox}, sessions:{idle_minutes, max_hours}}` (`sessions`: 0 = never, else 5–1440 minutes and 1–720 hours, the idle time shorter than the maximum; `updates`, default all true: whose OS update checks are monitored – `UpdateSettings.watches`; a source that is off has its `updates` / `pve:updates:<node>` checks dropped on ingest, saving drops the current ones and ends their alerts without notification, and `AgentReply.skip_updates` stops the search on the agent; firmware checks are not affected; service lists: names or patterns, ≤ 200 entries of ≤ 256 characters, never `null`; `event_rules` holds only changed built-in and own central rules – the UI edits them through `/api/eventlog`)

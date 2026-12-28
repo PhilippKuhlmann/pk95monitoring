@@ -9,6 +9,7 @@ prüfen kannst. Gedacht ist das für Techniker.
 - [Was ohne den Zusatz gilt](#was-ohne-den-zusatz-gilt)
 - [Einrichten](#einrichten)
 - [So läuft eine Auswertung](#so-läuft-eine-auswertung)
+- [Gesamtanalyse](#gesamtanalyse)
 - [Was gesendet wird](#was-gesendet-wird)
 - [Kosten und Limit](#kosten-und-limit)
 - [Protokoll](#protokoll)
@@ -22,17 +23,19 @@ weder ihre Adresse noch einen Schlüssel. Ist der Zusatz nicht installiert, gibt
 „KI-Auswertung“ und nichts geht an eine KI.
 
 Auch mit dem Zusatz ist die Auswertung zuerst ausgeschaltet. Eingeschaltet wird nur etwas gesendet, wenn ein
-Administrator bei einer Auffälligkeit auf „Erklären“ klickt und die Vorschau bestätigt.
+Administrator bei einer Auffälligkeit auf „Erklären“ klickt oder eine [Gesamtanalyse](#gesamtanalyse) startet und die
+Vorschau bestätigt.
 
 ## Einrichten
 
 1. In der Hetzner Console einen Schlüssel für die Inference API erstellen und dort ein kleines Monatslimit setzen. Für
    Daten von Kunden im Kundenkonto den Vertrag zur Auftragsverarbeitung abschließen.
-2. Im Monitoring unter **Einstellungen → API-Zugriff → KI-Zusatz** auf „Einrichten“ klicken. Es erscheinen fertige
-   Zeilen für die `docker-compose.yml` mit einem Token, das nur dieses eine Mal angezeigt wird.
-3. Den Hetzner-Schlüssel als `HETZNER_KEY=…` in die Datei `.env` neben der `docker-compose.yml` schreiben. Im Monitoring
-   wird er nirgends eingetragen.
-4. Mit `docker compose up -d` starten. Nach einer Minute steht der Zusatz als „Verbunden“ da.
+2. Im Monitoring unter **Einstellungen → API-Zugriff → KI-Zusatz** auf „Einrichten“ klicken. Es erscheint eine fertige
+   `docker-compose.yml` mit einem Token, das nur dieses eine Mal angezeigt wird. Sie kommt in einen eigenen Ordner, auch
+   auf einem anderen Host.
+3. Den Hetzner-Schlüssel als `HETZNER_KEY=…` in die Datei `.env` im selben Ordner schreiben. Im Monitoring wird er
+   nirgends eingetragen.
+4. Dort mit `docker compose up -d` starten. Nach einer Minute steht der Zusatz als „Verbunden“ da.
 5. Unter **Einstellungen → KI-Auswertung** einschalten, Modell und Monatslimit wählen und festlegen, was gesendet
    werden darf.
 
@@ -43,11 +46,16 @@ services:
     container_name: pk95ai
     restart: unless-stopped
     environment:
-      PK95AI_SERVER: "https://pk95monitoring:8443"
+      PK95AI_SERVER: "https://monitor.example.de:8443"
       PK95AI_TOKEN: "pk95ai_…"
       PK95AI_FINGERPRINT: "AA:BB:…"        # nur bei selbst erzeugtem Zertifikat
       PK95AI_HETZNER_KEY: "${HETZNER_KEY}"
 ```
+
+`PK95AI_SERVER` ist die Adresse, unter der auch der Browser das Monitoring öffnet. Hat sie ein gültiges Zertifikat, zum
+Beispiel über einen Reverse Proxy, entfällt `PK95AI_FINGERPRINT`. Soll der Zusatz in die vorhandene `docker-compose.yml` des
+Monitorings, kommt nur der Abschnitt `pk95ai:` unter das `services:`, das dort schon steht; dann genügt als Adresse der Name
+des Dienstes, z. B. `https://pk95monitoring:8443`.
 
 Der Zusatz baut nur Verbindungen nach außen auf: zum Monitoring und zu Hetzner. Er braucht keinen offenen Port und
 speichert nichts. Sein Token kann ausschließlich gestartete Auswertungen abholen und Ergebnisse abliefern, keine Geräte
@@ -64,19 +72,45 @@ Auswertungen und Protokoll bleiben lesbar.
 Die Antwort ist nur Text. Die KI kann nichts ändern, keine Alarme öffnen oder schließen und nichts abfragen. Sie kann sich
 irren: Das Monitoring kennt Mengen und Zeiten, aber nicht das Ziel einer Verbindung und nicht das Programm.
 
+## Gesamtanalyse
+
+Unter **KI-Auswertung** gibt es den Knopf „Gesamtanalyse starten“. Er liefert eine zweite Meinung zur ganzen Umgebung in
+vier Teilen: Das läuft gut, Darum solltest du dich kümmern, Im Auge behalten, Das lässt sich nicht beurteilen.
+
+Das Monitoring stellt dafür nummerierte Fakten der letzten 30 Tage zusammen:
+
+- Verfügbarkeit, Ausfälle und offene Probleme samt Dauer
+- Checks, die immer wieder Alarm schlagen
+- Sicherungen mit Problemen, Aufträge mit mehreren fehlgeschlagenen Läufen, volle Sicherungsspeicher
+- stark und kaum ausgelastete Systeme der letzten 14 Tage, Speicher, die bald voll sind
+- Updates, ablaufende Zertifikate, Domains und Lizenzen, alte Snapshots
+- Auffälligkeiten
+- das Monitoring selbst: Kommen Benachrichtigungen an? Wird die Datenbank gesichert? Welche Geräte melden nichts?
+
+Die KI muss bei jedem Punkt die Nummern der Fakten nennen, auf die er sich stützt. Die Oberfläche macht daraus Links zur
+passenden Seite. Nennt die KI keinen bekannten Fakt, steht dort „ohne Beleg“ – solchen Punkten solltest du nicht
+vertrauen. Auch ein Beleg zeigt nur, worauf sich die KI beruft, nicht, dass ihr Schluss stimmt.
+
+Die Gesamtanalyse hat ein eigenes Modell (Standard GLM 5.3) und kostet damit höchstens etwa 3 Cent. Alarme und
+Sicherungen fehlen darin, solange sie in den Einstellungen nicht freigegeben sind; die Vorschau weist darauf hin. Sie
+ersetzt kein Audit: Ob sich eine Sicherung zurückspielen lässt oder die Firewall richtig eingestellt ist, weiß das
+Monitoring nicht.
+
 ## Was gesendet wird
 
 | Angabe | Einstellung |
 |---|---|
 | Messwert, Zeitraum, üblicher Wert und Verlauf einige Stunden davor und danach | immer |
 | Weitere Auffälligkeiten zur selben Zeit, Zeiten von Wartungsfenstern | immer |
-| Alarme aus dieser Zeit (Check, Stufe, Beginn, Ende; nicht der Meldungstext) | nur mit Haken |
+| Gesamtanalyse: Verfügbarkeit, Auslastung, Updates, Fristen, Snapshots, Einstellungen des Monitorings | immer, wenn sie gestartet wird |
+| Alarme und offene Probleme (Check, Stufe, Zeiten, überschrittener Schwellwert; nicht der Meldungstext) | nur mit Haken |
 | Sicherungen aus dieser Zeit (Beginn, Ende, Ergebnis) | nur mit Haken |
 | Echte Namen von Geräten, VMs und Aufträgen | nur mit Haken |
 | IP- und MAC-Adressen, Mailadressen | nie |
 
 Ohne den Haken bei den Namen stehen im Text Platzhalter wie `GERAET_1` oder `GAST_2`. Welcher Name dahintersteckt, bleibt
-im Monitoring; in der Antwort setzt es die echten Namen wieder ein. Namen von Diensten („Dienst nginx“), übliche
+im Monitoring; in der Antwort setzt es die echten Namen wieder ein. Ersetzt werden auch selbst gewählte Namen von Aufträgen,
+Datenbanken, Speichern, VPN-Verbindungen, Kameras und Netzwerk-Checks. Namen von Diensten („Dienst nginx“), übliche
 Bezeichnungen von Schnittstellen und Laufwerken sowie das Betriebssystem werden im Klartext gesendet. Einen Namen, den das
 Monitoring nicht als solchen kennt, kann es nicht ersetzen – deshalb gibt es die Vorschau.
 
@@ -95,7 +129,8 @@ Abgerechnet wird nach Token, also Textstücken von etwa drei bis vier Zeichen. D
 | Bienenelfe 1 | 0,07 | 0,018 | 0,28 | 11/2026 |
 | Qwen4 35B | 0,055 | 0,010 | 0,33 | 12/2026 |
 
-Eine Auswertung mit GLM 5.3 Flash kostet höchstens etwa 0,2 Cent. Ändert Hetzner die Preise, stimmen die angezeigten
+Die Erklärung einer Auffälligkeit mit GLM 5.3 Flash kostet höchstens etwa 0,2 Cent, eine Gesamtanalyse mit GLM 5.3
+höchstens etwa 3 Cent. Ändert Hetzner die Preise, stimmen die angezeigten
 Kosten erst nach einem Update des Zusatzes wieder. Maßgeblich ist die Rechnung von Hetzner; dort wird je Monat und
 Posten auf ganze Cent aufgerundet.
 
@@ -127,6 +162,9 @@ beendete Alarme (Standard 400 Tage).
 
 | Meldung | Lösung |
 |---|---|
+| `Additional property pk95ai is not allowed` beim Start | In der `docker-compose.yml` fehlt ganz oben die Zeile `services:` |
+| `127.0.0.1 … connection refused` im Protokoll des Zusatzes | Im Container ist `127.0.0.1` der Container selbst: die Adresse aus dem Browser eintragen. Erreicht der Host seine eigene Adresse nicht, geht `network_mode: host` zusammen mit `127.0.0.1` |
+| `no such host` im Protokoll des Zusatzes | Der Name in `PK95AI_SERVER` gilt nur im selben Docker-Netz: die Adresse aus dem Browser eintragen |
 | „Der KI-Zusatz meldet sich nicht“ | `docker logs pk95ai` ansehen; Adresse und Token prüfen |
 | „… does not have the fingerprint …“ im Protokoll des Zusatzes | Das Zertifikat des Monitorings ist neu: unter „API-Zugriff“ ein neues Token erstellen, dort steht der aktuelle Fingerabdruck |
 | „Hetzner lehnt den Schlüssel ab“ | Schlüssel in der `.env` prüfen, danach `docker compose up -d` |

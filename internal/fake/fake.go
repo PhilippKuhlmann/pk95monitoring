@@ -179,6 +179,9 @@ func Setup(c *core.Core) (stop func(), err error) {
 	}
 	report()
 	demoAnomalies(c)
+	if c.Opt.Public {
+		demoReview(c)
+	}
 	wg.Go(func() {
 		t := time.NewTicker(ReportEvery)
 		defer t.Stop()
@@ -198,6 +201,9 @@ func Setup(c *core.Core) (stop func(), err error) {
 				return
 			case <-time.After(2 * time.Second):
 			}
+		}
+		if firstStart { // the devices were polled by now
+			demoReview(c)
 		}
 	})
 	// Discovery: a few minutes in, a new VM appears and a container is deleted, so the
@@ -253,14 +259,24 @@ func demoAnomalies(c *core.Core) {
 	if i < 0 {
 		return
 	}
-	m := aiproto.Model{ID: aiproto.DefaultModel, Input: .10, Cached: .025, Output: .40}
-	if err := c.ExampleAI(context.Background(), list[i].ID, m, "demo", func(messages []store.AIMessage) aiproto.Result {
-		r := aiproto.Result{Text: fakehetzner.Write(messages[len(messages)-1].Content), DurationMS: 4300}
+	demoAnswer(c, list[i].ID, aiproto.Model{ID: aiproto.DefaultModel, Input: .10, Cached: .025, Output: .40}, 180, 4300)
+}
+
+// demoReview has the whole demo reviewed once.
+func demoReview(c *core.Core) {
+	if list, err := c.St.AIReviews(1); err == nil && len(list) == 0 {
+		demoAnswer(c, 0, aiproto.Model{ID: aiproto.DefaultReviewModel, Input: .63, Cached: .158, Output: 2.52}, 900, 21400)
+	}
+}
+
+func demoAnswer(c *core.Core, anomaly int64, m aiproto.Model, thought int, ms int64) {
+	if err := c.ExampleAI(context.Background(), anomaly, m, "demo", func(messages []store.AIMessage) aiproto.Result {
+		r := aiproto.Result{Text: fakehetzner.Write(messages[len(messages)-1].Content), DurationMS: ms}
 		for _, x := range messages {
 			r.Usage.Input += fakehetzner.Tokens(x.Content)
 		}
-		r.Usage.Reasoning = 180
-		r.Usage.Output = fakehetzner.Tokens(r.Text) + r.Usage.Reasoning
+		r.Usage.Reasoning = thought
+		r.Usage.Output = fakehetzner.Tokens(r.Text) + thought
 		return r
 	}); err != nil {
 		log.Printf("demo: analysis: %v", err)
