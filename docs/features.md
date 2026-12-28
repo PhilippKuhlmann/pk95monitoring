@@ -94,5 +94,5 @@
 - **Auffälligkeiten:** Werte weit über dem, was zu dieser Uhrzeit üblich ist (Datenmengen, CPU, Temperaturen,
   Antwortzeiten …), aus dem eigenen Verlauf berechnet, ohne KI und ohne Alarm.
 - **KI-Auswertung (optional, eigener Container):** erklärt eine Auffälligkeit auf Knopfdruck über die Hetzner Inference
-  API. Vorschau des genauen Textes, Platzhalter statt Namen und Adressen, Monatslimit, Protokoll mit Token, Kosten und
+  API oder gibt eine Gesamteinschätzung der Umgebung, bei der jeder Punkt auf die Fakten dahinter verlinkt. Vorschau des genauen Textes, Platzhalter statt Namen und Adressen, Monatslimit, Protokoll mit Token, Kosten und
   Wortlaut. Ohne den Zusatz kann das Monitoring nichts an eine KI senden.

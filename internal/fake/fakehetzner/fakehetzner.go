@@ -149,11 +149,23 @@ func Tokens(s string) int { return len(s)/4 + 1 }
 func Write(data string) string {
 	type entry map[string]string
 	var d struct {
+		Topics []struct {
+			Name  string   `json:"Thema"`
+			Facts []string `json:"Fakten"`
+		} `json:"Themen"`
 		A       entry   `json:"Auffälligkeit"`
 		Same    []entry `json:"Gleichzeitig auffällig"`
 		Backups []entry `json:"Sicherungen im Zeitraum"`
 	}
-	if json.Unmarshal([]byte(data), &d) != nil || d.A == nil {
+	err := json.Unmarshal([]byte(data), &d)
+	if err == nil && len(d.Topics) > 0 {
+		topics := map[string][]string{}
+		for _, t := range d.Topics {
+			topics[t.Name] = t.Facts
+		}
+		return review(topics)
+	}
+	if err != nil || d.A == nil {
 		return "Dazu kann ich nichts sagen."
 	}
 	var b strings.Builder
@@ -172,4 +184,29 @@ func Write(data string) string {
 	}
 	fmt.Fprintf(&b, "Das kannst du prüfen\n- Geplante Aufgaben und Sicherungen auf %s in dieser Zeit\n- Große neue Dateien aus dieser Nacht\n- Verbindungen in der Firewall, dort steht auch das Ziel", d.A["Gerät"])
 	return b.String()
+}
+
+// review answers a review from its facts by topic.
+func review(topics map[string][]string) string {
+	var good, act, watch []string
+	// point adds a sentence about the nth fact of a topic, with its number and what it says.
+	point := func(list *[]string, topic string, n int, format string) {
+		if len(topics[topic]) <= n {
+			return
+		}
+		id, text, _ := strings.Cut(topics[topic][n], ": ")
+		*list = append(*list, "- "+fmt.Sprintf(format, strings.TrimSuffix(text, "."))+" ["+id+"]")
+	}
+	point(&good, "Verfügbarkeit", 0, "Die Umgebung ist insgesamt stabil. %s.")
+	point(&good, "Auslastung und Speicherplatz", 0, "Die Auslastung gibt keinen Anlass zur Sorge. %s.")
+	point(&act, "Sicherungen", 1, "Zuerst die Sicherungen ansehen, denn hier droht Datenverlust: %s.")
+	point(&act, "Sicherungen", 2, "Auch diese Sicherung prüfen: %s.")
+	point(&act, "Offene Probleme", 0, "Am längsten offen und deshalb als Nächstes: %s.")
+	point(&act, "Das Monitoring selbst", 0, "Prüfen, ob Alarme auch ankommen: %s.")
+	point(&watch, "Updates", 0, "Einen festen Termin für Updates einplanen. %s.")
+	point(&watch, "Fristen und Altlasten", 0, "Rechtzeitig verlängern: %s.")
+	point(&watch, "Das Monitoring selbst", 1, "%s.")
+	watch = append(watch, "- Die Dokumentation der Umgebung sollte aktuell gehalten werden.") // without a fact, as real models do
+	return "Das läuft gut\n" + strings.Join(good, "\n") + "\n\nDarum solltest du dich kümmern\n" + strings.Join(act, "\n") + "\n\nIm Auge behalten\n" + strings.Join(watch, "\n") +
+		"\n\nDas lässt sich nicht beurteilen\n- Ob sich die Sicherungen zurückspielen lassen, geht aus den Daten nicht hervor.\n- Regeln der Firewall und Rechte der Benutzer sind nicht Teil der Daten."
 }

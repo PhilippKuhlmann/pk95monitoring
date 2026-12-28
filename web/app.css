@@ -30,6 +30,10 @@ body:not([data-role="admin"]) #page a:not(.pk-btn):is([href^="/settings"], [href
 
 /* ---- unusual values and AI analyses ---- */
 .mo-ai__text { max-width: 90ch; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.mo-review { display: grid; gap: var(--pk-space-5); max-width: 100ch; }
+.mo-review__part { display: grid; gap: var(--pk-space-2); }
+.mo-review ul { display: grid; gap: var(--pk-space-2); margin: 0; padding-left: 20px; list-style: disc; line-height: 1.6; overflow-wrap: anywhere; }
+.pk .mo-ref { text-decoration: none; }
 .mo-anomalies .pk-table__act { white-space: nowrap; }
 
 /* ---- overview and lists ---- */

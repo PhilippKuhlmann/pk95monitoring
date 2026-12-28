@@ -117,6 +117,11 @@ func (s *Store) AIAnalyses(before int64, limit int) ([]AIAnalysis, error) {
 	return s.queryAI("ORDER BY id DESC LIMIT ?", limit)
 }
 
+// AIReviews lists the requests that are not about an anomaly, newest first.
+func (s *Store) AIReviews(limit int) ([]AIAnalysis, error) {
+	return s.queryAI("WHERE anomaly_id = 0 ORDER BY id DESC LIMIT ?", limit)
+}
+
 // OpenAIAnalyses lists the requests without a result, oldest first.
 func (s *Store) OpenAIAnalyses() ([]AIAnalysis, error) {
 	return s.queryAI("WHERE state IN (?, ?) ORDER BY id", AIQueued, AIRunning)

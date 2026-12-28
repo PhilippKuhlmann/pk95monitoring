@@ -9,6 +9,7 @@ prüfen kannst. Gedacht ist das für Techniker.
 - [Was ohne den Zusatz gilt](#was-ohne-den-zusatz-gilt)
 - [Einrichten](#einrichten)
 - [So läuft eine Auswertung](#so-läuft-eine-auswertung)
+- [Gesamtanalyse](#gesamtanalyse)
 - [Was gesendet wird](#was-gesendet-wird)
 - [Kosten und Limit](#kosten-und-limit)
 - [Protokoll](#protokoll)
@@ -22,7 +23,8 @@ weder ihre Adresse noch einen Schlüssel. Ist der Zusatz nicht installiert, gibt
 „KI-Auswertung“ und nichts geht an eine KI.
 
 Auch mit dem Zusatz ist die Auswertung zuerst ausgeschaltet. Eingeschaltet wird nur etwas gesendet, wenn ein
-Administrator bei einer Auffälligkeit auf „Erklären“ klickt und die Vorschau bestätigt.
+Administrator bei einer Auffälligkeit auf „Erklären“ klickt oder eine [Gesamtanalyse](#gesamtanalyse) startet und die
+Vorschau bestätigt.
 
 ## Einrichten
 
@@ -70,19 +72,45 @@ Auswertungen und Protokoll bleiben lesbar.
 Die Antwort ist nur Text. Die KI kann nichts ändern, keine Alarme öffnen oder schließen und nichts abfragen. Sie kann sich
 irren: Das Monitoring kennt Mengen und Zeiten, aber nicht das Ziel einer Verbindung und nicht das Programm.
 
+## Gesamtanalyse
+
+Unter **KI-Auswertung** gibt es den Knopf „Gesamtanalyse starten“. Er liefert eine zweite Meinung zur ganzen Umgebung in
+vier Teilen: Das läuft gut, Darum solltest du dich kümmern, Im Auge behalten, Das lässt sich nicht beurteilen.
+
+Das Monitoring stellt dafür nummerierte Fakten der letzten 30 Tage zusammen:
+
+- Verfügbarkeit, Ausfälle und offene Probleme samt Dauer
+- Checks, die immer wieder Alarm schlagen
+- Sicherungen mit Problemen, Aufträge mit mehreren fehlgeschlagenen Läufen, volle Sicherungsspeicher
+- stark und kaum ausgelastete Systeme der letzten 14 Tage, Speicher, die bald voll sind
+- Updates, ablaufende Zertifikate, Domains und Lizenzen, alte Snapshots
+- Auffälligkeiten
+- das Monitoring selbst: Kommen Benachrichtigungen an? Wird die Datenbank gesichert? Welche Geräte melden nichts?
+
+Die KI muss bei jedem Punkt die Nummern der Fakten nennen, auf die er sich stützt. Die Oberfläche macht daraus Links zur
+passenden Seite. Nennt die KI keinen bekannten Fakt, steht dort „ohne Beleg“ – solchen Punkten solltest du nicht
+vertrauen. Auch ein Beleg zeigt nur, worauf sich die KI beruft, nicht, dass ihr Schluss stimmt.
+
+Die Gesamtanalyse hat ein eigenes Modell (Standard GLM 5.3) und kostet damit höchstens etwa 3 Cent. Alarme und
+Sicherungen fehlen darin, solange sie in den Einstellungen nicht freigegeben sind; die Vorschau weist darauf hin. Sie
+ersetzt kein Audit: Ob sich eine Sicherung zurückspielen lässt oder die Firewall richtig eingestellt ist, weiß das
+Monitoring nicht.
+
 ## Was gesendet wird
 
 | Angabe | Einstellung |
 |---|---|
 | Messwert, Zeitraum, üblicher Wert und Verlauf einige Stunden davor und danach | immer |
 | Weitere Auffälligkeiten zur selben Zeit, Zeiten von Wartungsfenstern | immer |
-| Alarme aus dieser Zeit (Check, Stufe, Beginn, Ende; nicht der Meldungstext) | nur mit Haken |
+| Gesamtanalyse: Verfügbarkeit, Auslastung, Updates, Fristen, Snapshots, Einstellungen des Monitorings | immer, wenn sie gestartet wird |
+| Alarme und offene Probleme (Check, Stufe, Zeiten, überschrittener Schwellwert; nicht der Meldungstext) | nur mit Haken |
 | Sicherungen aus dieser Zeit (Beginn, Ende, Ergebnis) | nur mit Haken |
 | Echte Namen von Geräten, VMs und Aufträgen | nur mit Haken |
 | IP- und MAC-Adressen, Mailadressen | nie |
 
 Ohne den Haken bei den Namen stehen im Text Platzhalter wie `GERAET_1` oder `GAST_2`. Welcher Name dahintersteckt, bleibt
-im Monitoring; in der Antwort setzt es die echten Namen wieder ein. Namen von Diensten („Dienst nginx“), übliche
+im Monitoring; in der Antwort setzt es die echten Namen wieder ein. Ersetzt werden auch selbst gewählte Namen von Aufträgen,
+Datenbanken, Speichern, VPN-Verbindungen, Kameras und Netzwerk-Checks. Namen von Diensten („Dienst nginx“), übliche
 Bezeichnungen von Schnittstellen und Laufwerken sowie das Betriebssystem werden im Klartext gesendet. Einen Namen, den das
 Monitoring nicht als solchen kennt, kann es nicht ersetzen – deshalb gibt es die Vorschau.
 
@@ -101,7 +129,8 @@ Abgerechnet wird nach Token, also Textstücken von etwa drei bis vier Zeichen. D
 | Bienenelfe 1 | 0,07 | 0,018 | 0,28 | 11/2026 |
 | Qwen4 35B | 0,055 | 0,010 | 0,33 | 12/2026 |
 
-Eine Auswertung mit GLM 5.3 Flash kostet höchstens etwa 0,2 Cent. Ändert Hetzner die Preise, stimmen die angezeigten
+Die Erklärung einer Auffälligkeit mit GLM 5.3 Flash kostet höchstens etwa 0,2 Cent, eine Gesamtanalyse mit GLM 5.3
+höchstens etwa 3 Cent. Ändert Hetzner die Preise, stimmen die angezeigten
 Kosten erst nach einem Update des Zusatzes wieder. Maßgeblich ist die Rechnung von Hetzner; dort wird je Monat und
 Posten auf ganze Cent aufgerundet.
 
