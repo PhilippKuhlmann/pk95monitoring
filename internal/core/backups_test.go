@@ -2,7 +2,9 @@ package core
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
 	"pk95monitoring/internal/fake/fakepbs"
 	"pk95monitoring/internal/model"
@@ -150,5 +152,27 @@ func TestBackupJobs(t *testing.T) {
 	if j := byName["Täglich"]; j.CheckKey != "veeam:job:x" || j.Next != "17.11.2026 22:00" || j.Target != "Repo NAS" || j.JobType != "VM-Sicherung" ||
 		!j.Enabled || len(j.Runs) != 1 || j.Last != 1600 || j.Message != "Erfolgreich" {
 		t.Errorf("veeam %+v", j)
+	}
+}
+
+// A backup of less than half the usual size warns by its default threshold; one that only took longer does not.
+func TestSmallBackupWarns(t *testing.T) {
+	e := newEnv(t, Options{})
+	id := e.agentDevice(t, "srv", nil)
+	bak := func(shrink, longer float64) model.Check {
+		return model.Check{Key: "pve:bak:100", Name: "Sicherung VM 100 dc01", Group: "Sicherungen", State: model.StateOK, Message: "Letzte Sicherung",
+			Metrics: []model.Metric{{Name: "backup.age", Instance: "vm/100", Value: 10, Unit: "h"}, {Name: "backup.shrink", Instance: "vm/100", Value: shrink, Unit: "%"},
+				{Name: "backup.longer", Instance: "vm/100", Value: longer, Unit: "%"}}}
+	}
+	for _, tc := range []struct {
+		shrink, longer float64
+		state          string
+	}{{0, 0, model.StateOK}, {45, 900, model.StateOK}, {80, 0, model.StateWarn}, {0, 0, model.StateOK}} {
+		e.clk.Add(time.Minute)
+		e.report(t, id, bak(tc.shrink, tc.longer))
+		e.wait()
+		if cs := mustCheck(t, e.c.Status(id), "pve:bak:100"); cs.State != tc.state || tc.state == model.StateWarn && !strings.HasPrefix(cs.Reason, "Kleiner als üblich 80 % ≥ 50 %") {
+			t.Errorf("%+v: state %s, reason %q", tc, cs.State, cs.Reason)
+		}
 	}
 }

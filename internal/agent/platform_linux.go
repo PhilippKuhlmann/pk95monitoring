@@ -29,6 +29,7 @@ type platformState struct {
 	dockerT docker.Tracker
 	smart   *periodic[map[smart.Device]knownDisk]
 	disks   map[smart.Device]knownDisk // only used by querySMART
+	woken   map[smart.Device]bool      // sleeping disks that were asked once; only used by querySMART
 	blocks  []string                   // disks of the kernel at the last report
 
 	evMu      sync.Mutex

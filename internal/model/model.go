@@ -906,6 +906,8 @@ func DefaultThresholds() []Threshold {
 		{Metric: "updates.failed", Warn: f(1)},
 		// a daily backup older than a day and a half (warn) or two days and more (crit)
 		{Metric: "backup.age", Warn: f(30), Crit: f(54)},
+		// a backup of less than half the usual size: data is missing, or was deleted
+		{Metric: "backup.shrink", Warn: f(50)},
 		// a Hyper-V checkpoint grows a differencing disk: a week is suspicious, a month harmful
 		{Metric: "checkpoint.age", Warn: f(7), Crit: f(30)},
 		{Metric: "snapshot.age", Warn: f(7), Crit: f(30)},

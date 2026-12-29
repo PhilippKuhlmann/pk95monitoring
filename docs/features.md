@@ -43,6 +43,7 @@
 - **Sicherungen:** letzte Sicherung jedes Proxmox-Gasts (auch auf PBS), Proxmox Backup Server direkt (Datastores,
   Verifizierung, Sicherungsgruppen, Sync-/Prune-/Verify-Jobs), Veeam Backup & Replication (Jobs, ausgefallene Läufe,
   Repositories) und eine eigene Seite mit allen Sicherungen.
+  Ist eine Sicherung plötzlich viel kleiner als üblich, warnt das Monitoring, auch wenn sie als erfolgreich gilt.
 - **Übersicht (Dashboard):** oben farbige Status-Badges, getrennt nach Geräten (online, offline) und Diensten (Grün =
   OK, Gelb = Warnung, Rot = Kritisch). Ein Gerät, das offline ist, zählt nur bei den Geräten, seine Dienste zählen
   solange nicht mit. Darunter vier kleine Felder: Sicherungen, Speicher, der bald voll ist, das nächste Ablaufdatum und

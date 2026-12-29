@@ -15,7 +15,9 @@ import (
 // from vanishAfter successful collections in a row are vanished until they come back or are
 // removed. The synthetic check "discovery" (Dienste-Inventur) is warn while there is
 // something to decide, so nothing appears or disappears unnoticed. Removable media (USB disks)
-// do not vanish: while one is missing its check stays as absent (absentChecks).
+// do not vanish: while one is missing its check stays as absent (withAbsent), also across a new
+// baseline (update of the server or an agent) and before anybody decided about it. Otherwise a disk
+// that is only attached for the backup would be new again and again.
 
 const (
 	vanishAfter   = 2    // successful collections in a row without a key before it counts as vanished
@@ -100,7 +102,7 @@ func discover(d model.Device, rt *devState, checks []model.Check, areas []model.
 			it.Name, it.Group, it.Last, it.Missing, it.Removable = ch.Name, ch.Group, now, 0, ch.Removable
 		} else if _, miss := unread(areas, it.Key); miss {
 			// no word about it
-		} else if rt.acceptUnseen {
+		} else if away := d.AbsentMode(it.Key, it.Removable) != ""; rt.acceptUnseen && !away {
 			continue // the selection changed: what is gone now was deselected, not lost
 		} else {
 			it.Missing++
@@ -109,7 +111,7 @@ func discover(d model.Device, rt *devState, checks []model.Check, areas []model.
 			it.New = false
 		}
 		// a new check that disappears again before anybody decided is forgotten
-		if it.New && it.Missing >= vanishAfter {
+		if it.New && vanished(d, it) {
 			continue
 		}
 		have[it.Key] = true
@@ -218,8 +220,8 @@ func (c *Core) refreshDiscovery(d model.Device, rt *devState, checks []model.Che
 }
 
 // Discovery accepts new checks (they are monitored from now on, by their rules) and removes
-// vanished checks from the inventory (they count as new when they come back). Unknown keys
-// are ignored. It returns the number of accepted and removed checks.
+// vanished checks and removable media that are not attached from the inventory (they count as new
+// when they come back). Unknown keys are ignored. It returns the number of accepted and removed checks.
 func (c *Core) Discovery(id string, accept, remove []string) (int, int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -236,10 +238,12 @@ func (c *Core) Discovery(id string, accept, remove []string) (int, int, error) {
 		rm[k] = true
 	}
 	var nAcc, nRm int
+	gone := map[string]bool{}
 	inv := make([]model.InventoryItem, 0, len(rt.st.Inventory))
 	for _, it := range rt.st.Inventory {
-		if rm[it.Key] && vanished(d, it) {
+		if rm[it.Key] && it.Missing > 0 && (vanished(d, it) || d.AbsentMode(it.Key, it.Removable) != "") {
 			nRm++
+			gone[it.Key] = true
 			continue
 		}
 		if acc[it.Key] && it.New {
@@ -254,7 +258,8 @@ func (c *Core) Discovery(id string, accept, remove []string) (int, int, error) {
 	rt.st.Inventory = inv
 	rt.reindex(d)
 	now := c.Now().Unix()
-	checks := reapplyRules(d, rt, rt.st.Checks, now)
+	left := slices.DeleteFunc(slices.Clone(rt.st.Checks), func(cs model.CheckStatus) bool { return cs.Absent && gone[cs.Key] })
+	checks := reapplyRules(d, rt, left, now)
 	c.finish(d, rt, c.refreshDiscovery(d, rt, checks, now), now)
 	name := c.displayName(d)
 	if nAcc > 0 {
@@ -273,7 +278,7 @@ func (c *Core) Discovery(id string, accept, remove []string) (int, int, error) {
 // Caller holds c.mu.
 func (c *Core) withAbsent(d model.Device, rt *devState, checks []model.Check) []model.Check {
 	for _, it := range rt.st.Inventory {
-		if it.Missing == 0 || it.New || d.AbsentMode(it.Key, it.Removable) == "" {
+		if it.Missing == 0 || d.AbsentMode(it.Key, it.Removable) == "" {
 			continue
 		}
 		checks = append(slices.Clip(checks), model.Check{Key: it.Key, Name: it.Name, Group: it.Group,

@@ -35,6 +35,9 @@ type guest struct {
 	startedAt        time.Time
 	phase            float64
 	snaps            []snap // oldest first
+	// the latest backup, see SetLastBackup
+	bakSize float64
+	bakTook time.Duration
 }
 
 // snap is a snapshot of a guest, taken ago before now.

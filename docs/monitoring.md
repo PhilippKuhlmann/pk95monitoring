@@ -60,7 +60,8 @@ Eine Regel nennt einen Check-Schlüssel (`snmp:if:Gi1/0/1`) oder ein Muster mit 
 Eine USB-Festplatte, die gewechselt oder nur zeitweise angesteckt wird, ist ein **Wechseldatenträger**: Ist sie
 angesteckt, wird sie überwacht wie jede Festplatte (Belegung, Prognose). Fehlt sie, bleibt sie mit „Nicht
 angesteckt – zuletzt gesehen …“ in der Liste stehen, ohne Werte und **ohne Alarm**. Steckt sie wieder, geht es
-weiter wie zuvor.
+weiter wie zuvor – auch wenn Server oder Agent inzwischen aktualisiert wurden. Eine neue Platte lässt sich auch dann noch
+übernehmen, wenn sie schon wieder abgezogen ist.
 
 - **Automatisch erkannt:** Festplatten am USB-Anschluss (Agent unter Linux und Windows) und Wechsel-Datastores
   eines Proxmox Backup Servers (ab PBS 3.3). Sie tragen „Wechseldatenträger“ in den Details.
@@ -70,6 +71,8 @@ weiter wie zuvor.
 - **Fehlen melden:** Soll eine fehlende Platte doch auffallen (z. B. die Sicherungsplatte, die immer stecken
   muss), „Wechseldatenträger – Fehlen melden“ wählen: Solange sie fehlt, ist der Check eine Warnung mit Alarm;
   er endet, sobald sie wieder angesteckt ist.
+- **Platte gibt es nicht mehr:** Auf ihrer Seite oben **Entfernen** wählen. Wird sie doch wieder angesteckt, gilt sie als
+  neu gefunden.
 
 ### Betriebskritisch oder nicht (für Berichte)
 
@@ -152,6 +155,7 @@ Alles dazu steht im Menü **Schwellwerte**:
 | `disk.usage` – Festplatte | ≥ 85 % | ≥ 95 % | sofort |
 | `storage.usage` – Proxmox-Speicher | ≥ 85 % | ≥ 95 % | sofort |
 | `guest.disk` – Root-Platte eines LXC-Containers | ≥ 85 % | ≥ 95 % | sofort |
+| `backup.shrink` – Sicherung kleiner als üblich | ≥ 50 % | – | sofort |
 | `ping.loss` – Paketverlust | ≥ 20 % | 100 % | 2 Werte in Folge |
 | `http.time` – Antwortzeit | ≥ 5000 ms | ≥ 15000 ms | 2 Werte in Folge |
 | `cert.days` – Zertifikat gültig | ≤ 21 Tage | ≤ 7 Tage | sofort |
@@ -525,6 +529,27 @@ Lauf, Handlungsbedarf zuerst. Darunter stehen die Sicherungsziele (Veeam-Reposit
 Belegung und die Backup-Server (die auch unter „Geräte“ stehen, dort mit dem Zustand ihrer Sicherungen). Wie Systemprotokolle lösen Sicherungen
 Alarme aus (in den Benachrichtigungsregeln als Art „Sicherungen“), färben aber weder das Gerät noch die Übersicht;
 ein Alarm (in der Alarmliste und im Link der Benachrichtigung) führt auf die Seite des Checks, von dort zurück hierher.
+
+### Auffällige Sicherungen
+
+Eine Sicherung kann als erfolgreich gelten, obwohl Daten fehlen. Deshalb vergleicht das Monitoring jede neue Sicherung mit
+denen davor:
+
+- **Viel kleiner als üblich** ist eine **Warnung** mit Alarm: weniger als halb so groß wie die bis zu 14 Sicherungen davor auf
+  demselben Speicher (Messwert `backup.shrink`, änderbar unter **Schwellwerte**). Das gilt für Proxmox-Gäste und für
+  Host-Sicherungen auf einem Proxmox Backup Server. Es müssen mindestens zwei frühere Sicherungen aufbewahrt sein, der
+  Unterschied mindestens 100 MiB betragen, und die Größe darf nicht ohnehin stark schwanken.
+- **Viel länger als üblich** ist ein **Hinweis** ohne Alarm: mindestens dreimal so lange und 30 Minuten mehr als üblich, und
+  deutlich länger als jede Sicherung der letzten 35 Tage. Das gilt für Proxmox-Gäste in einem Sicherungsjob und für Veeam-Jobs
+  (ohne Sicherungskopien). Nach dem Neustart einer VM ist das auf einem Proxmox Backup Server normal. Wer einen Alarm
+  möchte, trägt unter **Schwellwerte** eine Grenze für `backup.longer` ein.
+
+Wurden absichtlich viele Daten gelöscht, quittierst du die Warnung. Haben die meisten der verglichenen Sicherungen die neue
+Größe, gilt sie als üblich, und die Warnung endet von selbst.
+
+**Grenze bei VMs auf einem Proxmox Backup Server:** Er nennt als Größe die der virtuellen Platten, nicht die der Daten. Dort
+fällt auf, wenn eine ganze Platte nicht mehr gesichert wird, aber nicht, wenn Daten auf der Platte fehlen. Container, Hosts
+und Sicherungen als Datei (NFS, CIFS, lokal) haben diese Einschränkung nicht. Von Veeam kennt das Monitoring keine Größe.
 
 ## Updates überwachen oder nicht
 

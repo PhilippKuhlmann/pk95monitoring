@@ -56,8 +56,10 @@ func blockDisks(dir string) []string {
 	return out
 }
 
-// querySMART asks every disk. A sleeping disk is left alone and keeps its last values; one
-// that cannot be read any more stays known without values, so the server notices.
+// querySMART asks every disk. A sleeping disk is left alone and keeps its last values. One that was
+// never read (the agent was restarted, or the disk just attached) is woken once: without its serial
+// number it would be missing from the reports as if it were gone. A disk that cannot be read any
+// more stays known without values, so the server notices.
 func (p *platformState) querySMART(ctx context.Context) (map[smart.Device]knownDisk, error) {
 	out, err := run(ctx, time.Minute, "smartctl", "--scan", "--json")
 	devs, perr := smart.ParseScan(out)
@@ -67,14 +69,22 @@ func (p *platformState) querySMART(ctx context.Context) (map[smart.Device]knownD
 		}
 		return nil, perr
 	}
-	next := map[smart.Device]knownDisk{}
+	next, woken := map[smart.Device]knownDisk{}, map[smart.Device]bool{}
 	for _, dev := range devs {
-		args := []string{"--json", "--nocheck=standby", "-i", "-H", "-A"}
+		args := []string{"--json", "-i", "-H", "-A"}
 		if dev.Type != "" {
 			args = append(args, "-d", dev.Type)
 		}
+		args = append(args, dev.Path)
 		// the exit code has bits for a failing disk: the output decides
-		out, _ := run(ctx, 30*time.Second, "smartctl", append(args, dev.Path)...)
+		out, _ := run(ctx, 30*time.Second, "smartctl", append([]string{"--nocheck=standby"}, args...)...)
+		if _, known := p.disks[dev]; !known {
+			woken[dev] = p.woken[dev]
+			if _, res := smart.ParseSmartctl(out); res == smart.Asleep && !woken[dev] {
+				woken[dev] = true
+				out, _ = run(ctx, 30*time.Second, "smartctl", args...)
+			}
+		}
 		if k, ok := nextDisk(p.disks[dev], dev, out); ok {
 			if k.removable == "" {
 				k.removable = diskRemovable(dev.Path, "")
@@ -82,6 +92,6 @@ func (p *platformState) querySMART(ctx context.Context) (map[smart.Device]knownD
 			next[dev] = k
 		}
 	}
-	p.disks = next
+	p.disks, p.woken = next, woken
 	return next, nil
 }

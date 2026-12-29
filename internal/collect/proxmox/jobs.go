@@ -72,8 +72,9 @@ func (c *client) backupJobs(ctx context.Context) ([]backupJobConf, error) {
 // backupJobs returns the backup jobs of the cluster with their latest runs. The job list
 // and the tasks are read every jobsTTL; task logs (which tell the job of a task) are read
 // newest first, at most maxJobLogs per poll, and kept while the task is in the window.
-// Without permission for /cluster/backup (Sys.Audit on /) the list stays empty.
-func (c *Collector) backupJobs(ctx context.Context, cl *client, devID string, inv inventory, now time.Time) []model.BackupJob {
+// Without permission for /cluster/backup (Sys.Audit on /) the list stays empty. durations are the
+// seconds of the successful backups per VMID, newest first; nil until all logs were read.
+func (c *Collector) backupJobs(ctx context.Context, cl *client, devID string, inv inventory, now time.Time) (list []model.BackupJob, durations map[string][]float64) {
 	c.mu.Lock()
 	h := c.dev(devID).jobs
 	c.mu.Unlock()
@@ -109,7 +110,7 @@ func (c *Collector) backupJobs(ctx context.Context, cl *client, devID string, in
 		}
 	}
 	if len(confs) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	var ts []task
@@ -123,7 +124,17 @@ func (c *Collector) backupJobs(ctx context.Context, cl *client, devID string, in
 	slices.SortFunc(ts, func(a, b task) int { // newest first
 		return cmp.Or(cmp.Compare(b.StartTime, a.StartTime), strings.Compare(a.UPID, b.UPID))
 	})
-	logs := c.jobLogs(ctx, cl, devID, ts)
+	logs, all := c.jobLogs(ctx, cl, devID, ts)
+	if all {
+		durations = map[string][]float64{}
+		for _, t := range ts {
+			for _, g := range logs[t.UPID].guests {
+				if g.state == model.StateOK && g.secs > 0 {
+					durations[g.vmid] = append(durations[g.vmid], float64(g.secs))
+				}
+			}
+		}
+	}
 
 	byJob := map[string][]task{}
 	for _, t := range ts {
@@ -148,12 +159,12 @@ func (c *Collector) backupJobs(ctx context.Context, cl *client, devID string, in
 	slices.SortFunc(out, func(a, b model.BackupJob) int {
 		return cmp.Or(cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), strings.Compare(a.ID, b.ID))
 	})
-	return out
+	return out, durations
 }
 
 // jobLogs returns the parsed logs of the tasks ts (newest first) that are known, reading
-// at most maxJobLogs missing ones. The cache keeps only tasks of ts.
-func (c *Collector) jobLogs(ctx context.Context, cl *client, devID string, ts []task) map[string]jobLog {
+// at most maxJobLogs missing ones. The cache keeps only tasks of ts. all: none was left for the next poll.
+func (c *Collector) jobLogs(ctx context.Context, cl *client, devID string, ts []task) (out map[string]jobLog, all bool) {
 	c.mu.Lock()
 	cache := c.dev(devID).jobLogs
 	keep := make(map[string]bool, len(ts))
@@ -165,7 +176,7 @@ func (c *Collector) jobLogs(ctx context.Context, cl *client, devID string, ts []
 			delete(cache, k)
 		}
 	}
-	out := make(map[string]jobLog, len(cache))
+	out = make(map[string]jobLog, len(cache))
 	for k, v := range cache {
 		out[k] = v
 	}
@@ -177,7 +188,7 @@ func (c *Collector) jobLogs(ctx context.Context, cl *client, devID string, ts []
 			continue
 		}
 		if reads >= maxJobLogs {
-			break
+			return out, false
 		}
 		reads++
 		lines, err := cl.taskLog(ctx, t.Node, t.UPID)
@@ -191,7 +202,7 @@ func (c *Collector) jobLogs(ctx context.Context, cl *client, devID string, ts []
 		c.dev(devID).jobLogs[t.UPID] = l
 		c.mu.Unlock()
 	}
-	return out
+	return out, true
 }
 
 // jobRuns groups the tasks of one job into runs: tasks starting within runGap of a run's
