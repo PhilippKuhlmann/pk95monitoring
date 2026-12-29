@@ -82,6 +82,8 @@ func Setup(c *core.Core) (stop func(), err error) {
 	pve := fakepve.New()
 	pve.AddGuest(204, "monitoring", "pve1", "lxc")  // where the monitoring runs, see createLocation
 	pve.SetReplicationStopped("105-0", 5*time.Hour) // late without any error
+	pve.SetLastBackup(102, 0.28, 0)                 // a disk is missing in the latest backup
+	pve.SetLastBackup(104, 0, 95*time.Minute)       // took much longer than usual
 	devs := map[string]*fakesnmp.Device{
 		hostSwitch:  fakesnmp.NewSwitch(24),
 		hostUniFi:   fakesnmp.NewUniFiSwitch(),

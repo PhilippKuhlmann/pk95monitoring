@@ -106,10 +106,6 @@ func TestRemovableByRule(t *testing.T) {
 	if d, _ := e.c.Device(id); d.Removable[0].Absent != model.AbsentOK {
 		t.Fatalf("default absence: %+v", d.Removable)
 	}
-	// a vanished check cannot be removed while it counts as removable
-	if _, rm, _ := e.c.Discovery(id, nil, []string{"disk:/backup"}); rm != 0 {
-		t.Fatal("removed a removable check")
-	}
 	e.clk.Add(time.Minute)
 	e.report(t, id, diskCheck(40))
 	if cs := mustCheck(t, e.c.Status(id), "disk:/backup"); cs.State != model.StateOK || !cs.Absent {

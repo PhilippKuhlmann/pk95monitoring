@@ -79,6 +79,9 @@ const EXPLAIN = {
   "domain.days": { what: "Wie viele Tage die Domain noch registriert ist (laut Registry, abgefragt per RDAP).", why: "Läuft eine Domain ab, sind Webseite und E-Mail nicht mehr erreichbar – und nach der Schonfrist kann jemand anderes die Domain registrieren.", todo: ["Beim Provider oder Registrar prüfen, ob die automatische Verlängerung aktiv und die Zahlung hinterlegt ist.", "Die Domain rechtzeitig verlängern."] },
   "updates.age": { what: "Vor wie vielen Tagen Windows zuletzt ein Update installiert hat (Defender-Signaturen nicht mitgezählt).", why: "Microsoft veröffentlicht jeden Monat Sicherheitsupdates. Wer länger als einen Monat nicht patcht, hat bekannte Lücken offen – oft hängt Windows Update, ist per Richtlinie abgeschaltet oder der Server wurde nie neu gestartet.", todo: ["In „Einstellungen → Windows Update“ nach Updates suchen und Fehlermeldungen prüfen.", "Prüfen, ob WSUS oder eine Gruppenrichtlinie die Updates blockiert.", "Ein Wartungsfenster für den Patchday anlegen, damit Neustarts keine Alarme auslösen."] },
   "backup.age": { what: "Wie viele Stunden die neueste Sicherung des Gasts alt ist (aus den Sicherungsspeichern von Proxmox).", why: "Ist die letzte Sicherung zu alt, fehlen bei einem Ausfall alle Änderungen seither.", todo: ["Im Protokoll des Sicherungsjobs nachsehen, warum der Gast nicht gesichert wurde.", "Bei wöchentlichen Sicherungen die Grenze am Gerät anpassen (Bearbeiten → Schwellwerte, Messwert backup.age)."] },
+  "backup.shrink": { what: "Um wie viel Prozent die neueste Sicherung kleiner ist als üblich, verglichen mit den bis zu 14 Sicherungen davor auf demselben Speicher. 0 heißt: so groß wie üblich oder größer.", why: "Eine Sicherung kann als erfolgreich gelten, obwohl Daten fehlen, etwa weil eine Platte nicht mehr mitgesichert wird oder ein Ordner nicht eingehängt war.", todo: ["Prüfen, ob alle Platten der VM gesichert werden: in Proxmox an der Platte den Haken „Backup“ ansehen.", "Im Protokoll der Sicherung nachsehen, was gesichert und was ausgelassen wurde.", "Wurden absichtlich viele Daten gelöscht, den Alarm quittieren. Nach einigen Sicherungen gilt die neue Größe als üblich."] },
+  "backup.duration": { what: "Wie lange die letzte erfolgreiche Sicherung gedauert hat.", why: "Nur zur Anzeige.", todo: [] },
+  "backup.longer": { what: "Um wie viel Prozent die letzte Sicherung länger gedauert hat als üblich. Gezählt wird nur, was mindestens 30 Minuten mehr und deutlich länger ist als jede Sicherung der letzten 35 Tage.", why: "Dauert eine Sicherung plötzlich viel länger, kann das an einer langsamen oder defekten Platte, am Netzwerk oder am Sicherungsziel liegen. Nach dem Neustart einer VM liest Proxmox sie für einen Backup Server einmal ganz neu, dann ist das normal.", todo: ["Wurde die VM neu gestartet oder kamen viele Daten dazu? Dann ist nichts zu tun.", "Bleibt es dabei: SMART-Werte der Platten und die Auslastung des Sicherungsziels ansehen.", "Soll das alarmieren, unter „Schwellwerte“ eine Grenze für „backup.longer“ eintragen."] },
   "job.age": { what: "Wie viele Stunden der letzte Lauf des Jobs zurückliegt (Veeam-Job oder Verify-, Sync-, Prune- und Garbage-Collection-Job des Proxmox Backup Servers).", why: "Nur zur Anzeige – ob ein Lauf fehlgeschlagen oder ausgefallen ist, zeigt der Check selbst.", todo: [] },
   "group.age": { what: "Wie viele Stunden die neueste Sicherung einer VM- oder Container-Gruppe auf dem Proxmox Backup Server alt ist.", why: "Nur zur Anzeige – ob ein Gast zu alt gesichert ist, bewertet Proxmox VE je Gast (Messwert backup.age). Sicherungen von Hosts (proxmox-backup-client) bewertet der Backup-Server selbst über backup.age.", todo: [] },
   "updates.failed": { what: "Wie viele Updates in den letzten 30 Tagen beim letzten Versuch nicht installiert werden konnten.", why: "Ein fehlgeschlagenes Update wiederholt Windows oft ohne Erfolg – die Lücke bleibt offen, und spätere kumulative Updates scheitern häufig ebenfalls.", todo: ["Im Updateverlauf den Fehlercode des Updates nachsehen.", "Freien Speicher auf C: prüfen und den Server neu starten.", "Bei wiederholtem Fehler „DISM /Online /Cleanup-Image /RestoreHealth“ und „sfc /scannow“ ausführen."] },
@@ -349,6 +352,8 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     const pNow = pm ? pEff(dv.thresholds) : "";
     const updB = (pm ? `<button class="pk-btn pk-btn--plain" type="button" data-ck-pending data-fk="pending" aria-haspopup="menu" aria-expanded="false" aria-label="Offene Updates: ${esc(PENDING_WORD[pNow])} – ändern">${icon(pNow === "info" ? "info" : "warn")} Offene Updates: ${esc(PENDING_WORD[pNow])}</button>` : "") +
       (updateCheck(key) ? `<a class="pk-btn pk-btn--plain" href="/updates" data-go>${icon(SECTION_ICONS["/updates"])} Zu Updates</a>` : "");
+    // a removable medium that never comes back: out of the inventory (what a backup server reports itself stays)
+    const goneB = c && c.absent && !key.startsWith("pbs:") ? `<button class="pk-btn pk-btn--plain" type="button" data-remove data-fk="remove" data-pk-tip="Kommt er wieder, gilt er als neu">${icon("trash")} Entfernen</button>` : "";
     const pillH = c ? ckPill(c) : hidden ? pill("Ausgeblendet") : pill("Nicht vorhanden");
     // the open alert of this check: "Quittieren" stops reminders until it gets worse
     const alert = (data.alerts || []).find((a) => !a.ended && a.check_key === key && a.device_id === id);
@@ -371,7 +376,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     const ae = document.activeElement, fk = ae && head.contains(ae) ? ae.getAttribute("data-fk") : null;
     if (alive()) drawTitle(`${dv.name} ${name}`);
     head.innerHTML = pageHead(`${esc(name)} ${pillH}`, sub,
-      `${ackB}${updB}${remB}${impB}${modeB}${pollBtn(dv)}`, back) + top;
+      `${ackB}${updB}${remB}${goneB}${impB}${modeB}${pollBtn(dv)}`, back) + top;
     if (fk) { const n = qs(`[data-fk="${CSS.escape(fk)}"]`, head); if (n) n.focus({ preventScroll: true }); }
     bindPoll(head);
     const mb = qs("[data-ck-mode]", head);
@@ -396,6 +401,11 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
       const hint = detected ? "Vom Gerät als Wechseldatenträger erkannt." : r && r.match !== key ? `Zurzeit durch das Muster <code>${esc(r.match)}</code>.` : "";
       modeMenu(rb, { title: name, current: absM, hint, options: detected ? ABSENT_MODES.slice(1) : ABSENT_MODES,
         onPick: (mo) => saveRemovable(rb, (l) => setRemovable(l, key, mo, detected)) });
+    };
+    const gb = qs("[data-remove]", head);
+    if (gb) gb.onclick = async () => {
+      if (!(await confirmDialog({ title: "Wechseldatenträger entfernen?", text: `${name} verschwindet aus der Liste. Der bisherige Verlauf bleibt. Wird er wieder angesteckt, gilt er als neu.`, button: "Entfernen" }))) return;
+      run(gb, async () => { await POST(`/api/devices/${enc(id)}/discovery`, { remove: [key] }); await reload(); }, "Aus der Liste entfernt.");
     };
     const ib = qs("[data-ck-impact]", head);
     if (ib) ib.onclick = () => {

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -26,6 +27,7 @@ import (
 	"pk95monitoring/internal/collect/httpx"
 	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/netguard"
+	"pk95monitoring/internal/usual"
 )
 
 // DefaultPort is the port of the Veeam REST API.
@@ -48,6 +50,7 @@ type Collector struct {
 type sessionCache struct {
 	at   time.Time
 	runs map[string][]model.JobRun
+	secs map[string][]float64 // durations of the successful runs per job ID, newest first
 }
 
 const (
@@ -317,12 +320,13 @@ func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check,
 		return nil, err
 	}
 	now := c.now()
-	runs := c.jobRuns(ctx, cl, d.ID, now)
+	runs, secs := c.jobRuns(ctx, cl, d.ID, now)
 	server := serverCheck(info, len(jobs.Data))
 	checks := []model.Check{server}
 	for _, j := range jobs.Data {
 		ch := jobCheck(j, now)
 		ch.Runs = slices.Clone(runs[j.ID])
+		durationNote(&ch, j, secs[j.ID])
 		checks = append(checks, ch)
 	}
 	var part model.Partial
@@ -361,30 +365,55 @@ type session struct {
 // model.MaxJobRuns), read from the sessions of the last sessionWindow every sessionTTL. If
 // the server does not offer the sessions (older version, no permission), the jobs have no
 // runs; after a failed read the last known runs stay and the next poll tries again.
-func (c *Collector) jobRuns(ctx context.Context, cl *client, devID string, now time.Time) map[string][]model.JobRun {
+// secs are the durations of all successful runs in the window, newest first.
+func (c *Collector) jobRuns(ctx context.Context, cl *client, devID string, now time.Time) (runs map[string][]model.JobRun, secs map[string][]float64) {
 	c.mu.Lock()
 	sc, ok := c.sessions[devID]
 	c.mu.Unlock()
 	if ok && now.Sub(sc.at) < sessionTTL {
-		return sc.runs
+		return sc.runs, sc.secs
 	}
 	q := url.Values{"createdAfterFilter": {now.Add(-sessionWindow).UTC().Format(time.RFC3339)},
 		"orderColumn": {"CreationTime"}, "orderAsc": {"false"}, "limit": {"5000"}}
 	var list page[session]
 	if err := cl.get(ctx, "/api/v1/sessions?"+q.Encode(), &list); err != nil && !unavailable(err) {
-		return sc.runs
+		return sc.runs, sc.secs
 	}
-	sc = sessionCache{at: now, runs: runsOf(list.Data)}
+	sc = sessionCache{at: now}
+	sc.runs, sc.secs = runsOf(list.Data)
 	c.mu.Lock()
 	c.sessions[devID] = sc
 	c.mu.Unlock()
-	return sc.runs
+	return sc.runs, sc.secs
+}
+
+// durationNote adds how long the latest successful run took, and a hint when that is much longer than
+// usual. Backup copies are left out: such a session lasts until the next one, not as long as the work.
+func durationNote(ch *model.Check, j jobState, secs []float64) {
+	if len(secs) == 0 || j.Type == "BackupCopy" || strings.EqualFold(j.Status, "disabled") {
+		return
+	}
+	ch.Metrics = append(ch.Metrics, model.Metric{Name: "backup.duration", Instance: j.Name, Value: secs[0], Unit: "s"})
+	ch.Facts["Dauer"] = usual.Span(secs[0])
+	pct, med, ok := usual.Longer(secs[0], secs[1:])
+	if !ok {
+		return
+	}
+	ch.Metrics = append(ch.Metrics, model.Metric{Name: "backup.longer", Instance: j.Name, Value: math.Round(pct), Unit: "%"})
+	ch.Facts["Übliche Dauer"] = usual.Span(med)
+	if pct >= usual.MuchLonger {
+		if ch.State == model.StateOK {
+			ch.State = model.StateInfo
+		}
+		ch.Message += " · dauerte " + usual.Span(secs[0]) + " statt üblich " + usual.Span(med)
+	}
 }
 
 // runsOf turns sessions (any order) into the latest finished runs per job, oldest first.
-// Child sessions (one per machine of an agent policy) are left out.
-func runsOf(list []session) map[string][]model.JobRun {
-	out := map[string][]model.JobRun{}
+// Child sessions (one per machine of an agent policy) are left out. secs are the durations of the
+// successful ones, newest first.
+func runsOf(list []session) (out map[string][]model.JobRun, secs map[string][]float64) {
+	out, secs = map[string][]model.JobRun{}, map[string][]float64{}
 	for _, s := range list {
 		start, end := parseTime(s.CreationTime), parseTime(s.EndTime)
 		if s.JobID == "" || s.ParentID != "" || start.IsZero() || !strings.EqualFold(s.State, "Stopped") {
@@ -410,12 +439,17 @@ func runsOf(list []session) map[string][]model.JobRun {
 	}
 	for id, rs := range out {
 		slices.SortFunc(rs, func(a, b model.JobRun) int { return cmp.Compare(a.Start, b.Start) })
+		for _, r := range slices.Backward(rs) {
+			if r.End > r.Start && (r.State == model.StateOK || r.State == model.StateWarn) {
+				secs[id] = append(secs[id], float64(r.End-r.Start))
+			}
+		}
 		if len(rs) > model.MaxJobRuns {
 			rs = rs[len(rs)-model.MaxJobRuns:]
 		}
 		out[id] = rs
 	}
-	return out
+	return out, secs
 }
 
 func firstLine(s string) string {

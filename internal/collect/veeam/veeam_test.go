@@ -41,7 +41,7 @@ func TestCollect(t *testing.T) {
 		!strings.HasPrefix(daily.Message, "Erfolgreich · ") || !strings.Contains(daily.Message, "nächster Lauf") {
 		t.Errorf("daily %+v", daily)
 	}
-	if len(daily.Metrics) != 1 || daily.Metrics[0].Name != "job.age" || daily.Metrics[0].Value < 9 || daily.Metrics[0].Value > 10 {
+	if len(daily.Metrics) != 3 || daily.Metrics[0].Name != "job.age" || daily.Metrics[0].Value < 9 || daily.Metrics[0].Value > 10 {
 		t.Errorf("age %+v", daily.Metrics)
 	}
 	if w := m["veeam:job:a1f0c3e2-0003"]; w.State != model.StateWarn || !strings.HasPrefix(w.Message, "Mit Warnungen") {
@@ -147,8 +147,47 @@ func TestRunsOf(t *testing.T) {
 	b.CreationTime, b.Result.Result, b.Result.Message = "2026-11-11T01:00:00Z", "None", ""
 	run = a
 	run.CreationTime, run.State = "2026-11-12T01:00:00Z", "Working"
-	got := runsOf([]session{b, run, a})["j"]
+	runs, secs := runsOf([]session{b, run, a})
+	got := runs["j"]
+	if len(secs) != 0 {
+		t.Errorf("durations of runs without success %v", secs)
+	}
 	if len(got) != 2 || got[0].Message != "Fehlgeschlagen: Error: disk full" || got[1].State != model.StateUnknown {
 		t.Errorf("runs %+v", got)
+	}
+}
+
+// The duration of a job is compared with its earlier successful runs.
+func TestDurationNote(t *testing.T) {
+	var list []session
+	for day := range 8 {
+		var x session
+		start := time.Date(2026, 11, 1+day, 1, 0, 0, 0, time.UTC)
+		took := 20 * time.Minute
+		if day == 7 {
+			took = 3 * time.Hour
+		}
+		x.JobID, x.State, x.Result.Result = "j", "Stopped", "Success"
+		x.CreationTime, x.EndTime = start.Format(time.RFC3339), start.Add(took).Format(time.RFC3339)
+		list = append(list, x)
+	}
+	_, secs := runsOf(list)
+	note := func(typ, state string, secs []float64) model.Check {
+		ch := model.Check{State: state, Message: "Erfolgreich", Facts: map[string]string{}}
+		durationNote(&ch, jobState{Name: "Täglich", Type: typ}, secs)
+		return ch
+	}
+	ch := note("Backup", model.StateOK, secs["j"])
+	if ch.State != model.StateInfo || ch.Message != "Erfolgreich · dauerte 3 Std. statt üblich 20 Min." || len(ch.Metrics) != 2 || ch.Metrics[1].Name != "backup.longer" || ch.Metrics[1].Value != 800 {
+		t.Errorf("much longer: %+v", ch)
+	}
+	if ch := note("Backup", model.StateWarn, secs["j"]); ch.State != model.StateWarn {
+		t.Errorf("a warning became %s", ch.State)
+	}
+	if ch := note("Backup", model.StateOK, secs["j"][1:]); ch.State != model.StateOK || ch.Message != "Erfolgreich" || ch.Facts["Dauer"] != "20 Min." {
+		t.Errorf("as usual: %+v", ch)
+	}
+	if ch := note("BackupCopy", model.StateOK, secs["j"]); len(ch.Metrics) != 0 || ch.State != model.StateOK {
+		t.Errorf("backup copy: %+v", ch)
 	}
 }

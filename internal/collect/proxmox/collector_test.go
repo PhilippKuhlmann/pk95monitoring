@@ -2,6 +2,7 @@ package proxmox
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,7 +19,7 @@ var units = map[string]string{
 	"swap.usage": "%", "disk.usage": "%", "uptime": "s",
 	"updates.pending": "", "updates.security": "",
 	"guest.cpu": "%", "guest.mem": "%", "guest.mem_used": "B", "guest.disk": "%",
-	"backup.age": "h", "backup.size": "B",
+	"backup.age": "h", "backup.size": "B", "backup.shrink": "%", "backup.duration": "s", "backup.longer": "%",
 	"guest.netin": "B/s", "guest.netout": "B/s", "guest.diskread": "B/s", "guest.diskwrite": "B/s",
 	"storage.usage": "%", "storage.used": "B", "storage.total": "B",
 	"cpu.iowait": "%", "zfs.usage": "%", "zfs.frag": "%", "zfs.errors": "", "zfs.scrub_age": "d",
@@ -243,6 +244,51 @@ func TestContainerDisk(t *testing.T) {
 	ct = collect(t, c, d)["pve:ct:200"]
 	if _, ok := metric(ct, "guest.disk"); ok || ct.Unreadable || ct.State != model.StateCrit {
 		t.Errorf("stopped: %+v", ct)
+	}
+}
+
+// The latest backup of a guest is compared with the ones before: size on the storage, duration in the task logs.
+func TestBackupUnusual(t *testing.T) {
+	srv, c, d := setup(t)
+	srv.SetLastBackup(101, 0.2, 0)
+	srv.SetLastBackup(200, 0, 2*time.Hour)
+	var m map[string]model.Check
+	for range 5 { // the task logs are read bit by bit
+		m = collect(t, c, d)
+	}
+	val := func(key, name string) float64 {
+		t.Helper()
+		mt, ok := metric(m[key], name)
+		if !ok {
+			t.Fatalf("%s: no %s in %+v", key, name, m[key])
+		}
+		return mt.Value
+	}
+	small := m["pve:bak:101"]
+	if v := val("pve:bak:101", "backup.shrink"); v < 79 || v > 81 || !strings.Contains(small.Message, " statt üblich ") || small.Facts["Übliche Größe"] == "" || small.State != model.StateOK {
+		t.Errorf("small backup: %v %+v", v, small)
+	}
+	slow := m["pve:bak:200"]
+	if v := val("pve:bak:200", "backup.longer"); v < 200 || slow.State != model.StateInfo || !strings.HasPrefix(slow.Message, "Dauerte 2 Std. statt üblich 2 Min. – Letzte Sicherung ") {
+		t.Errorf("slow backup: %v %+v", v, slow)
+	}
+	if val("pve:bak:200", "backup.shrink") != 0 || val("pve:bak:101", "backup.longer") != 0 {
+		t.Error("one difference counts as the other")
+	}
+	if ch := m["pve:bak:100"]; val("pve:bak:100", "backup.shrink") != 0 || ch.State != model.StateOK || strings.Contains(ch.Message, "üblich") {
+		t.Errorf("usual backup: %+v", ch)
+	}
+}
+
+func TestNewestBackups(t *testing.T) {
+	const g = 1 << 30
+	got := newestBackups([]backupVol{
+		{VMID: 7, Ctime: 10, Size: 90 * g, Subtype: "lxc"}, // an earlier guest with this ID
+		{VMID: 7, Ctime: 20, Size: 50 * g, Subtype: "qemu"}, {VMID: 7, Ctime: 40, Size: 40 * g, Subtype: "qemu"},
+		{VMID: 7, Ctime: 30, Size: 1, Subtype: "qemu"}, {VMID: 0, Ctime: 50, Size: g},
+	}, "nas")
+	if lb := got["7"]; len(got) != 1 || lb.at != 40 || lb.size != 40*g || !slices.Equal(lb.earlier, []float64{50 * g}) {
+		t.Errorf("newest %+v", got)
 	}
 }
 

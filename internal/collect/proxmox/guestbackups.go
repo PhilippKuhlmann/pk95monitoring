@@ -1,6 +1,7 @@
 package proxmox
 
 import (
+	"cmp"
 	"context"
 	"net/url"
 	"slices"
@@ -9,13 +10,16 @@ import (
 	"time"
 
 	"pk95monitoring/internal/model"
+	"pk95monitoring/internal/usual"
 )
 
 // Last backup per guest: the backup storages (content "backup", e.g. NFS, PBS) are listed and
 // the newest backup of every guest is taken; /cluster/backup-info/not-backed-up names the
 // guests no backup job covers. Listing a PBS storage can take a while, so the result is
 // cached (guestBackupTTL). Checks "pve:bak:<vmid>" (group Sicherungen) with the metric
-// backup.age (hours) – the age thresholds judge it.
+// backup.age (hours) – the age thresholds judge it. backup.shrink compares its size with the earlier
+// backups on the same storage (sizes differ between storages: compressed files, or the size of the
+// disks on a PBS), backup.longer its duration with the earlier runs in the task logs.
 
 const guestBackupTTL = 15 * time.Minute
 
@@ -52,7 +56,8 @@ func (c *client) notBackedUp(ctx context.Context) ([]resource, error) {
 type lastBackup struct {
 	at, size float64
 	storage  string
-	verify   string // ok, failed, "" = not verified
+	verify   string    // ok, failed, "" = not verified
+	earlier  []float64 // sizes of the ones before it on the same storage, newest first
 }
 
 // storeBackups are the backups of one storage, cached for guestBackupTTL.
@@ -153,11 +158,23 @@ func (c *Collector) guestBackupsFor(ctx context.Context, cl *client, devID strin
 
 func newestBackups(vols []backupVol, storage string) map[string]lastBackup {
 	out := map[string]lastBackup{}
-	for _, v := range vols {
+	kinds := map[string]string{} // VMID -> subtype of the newest one
+	sorted := slices.Clone(vols)
+	slices.SortStableFunc(sorted, func(a, b backupVol) int { return cmp.Compare(b.Ctime, a.Ctime) })
+	for _, v := range sorted {
 		id := strconv.Itoa(int(v.VMID))
-		if cur, ok := out[id]; v.VMID <= 0 || ok && cur.at >= float64(v.Ctime) {
+		if v.VMID <= 0 {
 			continue
 		}
+		if cur, ok := out[id]; ok {
+			// a guest of the other kind had this VMID before; 0 or 1 byte = not known (still running)
+			if v.Subtype == kinds[id] && v.Size > 1 && len(cur.earlier) < usual.Backups {
+				cur.earlier = append(cur.earlier, float64(v.Size))
+				out[id] = cur
+			}
+			continue
+		}
+		kinds[id] = v.Subtype
 		lb := lastBackup{at: float64(v.Ctime), size: float64(v.Size), storage: storage}
 		if v.Verification != nil {
 			lb.verify = v.Verification.State
@@ -191,7 +208,8 @@ func (gb guestBackups) newest(id, node string) (lb lastBackup, ok, known bool, e
 
 // guestBackupChecks builds one check per guest (templates and ignored guests left out). Guests
 // whose last backup is on a storage that cannot be read now go to part.
-func guestBackupChecks(inv inventory, gb guestBackups, ignore []string, now time.Time, part *model.Partial) []model.Check {
+// durations are the finished backups per VMID, newest first.
+func guestBackupChecks(inv inventory, gb guestBackups, durations map[string][]float64, ignore []string, now time.Time, part *model.Partial) []model.Check {
 	if len(gb.stores) == 0 && gb.notInJob == nil && gb.jobErr == nil {
 		return nil // no backup storage at all
 	}
@@ -240,6 +258,25 @@ func guestBackupChecks(inv inventory, gb guestBackups, ignore []string, now time
 				ch.Facts["Größe"] = fmtBytes(lb.size)
 			}
 			ch.Message = "Letzte Sicherung " + fmtTime(lb.at) + " (vor " + fmtDuration(age*3600) + ") auf " + lb.storage
+			if pct, med, ok := usual.Smaller(lb.size, lb.earlier); ok && lb.size > 1 {
+				ch.Metrics = append(ch.Metrics, model.Metric{Name: "backup.shrink", Instance: kind + "/" + id, Value: round2(pct), Unit: "%"})
+				ch.Facts["Übliche Größe"] = fmtBytes(med)
+				if pct >= usual.NoteSmaller {
+					ch.Message += " · nur " + fmtBytes(lb.size) + " statt üblich " + fmtBytes(med)
+				}
+			}
+			if d := durations[id]; len(d) > 0 {
+				ch.Metrics = append(ch.Metrics, model.Metric{Name: "backup.duration", Instance: kind + "/" + id, Value: d[0], Unit: "s"})
+				ch.Facts["Dauer"] = usual.Span(d[0])
+				if pct, med, ok := usual.Longer(d[0], d[1:]); ok {
+					ch.Metrics = append(ch.Metrics, model.Metric{Name: "backup.longer", Instance: kind + "/" + id, Value: round2(pct), Unit: "%"})
+					ch.Facts["Übliche Dauer"] = usual.Span(med)
+					if pct >= usual.MuchLonger {
+						ch.State = model.StateInfo
+						ch.Message = "Dauerte " + usual.Span(d[0]) + " statt üblich " + usual.Span(med) + " – " + ch.Message
+					}
+				}
+			}
 			switch lb.verify {
 			case "ok":
 				ch.Facts["Verifiziert"] = "ja"

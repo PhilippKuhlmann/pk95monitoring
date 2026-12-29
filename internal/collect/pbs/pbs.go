@@ -28,6 +28,7 @@ import (
 	"pk95monitoring/internal/collect/httpx"
 	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/netguard"
+	"pk95monitoring/internal/usual"
 )
 
 // DefaultPort is the port of the PBS API.
@@ -478,23 +479,25 @@ func datastoreCheck(u dsUsage, snaps []snapshot) model.Check {
 type group struct {
 	newest snapshot
 	count  int
+	sizes  []float64 // of the ones before the newest, newest first
 }
 
 func groupsOf(snaps []snapshot) []group {
 	byKey := map[string]*group{}
 	var keys []string
-	for _, s := range snaps {
+	sorted := slices.Clone(snaps)
+	slices.SortStableFunc(sorted, func(a, b snapshot) int { return cmp.Compare(b.Time, a.Time) })
+	for _, s := range sorted {
 		k := s.NS + "\x00" + s.Type + "/" + s.ID
 		g := byKey[k]
 		if g == nil {
 			g = &group{newest: s}
 			byKey[k] = g
 			keys = append(keys, k)
+		} else if s.Size > 0 {
+			g.sizes = append(g.sizes, float64(s.Size))
 		}
 		g.count++
-		if s.Time > g.newest.Time {
-			g.newest = s
-		}
 	}
 	out := make([]group, 0, len(keys))
 	for _, k := range keys {
@@ -570,7 +573,8 @@ func verifyCheck(store string, snaps []snapshot) model.Check {
 
 // groupChecks are "pbs:group:<store>:<ns>/<type>/<id>": the newest backup of every group.
 // Host backups (proxmox-backup-client) are judged by backup.age; the age of VM and container
-// groups is shown as group.age only, since Proxmox VE already judges them per guest.
+// groups is shown as group.age only, since Proxmox VE already judges them per guest. The same goes for
+// backup.shrink, how much smaller than usual the newest backup is.
 func groupChecks(store string, snaps []snapshot, now time.Time) []model.Check {
 	var out []model.Check
 	for _, g := range groupsOf(snaps) {
@@ -596,6 +600,15 @@ func groupChecks(store string, snaps []snapshot, now time.Time) []model.Check {
 			ch.Facts["Größe"] = fmtBytes(float64(s.Size))
 		}
 		ch.Message = "Letzte Sicherung " + fmtTime(float64(s.Time)) + " (vor " + fmtAge(time.Duration(age*float64(time.Hour))) + ")"
+		if pct, med, ok := usual.Smaller(float64(s.Size), g.sizes); ok {
+			ch.Facts["Übliche Größe"] = fmtBytes(med)
+			if s.Type == "host" {
+				ch.Metrics = append(ch.Metrics, model.Metric{Name: "backup.shrink", Instance: inst, Value: round2(pct), Unit: "%"})
+			}
+			if pct >= usual.NoteSmaller {
+				ch.Message += " · nur " + fmtBytes(float64(s.Size)) + " statt üblich " + fmtBytes(med)
+			}
+		}
 		if s.Verification != nil {
 			ch.Facts["Verifiziert"] = map[string]string{"ok": "ja", "failed": "fehlgeschlagen"}[s.Verification.State]
 		}

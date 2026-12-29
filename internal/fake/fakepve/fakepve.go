@@ -164,6 +164,18 @@ func (s *Server) SetGuestDisk(vmid int, pct float64) {
 	}
 }
 
+// SetLastBackup makes the latest backup of a guest differ from the ones before: size is its share of
+// the usual size, took its duration; 0 = as usual.
+func (s *Server) SetLastBackup(vmid int, size float64, took time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, g := range s.guests {
+		if g.vmid == vmid {
+			g.bakSize, g.bakTook = size, took
+		}
+	}
+}
+
 // RemoveGuest deletes a guest.
 func (s *Server) RemoveGuest(vmid int) {
 	s.mu.Lock()

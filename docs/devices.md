@@ -65,7 +65,8 @@ Dienste-Inventur. `PVEAuditor` genügt.
 **Sicherungen:** Neben fehlgeschlagenen vzdump-Aufgaben zeigt jeder Gast seine letzte Sicherung („Sicherung VM 100
 …“, Gruppe Sicherungen): Zeit, Alter, Ziel und Größe aus allen Speichern mit Inhalt „backup“ (NFS, CIFS, PBS …,
 alle 15 Minuten gelesen). Warnung ab 30, kritisch ab 54 Stunden (Messwert `backup.age`; bei wöchentlichen
-Sicherungen am Gerät höher setzen). Gäste in keinem Sicherungsjob sind eine Warnung; ausgenommene VMIDs zählen
+Sicherungen am Gerät höher setzen). Ist eine Sicherung viel kleiner als die davor oder dauert sie viel länger, fällt das
+auf ([Auffällige Sicherungen](monitoring.md#auffällige-sicherungen)). Gäste in keinem Sicherungsjob sind eine Warnung; ausgenommene VMIDs zählen
 nicht mit. Lässt sich ein Speicher gerade nicht lesen, stehen die Gäste, deren letzte Sicherung dort liegt, auf
 „Unbekannt“. Die Sicherungsjobs (Rechenzentrum → Backup) stehen mit ihren letzten 10 Läufen auf der Seite
 **Sicherungen**. `PVEAuditor` genügt dafür.

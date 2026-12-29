@@ -59,7 +59,7 @@ func (s *Server) tasks(now time.Time) []fakeTask {
 				outcome = func(vmid int) string { return map[bool]string{true: "error"}[vmid == 202] }
 			}
 			cmd := "vzdump --all 1 --exclude " + strconv.Itoa(notBackedUpVMID) + " --mode snapshot --storage backup --node " + n.name + " --compress zstd"
-			out = append(out, s.backupTask(n.name, 0x3a00+i+night*16, start, "", cmd, func(g *guest) bool { return g.vmid != notBackedUpVMID }, outcome))
+			out = append(out, s.backupTask(n.name, 0x3a00+i+night*16, start, "", cmd, func(g *guest) bool { return g.vmid != notBackedUpVMID }, outcome, night == 0))
 		}
 	}
 	// weekly on Sunday 03:00: VMs 101 (pve1) and 105 (pve3); a warning for 105 two weeks ago
@@ -79,7 +79,7 @@ func (s *Server) tasks(now time.Time) []fakeTask {
 				outcome = func(int) string { return "warn" }
 			}
 			cmd := "vzdump " + id + " --mode snapshot --storage backup --notes-template '{{guestname}}' --job-id backup-weekly --node " + vm.node
-			out = append(out, s.backupTask(vm.node, 0x6a00+i+week*16, day.Add(time.Duration(i)*time.Minute), id, cmd, func(g *guest) bool { return g.vmid == vm.id }, outcome))
+			out = append(out, s.backupTask(vm.node, 0x6a00+i+week*16, day.Add(time.Duration(i)*time.Minute), id, cmd, func(g *guest) bool { return g.vmid == vm.id }, outcome, false))
 		}
 	}
 
@@ -106,8 +106,8 @@ func (s *Server) tasks(now time.Time) []fakeTask {
 const nightlyRuns = 14
 
 // backupTask is a finished vzdump task on a node backing up the node's guests that pick
-// selects; outcome tells per VMID "error", "warn" or "" (nil: all fine).
-func (s *Server) backupTask(nodeName string, pid int, start time.Time, id, cmd string, pick func(*guest) bool, outcome func(int) string) fakeTask {
+// selects; outcome tells per VMID "error", "warn" or "" (nil: all fine). latest: SetLastBackup applies.
+func (s *Server) backupTask(nodeName string, pid int, start time.Time, id, cmd string, pick func(*guest) bool, outcome func(int) string, latest bool) fakeTask {
 	t := fakeTask{node: nodeName, typ: "vzdump", id: id, user: "root@pam", status: "OK", start: start}
 	t.upid = upid(nodeName, pid, start, "vzdump", id, t.user)
 	t.log = []string{"INFO: starting new backup job: " + cmd}
@@ -141,7 +141,13 @@ func (s *Server) backupTask(nodeName string, pid int, start time.Time, id, cmd s
 			warned++
 			t.log = append(t.log, "WARN: unable to read guest agent status of VM "+gid)
 		}
-		t.log = append(t.log, "INFO: Finished Backup of VM "+gid+" (00:02:"+fmt.Sprintf("%02d", g.vmid%60)+")")
+		took := 2*time.Minute + time.Duration(g.vmid%60)*time.Second
+		if latest && g.bakTook > 0 {
+			took = g.bakTook
+			cur = cur.Add(took)
+		}
+		secs := int(took.Seconds())
+		t.log = append(t.log, fmt.Sprintf("INFO: Finished Backup of VM %s (%02d:%02d:%02d)", gid, secs/3600, secs/60%60, secs%60))
 	}
 	t.end = cur.Add(20 * time.Second)
 	switch {
@@ -227,9 +233,13 @@ func (s *Server) storageContent(n *node, name, content string, now time.Time) (a
 			if at.After(now) {
 				continue
 			}
+			size := g.maxdisk * (0.18 + float64(g.vmid%7)*0.02)
+			if day == 0 && g.bakSize > 0 {
+				size *= g.bakSize
+			}
 			volid := fmt.Sprintf("backup:backup/vzdump-%s-%d-%s.%s", kind, g.vmid, at.Format("2006_01_02-15_04_05"), ext)
 			out = append(out, map[string]any{"volid": volid, "vmid": g.vmid, "ctime": at.Unix(), "content": "backup", "format": ext,
-				"subtype": kind, "size": int64(g.maxdisk * (0.18 + float64(g.vmid%7)*0.02))})
+				"subtype": kind, "size": int64(size)})
 		}
 	}
 	return out, 200, ""

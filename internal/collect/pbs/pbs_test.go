@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"pk95monitoring/internal/fake/fakepbs"
 	"pk95monitoring/internal/model"
@@ -32,6 +33,26 @@ func metric(c model.Check, name string) (float64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// A host backup that is much smaller than the ones before is judged, a VM group only says so.
+func TestGroupSmaller(t *testing.T) {
+	now := time.Now()
+	snaps := func(typ string) (out []snapshot) {
+		for i, gib := range []float64{40, 200, 210, 205} {
+			s := snapshot{Type: typ, ID: "x", Time: num(now.Add(-time.Duration(i) * 24 * time.Hour).Unix()), Size: num(gib * (1 << 30))}
+			out = append([]snapshot{s}, out...) // any order
+		}
+		return out
+	}
+	host := groupChecks("backup", snaps("host"), now)[0]
+	if v, ok := metric(host, "backup.shrink"); !ok || v < 80 || v > 81 || !strings.Contains(host.Message, " · nur 40,0 GiB statt üblich 205 GiB") || host.Facts["Sicherungen"] != "4" {
+		t.Errorf("host %+v", host)
+	}
+	vm := groupChecks("backup", snaps("vm"), now)[0]
+	if _, ok := metric(vm, "backup.shrink"); ok || !strings.Contains(vm.Message, "statt üblich") {
+		t.Errorf("vm %+v", vm)
+	}
 }
 
 func TestCollect(t *testing.T) {

@@ -239,9 +239,10 @@ func (c *Collector) Collect(ctx context.Context, d model.Device) ([]model.Check,
 		}
 	}
 	bak := c.backupCheck(ctx, cl, d.ID, inv, details, now)
-	bak.Jobs = c.backupJobs(ctx, cl, d.ID, inv, now)
+	var durations map[string][]float64
+	bak.Jobs, durations = c.backupJobs(ctx, cl, d.ID, inv, now)
 	checks = append(checks, bak)
-	checks = append(checks, guestBackupChecks(inv, c.guestBackupsFor(ctx, cl, d.ID, inv, now), d.Proxmox.IgnoreGuests, now, part)...)
+	checks = append(checks, guestBackupChecks(inv, c.guestBackupsFor(ctx, cl, d.ID, inv, now), durations, d.Proxmox.IgnoreGuests, now, part)...)
 	c.prune(d.ID, inv)
 	return checks, part.Err()
 }

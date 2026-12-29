@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -44,6 +45,28 @@ esac
 	}
 	if ch = diskHealthChecks(known); len(ch) != 2 || !ch[1].Unreadable {
 		t.Fatalf("after the failure %+v", ch)
+	}
+	// Asleep when the agent starts: woken once to learn which disk it is, then left alone.
+	const asleep = `{"smartctl":{"messages":[{"string":"Device is in STANDBY mode, exit(2)"}]}}`
+	write("smartctl", `#!/bin/sh
+case "$*" in
+"--scan --json") echo '{"devices":[{"name":"/dev/sdd","type":"sat"},{"name":"/dev/sde","type":"sat"}]}' ;;
+--nocheck=standby*) echo '`+asleep+`' ;;
+*"/dev/sdd") echo woken >> "`+dir+`/woken"; echo '{"model_name":"INTEL","serial_number":"U2","smart_status":{"passed":true},"temperature":{"current":25}}' ;;
+*) echo woken >> "`+dir+`/woken"; echo '{}' ;;
+esac
+`, 0o755)
+	p = platformState{}
+	for range 3 {
+		if known, err = p.querySMART(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if ch = diskHealthChecks(known); len(ch) != 1 || ch[0].Key != "smart:U2" || ch[0].Unreadable {
+			t.Fatalf("asleep at the start %+v", ch)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "woken")); strings.Count(string(b), "woken") != 2 { // each disk once
+		t.Errorf("woken: %q", b)
 	}
 	if got := blockDisks(filepath.Join(dir, "missing")); len(got) != 0 {
 		t.Errorf("disks %v", got)
