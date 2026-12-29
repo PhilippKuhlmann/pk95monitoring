@@ -59,16 +59,21 @@ func (s *Server) aiEntry(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, e)
 }
 
-// aiPreview shows exactly what would be sent about ?anomaly=, or with ?review=1 about everything.
+// aiPreview shows exactly what would be sent about ?anomaly= or ?alert=, or with ?review=1 about everything.
 func (s *Server) aiPreview(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.URL.Query().Get("anomaly"), 10, 64)
-	if r.URL.Query().Get("review") == "1" {
-		id = 0
+	q, preview := r.URL.Query(), s.C.PreviewAI
+	id, err := strconv.ParseInt(q.Get("anomaly"), 10, 64)
+	if q.Has("alert") {
+		preview = s.C.PreviewAlertAI
+		id, err = strconv.ParseInt(q.Get("alert"), 10, 64)
+	}
+	if q.Get("review") == "1" {
+		id, preview = 0, s.C.PreviewAI
 	} else if err != nil || id <= 0 {
 		writeErr(w, http.StatusNotFound, "Nicht gefunden.")
 		return
 	}
-	p, err := s.C.PreviewAI(r.Context(), id)
+	p, err := preview(r.Context(), id)
 	if err != nil {
 		fail(w, err)
 		return

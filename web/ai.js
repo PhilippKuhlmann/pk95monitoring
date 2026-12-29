@@ -33,7 +33,7 @@ function joinDays(list) {
   });
 }
 const AI_OPEN = { queued: "Wartet auf den KI-Zusatz", running: "KI arbeitet" };
-const AI_HEADS = /^(Was ist aufgefallen|Wahrscheinliche Ursache|Was dafür spricht|Das kannst du prüfen):?$/;
+const AI_HEADS = /^(Was ist aufgefallen|Was ist passiert|Wahrscheinliche Ursache|Was dafür spricht|Das kannst du (?:prüfen|tun)):?$/;
 // aiText shows a text of the AI: escaped, its headings bold.
 const aiText = (text) => `<div class="mo-ai__text">${String(text || "").trim().split("\n").map((l) => (AI_HEADS.test(l.trim()) ? `<b>${esc(l.trim())}</b>` : esc(l))).join("\n").replace(/\n+(<b>)/g, "\n\n$1").replace(/(<\/b>)\n+/g, "$1\n")}</div>`;
 const aiNote = `<p class="pk-muted pk-small">${icon("sparkles", "mo-inline")}Von einer KI geschrieben und möglicherweise falsch. Maßgeblich sind die Messwerte.</p>`;
@@ -131,6 +131,55 @@ function reviewPanel(st) {
       : `<p class="pk-muted">Eine zweite Meinung zur ganzen Umgebung: Was läuft gut, worum solltest du dich kümmern, was solltest du im Auge behalten? Das Monitoring stellt dafür die Fakten der letzten 30 Tage zusammen: Ausfälle, offene Probleme, Sicherungen, Auslastung, Updates und Fristen.</p>`}</div>`;
 }
 
+// ---------- alerts ----------
+// alertAIButton asks the AI about an alert or opens what it said; ai: an analysis can be started now.
+// big = with its word (page of a check), else a symbol for the tables.
+function alertAIButton(a, ai, big) {
+  const x = a.analysis, run = x && AI_OPEN[x.state];
+  if (!x && !ai) return "";
+  const word = run || (!x ? "Erklären" : x.state === "done" ? "Erklärung" : "Erklärung: Fehler"), tip = run || (!x ? "Von der KI erklären lassen" : x.state === "done" ? "Erklärung der KI lesen" : "Die Erklärung hat nicht geklappt");
+  const attrs = `type="button" data-ai-alert="${esc(a.id)}" data-pk-tip="${esc(tip)}"`, need = x ? "" : " mo-need-admin";
+  return big ? `<button class="pk-btn pk-btn--plain${need}" data-fk="ai" ${attrs}>${icon("sparkles")} ${esc(word)}</button>`
+    : `<button class="pk-iconbtn${x && x.state === "done" ? " mo-ai__has" : ""}${need}" ${attrs} aria-label="${esc(`${tip}: ${a.device_name} · ${a.check_name || a.check_key}`)}">${icon("sparkles")}</button>`;
+}
+// bindAlertAI binds these buttons below root; list are the alerts shown, after() draws them again.
+function bindAlertAI(root, list, ai, after) {
+  qsa("[data-ai-alert]", root).forEach((b) => b.onclick = (e) => {
+    e.stopPropagation(); // the row is a link
+    const a = list.find((x) => String(x.id) === b.dataset.aiAlert);
+    if (!a) return;
+    if (a.analysis) alertAIDialog(a, a.analysis, ai, after);
+    else run(b, () => askAlertAI(a, after));
+  });
+}
+const askAlertAI = (a, after) => askAI(a, (x) => { alertAIDialog(a, x, true, after); return after(); }, "alert");
+// alertAIDialog shows what the AI wrote about an alert; while it works it waits for the answer.
+function alertAIDialog(a, x, ai, after) {
+  const d = openDialog(dialogHTML({ title: "Erklärung der KI", body: "<div data-ai-body></div>", foot: `<button class="pk-btn" type="button" data-pk-close>Schließen</button>` }), "pk-dialog--wide");
+  const box = qs("[data-ai-body]", d);
+  let timer = 0;
+  d.addEventListener("close", () => clearTimeout(timer));
+  const draw = () => {
+    const busyAI = AI_OPEN[x.state];
+    box.innerHTML = `<div class="pk-stack"><p>${esc(a.device_name)}: <b>${esc(a.check_key === "reach" ? "Erreichbarkeit" : a.check_name || a.check_key)}</b>, ${esc(alertWord(a))} seit ${esc(fmtTime(a.started, true))}</p>
+      ${busyAI ? `<p aria-live="polite">${pill(busyAI, "blue", true)} Das dauert Sekunden bis wenige Minuten. Du kannst das Fenster schließen, die Erklärung steht danach beim Alarm.</p>` : x.state === "done" ? `${aiText(x.text)}${x.error ? callout("yellow", "", esc(x.error)) : ""}${aiNote}` : callout("yellow", "Keine Erklärung", esc(x.error || ""))}
+      ${busyAI ? "" : `<div class="pk-actions mo-need-admin"><a class="pk-btn pk-btn--plain pk-btn--small" href="/ai#${x.id}" data-go data-ai-link>Was wurde gesendet?</a>${ai ? `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-ai-again>Noch einmal fragen</button>` : ""}</div>`}</div>`;
+    closeOnLink(d);
+    const again = qs("[data-ai-again]", box);
+    if (again) again.onclick = () => run(again, async () => { d.close(); await askAlertAI(a, after); });
+    if (busyAI && can("admin")) timer = setTimeout(poll, 2000);
+  };
+  const poll = async () => {
+    try {
+      const y = await GET(`/api/ai/analyses/${enc(x.id)}`);
+      if (!d.open) return;
+      if (y.state !== x.state) { x = y; draw(); if (!AI_OPEN[x.state]) Promise.resolve(after()).catch(() => {}); return; }
+    } catch (e) { /* the next try */ }
+    if (d.open) timer = setTimeout(poll, 2000);
+  };
+  draw();
+}
+
 // ---------- asking the AI ----------
 // sentHTML shows a request: the data, the instructions and what the placeholders stand for.
 const sentHTML = (messages, names, open = true) => {
@@ -140,13 +189,16 @@ const sentHTML = (messages, names, open = true) => {
     (names.length ? more(`${plural(names.length, "Platzhalter", "Platzhalter")} – die echten Namen bleiben hier`, factsHTML(names.map((n) => [n.key, esc(n.name)]))) : "");
 };
 
-// askAI shows the request about an anomaly (null = the review) first and sends it when the person says so.
-async function askAI(a, after) {
-  const p = await GET(`/api/ai/preview?${a ? `anomaly=${enc(a.id)}` : "review=1"}`);
+// askAI shows the request about an anomaly or an alert (kind; null = the review) first and sends it when the
+// person says so; after(analysis) follows.
+async function askAI(a, after, kind = "anomaly") {
+  const p = await GET(`/api/ai/preview?${a ? `${kind}=${enc(a.id)}` : "review=1"}`), left = p.left || [];
+  const intro = !a ? "" : kind === "alert" ? `<p>${esc(a.device_name)}: <b>${esc(a.check_key === "reach" ? "Erreichbarkeit" : a.check_name || a.check_key)}</b>, ${esc(alertWord(a))} seit ${esc(fmtTime(a.started, true))}</p>`
+    : `<p>${esc(a.device)}: <b>${esc(a.label)}</b>, ${esc(dayLabel(a.started))} ${esc(anomalySpan(a))}</p>`;
   const real = !p.placeholders.some((x) => /^(GERAET|GAST)_/.test(x.key));
   const d = openDialog(`<form method="dialog" novalidate>${dialogHTML({ title: a ? "Von der KI erklären lassen" : "Gesamtanalyse",
-    body: `${a ? `<p>${esc(a.device)}: <b>${esc(a.label)}</b>, ${esc(dayLabel(a.started))} ${esc(anomalySpan(a))}</p>` : ""}${formError()}
-      ${(p.left || []).length ? callout("yellow", "Ein Teil fehlt", `${esc(p.left.join(" und "))} dürfen laut Einstellungen nicht gesendet werden. Die Analyse kann dazu nichts sagen. <a href="/settings#ai" data-go data-ai-link>Einstellungen</a>`) : ""}
+    body: `${intro}${formError()}
+      ${left.length ? callout("yellow", "Ein Teil fehlt", `${esc(left.join(" und "))} ${kind === "alert" ? "darf laut Einstellungen nicht gesendet werden. Die KI sieht nur Check, Stufe, Zeiten und Messwerte." : "dürfen laut Einstellungen nicht gesendet werden. Die Analyse kann dazu nichts sagen."} <a href="/settings#ai" data-go data-ai-link>Einstellungen</a>`) : ""}
       ${factsHTML([["Geht an", `${esc(p.provider)}${p.region ? `, ${esc(p.region)}` : ""}`], ["Modell", esc(p.model.name)],
         ["Kosten", `höchstens ${esc(fmtCost(p.estimate))} <span class="pk-muted">(bis ${esc(fmtTokens(p.input_tokens))} Token hin, bis ${esc(fmtTokens(p.max_tokens))} zurück, ohne MwSt.)</span>`],
         ["Diesen Monat", `${esc(fmtCost(p.spent))} von ${esc(fmtCost(p.limit))} verbraucht`]])}
@@ -157,7 +209,7 @@ async function askAI(a, after) {
   closeOnLink(d);
   form.onsubmit = async (e) => {
     e.preventDefault();
-    try { await busy(qs('button[type="submit"]', form), () => POST("/api/ai/analyses", { preview: p.id })); d.close(); await after(); }
+    try { const x = await busy(qs('button[type="submit"]', form), () => POST("/api/ai/analyses", { preview: p.id })); d.close(); await after(x); }
     catch (err) { showErrors(form, err); }
   };
 }
@@ -174,7 +226,7 @@ const aiCost = (x) => (x.cost_estimated ? "bis " : "") + fmtCost(x.cost);
 function aiStateNote(st, here) {
   const set = here ? "" : `<a class="pk-btn pk-btn--plain pk-btn--small" href="/settings#ai" data-go>Einstellungen</a>`;
   if (state.demo) return callout("", "Beispiel", "In dieser Demo ist kein KI-Zusatz verbunden. So sieht das Protokoll aus, wenn einer läuft.");
-  if (st.ready) return callout("green", "Bereit", `Verbunden mit dem KI-Zusatz ${esc(st.version || "")}. Gesendet wird nur, wenn ein Administrator bei einer <a href="/anomalies" data-go>Auffälligkeit</a> auf „Erklären“ klickt oder hier eine Gesamtanalyse startet.`, set);
+  if (st.ready) return callout("green", "Bereit", `Verbunden mit dem KI-Zusatz ${esc(st.version || "")}. Gesendet wird nur, wenn ein Administrator bei einer <a href="/anomalies" data-go>Auffälligkeit</a> oder einem <a href="/alerts" data-go>Alarm</a> auf „Erklären“ klickt oder hier eine Gesamtanalyse startet.`, set);
   return callout(st.token ? "yellow" : "", st.token ? "Zurzeit nicht möglich" : "Kein KI-Zusatz verbunden", esc(st.problem || ""), set);
 }
 
@@ -194,7 +246,7 @@ PAGES["/ai"] = async (el, token) => {
           ${td("Zeit", esc(fmtTime(x.created, true)), "pk-nowrap", x.created)}${td("Modell", esc(x.model.split("/").pop()), "pk-col-1280")}${td("Token gesendet", x.input ? esc(fmtTokens(x.input)) : DASH, "pk-table__num pk-col-800", x.input)}
           ${td("Token empfangen", x.output ? esc(fmtTokens(x.output)) : DASH, "pk-table__num pk-col-800", x.output)}${td("Kosten", esc(aiCost(x)), "pk-table__num pk-nowrap", x.cost)}${td("Zustand", aiState(x))}</tr>`), false),
           more ? `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-ai-more>Ältere laden</button>` : "Preise ohne MwSt., gerechnet mit der Preisliste von Hetzner. Maßgeblich ist deren Rechnung.")
-        : `<div class="pk-panel">${empty("Noch keine Auswertung", "Hier steht jede Anfrage, sobald eine Auffälligkeit erklärt wurde.", `<a class="pk-btn pk-btn--plain" href="/anomalies" data-go>Zu den Auffälligkeiten</a>`, "sparkles")}</div>`}`;
+        : `<div class="pk-panel">${empty("Noch keine Auswertung", "Hier steht jede Anfrage, sobald eine Auffälligkeit oder ein Alarm erklärt wurde.", `<a class="pk-btn pk-btn--plain" href="/anomalies" data-go>Zu den Auffälligkeiten</a>`, "sparkles")}</div>`}`;
     qsa("tr[data-ai-id]", box).forEach((tr) => tr.onclick = () => { if (!String(getSelection() || "")) show(Number(tr.dataset.aiId)); });
     const rev = qs("[data-ai-review]", box);
     if (rev) rev.onclick = () => run(rev, () => askAI(null, load));
@@ -233,7 +285,8 @@ function aiEntryDialog(x, closed) {
   const raw = (s) => { try { return JSON.stringify(JSON.parse(s), null, 2); } catch (e) { return s; } };
   const d = openDialog(dialogHTML({ title: x.title, body: `
       ${x.text ? (a.review ? `<div class="mo-review">${reviewText(x.text, x.refs)}</div>` : aiText(x.text)) + aiNote : ""}${x.error ? callout("yellow", "", esc(x.error)) : ""}
-      ${a.device_id ? factsHTML([["Messwert", `<a href="${esc(checkPath(a.device_id, a.check_key))}" data-go data-ai-link>${esc(fmtVal(a.value, a.unit))}</a>, üblich ${esc(fmtVal(a.usual, a.unit))}`], ["Zeitraum", `${esc(fmtTime(a.started, true))} bis ${esc(fmtTime(a.ended, true))}`]]) : ""}
+      ${a.alert ? factsHTML([["Alarm", `<a href="${esc(checkPath(a.device_id, a.check_key))}" data-go data-ai-link>${esc(a.severity === "crit" ? "Kritisch" : "Warnung")}</a>`], ["Meldung", esc(a.message || "—")], ["Beginn", esc(fmtTime(a.started, true))], ["Ende", a.ended ? esc(fmtTime(a.ended, true)) : "war noch offen"]])
+        : a.device_id ? factsHTML([["Messwert", `<a href="${esc(checkPath(a.device_id, a.check_key))}" data-go data-ai-link>${esc(fmtVal(a.value, a.unit))}</a>, üblich ${esc(fmtVal(a.usual, a.unit))}`], ["Zeitraum", `${esc(fmtTime(a.started, true))} bis ${esc(fmtTime(a.ended, true))}`]]) : ""}
       ${factsHTML([["Zustand", aiState(x)], ["Gestartet", `${esc(fmtTime(x.created, true))} von ${esc(x.created_by)}`], ["Modell", esc(x.model)], ["Dauer", x.duration_ms ? `${esc(fmtNum(x.duration_ms / 1000, 1))}${NNBSP}s` : "—"],
         ["Token gesendet", `${esc(fmtTokens(x.input))}${x.cached ? `, davon ${esc(fmtTokens(x.cached))} vergünstigt` : ""}`], ["Token empfangen", `${esc(fmtTokens(x.output))}${x.reasoning ? `, davon ${esc(fmtTokens(x.reasoning))} Nachdenken` : ""}`],
         ["Kosten", `${esc(aiCost(x))} <span class="pk-muted">(geschätzt waren höchstens ${esc(fmtCost(x.estimate))})</span>`]])}
@@ -249,7 +302,7 @@ function aiEntryDialog(x, closed) {
 // aiSetupPanel (Einstellungen → API-Zugriff) connects the add-on.
 function aiSetupPanel(box, st, redraw) {
   box.innerHTML = `<div class="pk-panel__head"><h2 class="pk-panel__title">KI-Zusatz</h2>${st.token ? pill(st.connected ? "Verbunden" : st.seen ? "Meldet sich nicht" : "Noch nicht verbunden", st.connected ? "green" : "yellow") : pill("Nicht eingerichtet")}</div>
-    <p class="pk-muted">Optional: ein eigener kleiner Container, der <a href="/anomalies" data-go>Auffälligkeiten</a> von einer KI erklären lässt. Ohne ihn kann dieses Monitoring nichts an eine KI senden.</p>
+    <p class="pk-muted">Optional: ein eigener kleiner Container, der <a href="/anomalies" data-go>Auffälligkeiten</a> und Alarme von einer KI erklären lässt. Ohne ihn kann dieses Monitoring nichts an eine KI senden.</p>
     ${st.token ? factsHTML([["Token", `<span class="pk-mono">${esc(st.token)}…</span>`], ["Zuletzt gemeldet", st.seen ? esc(fmtAgo(st.seen)) : "nie"]]) : ""}
     <div class="pk-actions pk-actions--end">${st.token ? `<button class="pk-btn pk-btn--plain" type="button" data-ai-off>Trennen</button>` : ""}<button class="pk-btn${st.token ? " pk-btn--plain" : ""}" type="button" data-ai-new>${st.token ? "Neues Token" : "Einrichten"}</button></div>`;
   qs("[data-ai-new]", box).onclick = async (e) => {
@@ -296,12 +349,13 @@ function aiSettingsPane(box, st, set) {
     options: [...(models.some((m) => m.id === cur[name]) ? [] : [[cur[name], cur[name] + " (zurzeit nicht verfügbar)"]]), ...models.map((m) => [m.id, price(m)])] });
   box.innerHTML = `${aiStateNote(st, true)}<div class="pk-grid pk-grid--l"><div class="pk-panel pk-stack"><div class="pk-panel__head"><h2 class="pk-panel__title">KI-Auswertung</h2></div>
       <form class="pk-stack" data-aiset novalidate>${formError()}<div class="pk-form">
-        ${field({ name: "enabled", label: "KI-Auswertung einschalten", type: "checkbox", value: cur.enabled, wide: true, hint: "Administratoren können dann Auffälligkeiten erklären lassen. Von selbst wird nie etwas gesendet." })}
-        ${modelField("model", "Modell für einzelne Auffälligkeiten", "Preise für gesendete / empfangene Token, ohne MwSt.")}
+        ${field({ name: "enabled", label: "KI-Auswertung einschalten", type: "checkbox", value: cur.enabled, wide: true, hint: "Administratoren können dann Auffälligkeiten und Alarme erklären lassen. Von selbst wird nie etwas gesendet." })}
+        ${modelField("model", "Modell für einzelne Erklärungen", "Preise für gesendete / empfangene Token, ohne MwSt.")}
         ${modelField("review_model", "Modell für die Gesamtanalyse", "Hier muss die KI vieles gegeneinander abwägen. Das gründlichere Modell kostet je Analyse wenige Cent.")}
         ${field({ name: "monthly_limit", label: "Monatslimit (Euro)", type: "number", min: 0.01, max: 1000, step: 0.01, value: cur.monthly_limit, hint: "Ist es erreicht, wird bis zum nächsten Monat nichts mehr gesendet." })}
       </div><div class="pk-stack"><h3 class="pk-panel__title">Was zusätzlich zu den Messwerten gesendet werden darf</h3><div class="pk-form">
         ${field({ name: "send_alerts", label: "Alarme aus derselben Zeit", type: "checkbox", value: cur.send_alerts, wide: true, hint: "Nur Check, Stufe, Beginn und Ende, nicht der Meldungstext. Empfohlen, sonst fehlen der KI Zusammenhänge." })}
+        ${field({ name: "send_messages", label: "Meldungstext, wenn ein Alarm erklärt wird", type: "checkbox", value: cur.send_messages, wide: true, hint: "Der Text des Alarms und bis zu fünf Protokolleinträge dahinter. Damit kann die KI viel mehr sagen. Bekannte Namen und alle IP-Adressen werden ersetzt, andere Namen im Text nicht. Sieh dir deshalb die Vorschau an." })}
         ${field({ name: "send_backups", label: "Sicherungen aus derselben Zeit", type: "checkbox", value: cur.send_backups, wide: true, hint: "Beginn, Ende und Ergebnis. Empfohlen: Sicherungen erklären viele auffällige Nächte." })}
         ${field({ name: "send_names", label: "Echte Namen von Geräten, VMs und Aufträgen", type: "checkbox", value: cur.send_names, wide: true, hint: "Ohne Haken stehen dort Platzhalter wie GERAET_1, und hier wird der echte Name wieder eingesetzt. IP-Adressen werden immer ersetzt." })}
       </div></div><div class="pk-actions pk-actions--end"><button class="pk-btn" type="submit">Speichern</button></div></form></div>

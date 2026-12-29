@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 )
 
 // States of an AI analysis.
@@ -25,8 +27,9 @@ type AIMessage struct {
 type AIAnalysis struct {
 	ID        int64  `json:"id"`
 	AnomalyID int64  `json:"anomaly_id"`
+	AlertID   int64  `json:"alert_id,omitempty"` // 0 for both: the review of everything
 	Title     string `json:"title"`
-	// Facts are the real values it was about, kept because the anomaly itself is deleted earlier.
+	// Facts are the real values it was about, kept because the anomaly or alert itself may be deleted earlier.
 	Facts     json.RawMessage `json:"facts"`
 	Created   int64           `json:"created"`
 	Started   int64           `json:"started,omitempty"`
@@ -53,11 +56,11 @@ type AIAnalysis struct {
 	Response      string  `json:"response,omitempty"` // body received
 }
 
-const aiCols = "id, anomaly_id, title, facts, created, started, finished, created_by, state, model, messages, names, max_tokens, estimate, cost, cost_estimated, input, cached, output, reasoning, duration_ms, answer, error, request, response"
+const aiCols = "id, anomaly_id, alert_id, title, facts, created, started, finished, created_by, state, model, messages, names, max_tokens, estimate, cost, cost_estimated, input, cached, output, reasoning, duration_ms, answer, error, request, response"
 
 func scanAI(row interface{ Scan(...any) error }) (a AIAnalysis, err error) {
 	var facts, messages, names string
-	if err = row.Scan(&a.ID, &a.AnomalyID, &a.Title, &facts, &a.Created, &a.Started, &a.Finished, &a.CreatedBy, &a.State, &a.Model, &messages, &names,
+	if err = row.Scan(&a.ID, &a.AnomalyID, &a.AlertID, &a.Title, &facts, &a.Created, &a.Started, &a.Finished, &a.CreatedBy, &a.State, &a.Model, &messages, &names,
 		&a.MaxTokens, &a.Estimate, &a.Cost, &a.CostEstimated, &a.Input, &a.Cached, &a.Output, &a.Reasoning, &a.DurationMS, &a.Answer, &a.Error, &a.Request, &a.Response); err != nil {
 		return a, err
 	}
@@ -75,9 +78,9 @@ func (s *Store) AddAIAnalysis(a AIAnalysis) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	res, err := s.db.Exec(`INSERT INTO ai_analyses (anomaly_id, title, facts, created, started, finished, created_by, state, model, messages, names, max_tokens, estimate, cost,
-		cost_estimated, input, cached, output, reasoning, duration_ms, answer, error, request, response) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.AnomalyID, a.Title, string(a.Facts), a.Created, a.Started, a.Finished, a.CreatedBy, a.State, a.Model, string(messages), string(names), a.MaxTokens, a.Estimate, a.Cost,
+	res, err := s.db.Exec(`INSERT INTO ai_analyses (anomaly_id, alert_id, title, facts, created, started, finished, created_by, state, model, messages, names, max_tokens, estimate, cost,
+		cost_estimated, input, cached, output, reasoning, duration_ms, answer, error, request, response) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.AnomalyID, a.AlertID, a.Title, string(a.Facts), a.Created, a.Started, a.Finished, a.CreatedBy, a.State, a.Model, string(messages), string(names), a.MaxTokens, a.Estimate, a.Cost,
 		a.CostEstimated, a.Input, a.Cached, a.Output, a.Reasoning, a.DurationMS, a.Answer, a.Error, a.Request, a.Response)
 	if err != nil {
 		return 0, err
@@ -117,9 +120,9 @@ func (s *Store) AIAnalyses(before int64, limit int) ([]AIAnalysis, error) {
 	return s.queryAI("ORDER BY id DESC LIMIT ?", limit)
 }
 
-// AIReviews lists the requests that are not about an anomaly, newest first.
+// AIReviews lists the requests about everything, newest first.
 func (s *Store) AIReviews(limit int) ([]AIAnalysis, error) {
-	return s.queryAI("WHERE anomaly_id = 0 ORDER BY id DESC LIMIT ?", limit)
+	return s.queryAI("WHERE anomaly_id = 0 AND alert_id = 0 ORDER BY id DESC LIMIT ?", limit)
 }
 
 // OpenAIAnalyses lists the requests without a result, oldest first.
@@ -129,12 +132,33 @@ func (s *Store) OpenAIAnalyses() ([]AIAnalysis, error) {
 
 // LastAIAnalyses returns the latest request about each anomaly since from.
 func (s *Store) LastAIAnalyses(from int64) (map[int64]AIAnalysis, error) {
-	list, err := s.queryAI("WHERE created >= ? ORDER BY id", from)
+	list, err := s.queryAI("WHERE created >= ? AND anomaly_id > 0 ORDER BY id", from)
 	out := make(map[int64]AIAnalysis, len(list))
 	for _, a := range list {
 		out[a.AnomalyID] = a
 	}
 	return out, err
+}
+
+// AlertAIAnalyses returns the latest request about each of the alerts.
+func (s *Store) AlertAIAnalyses(ids []int64) (map[int64]AIAnalysis, error) {
+	out := map[int64]AIAnalysis{}
+	for part := range slices.Chunk(ids, 500) {
+		args := make([]any, len(part))
+		for i, id := range part {
+			args[i] = id
+		}
+		list, err := s.queryAI("WHERE alert_id IN (?"+strings.Repeat(", ?", len(part)-1)+") ORDER BY id", args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range list {
+			if a.AlertID > 0 {
+				out[a.AlertID] = a
+			}
+		}
+	}
+	return out, nil
 }
 
 // AIAnalysis returns one request (ErrNotFound when unknown).

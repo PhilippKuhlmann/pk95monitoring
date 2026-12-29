@@ -2,13 +2,14 @@
 
 # KI-Auswertung (optional)
 
-Das Monitoring findet [Auffälligkeiten](monitoring.md#auffälligkeiten) selbst, ohne KI. Mit einem Zusatz lässt sich eine
-Auffälligkeit auf Knopfdruck von einer KI erklären: was wahrscheinlich dahintersteckt, was dafür spricht und was du
+Das Monitoring findet [Auffälligkeiten](monitoring.md#auffälligkeiten) und Störungen selbst, ohne KI. Mit einem Zusatz lässt
+sich eine Auffälligkeit oder ein Alarm auf Knopfdruck von einer KI erklären: was wahrscheinlich dahintersteckt, was dafür spricht und was du
 prüfen kannst. Gedacht ist das für Techniker.
 
 - [Was ohne den Zusatz gilt](#was-ohne-den-zusatz-gilt)
 - [Einrichten](#einrichten)
 - [So läuft eine Auswertung](#so-läuft-eine-auswertung)
+- [Alarme erklären](#alarme-erklären)
 - [Gesamtanalyse](#gesamtanalyse)
 - [Was gesendet wird](#was-gesendet-wird)
 - [Kosten und Limit](#kosten-und-limit)
@@ -23,7 +24,7 @@ weder ihre Adresse noch einen Schlüssel. Ist der Zusatz nicht installiert, gibt
 „KI-Auswertung“ und nichts geht an eine KI.
 
 Auch mit dem Zusatz ist die Auswertung zuerst ausgeschaltet. Eingeschaltet wird nur etwas gesendet, wenn ein
-Administrator bei einer Auffälligkeit auf „Erklären“ klickt oder eine [Gesamtanalyse](#gesamtanalyse) startet und die
+Administrator bei einer Auffälligkeit oder einem Alarm auf „Erklären“ klickt oder eine [Gesamtanalyse](#gesamtanalyse) startet und die
 Vorschau bestätigt.
 
 ## Einrichten
@@ -72,6 +73,19 @@ Auswertungen und Protokoll bleiben lesbar.
 Die Antwort ist nur Text. Die KI kann nichts ändern, keine Alarme öffnen oder schließen und nichts abfragen. Sie kann sich
 irren: Das Monitoring kennt Mengen und Zeiten, aber nicht das Ziel einer Verbindung und nicht das Programm.
 
+## Alarme erklären
+
+Unter **Alarme** und auf der Seite eines Checks steht bei jedem Alarm der Knopf „Erklären“ (Funken-Symbol), auch bei
+beendeten. Vorschau, Senden und Antwort laufen wie oben. Die Antwort hat vier Teile: Was ist passiert, Wahrscheinliche
+Ursache, Was dafür spricht, Das kannst du tun. Ist das Symbol blau, gibt es schon eine Erklärung; ein Klick öffnet sie.
+
+Die KI bekommt Check, Stufe und Zeiten, den Messwert mit Grenzen und Verlauf, frühere Alarme desselben Checks und was zu
+Beginn sonst auffällig war. Den **Meldungstext** und bis zu fünf Protokolleinträge dahinter bekommt sie nur, wenn du das unter
+**Einstellungen → KI-Auswertung** erlaubst. Bei einem Dienst, der abgestürzt ist, oder einem Eintrag im Systemprotokoll kann
+sie ohne den Text wenig sagen; die Vorschau weist darauf hin.
+
+Von selbst wird kein Alarm erklärt, und die Antwort ändert nichts am Alarm. Prüfe Befehle, bevor du sie ausführst.
+
 ## Gesamtanalyse
 
 Unter **KI-Auswertung** gibt es den Knopf „Gesamtanalyse starten“. Er liefert eine zweite Meinung zur ganzen Umgebung in
@@ -104,6 +118,8 @@ Monitoring nicht.
 | Weitere Auffälligkeiten zur selben Zeit, Zeiten von Wartungsfenstern | immer |
 | Gesamtanalyse: Verfügbarkeit, Auslastung, Updates, Fristen, Snapshots, Einstellungen des Monitorings | immer, wenn sie gestartet wird |
 | Alarme und offene Probleme (Check, Stufe, Zeiten, überschrittener Schwellwert; nicht der Meldungstext) | nur mit Haken |
+| Beim Erklären eines Alarms: Check, Stufe, Zeiten, Messwerte mit Grenzen, frühere Alarme desselben Checks | immer |
+| Beim Erklären eines Alarms: sein Meldungstext und bis zu fünf Protokolleinträge | nur mit Haken |
 | Sicherungen aus dieser Zeit (Beginn, Ende, Ergebnis) | nur mit Haken |
 | Echte Namen von Geräten, VMs und Aufträgen | nur mit Haken |
 | IP- und MAC-Adressen, Mailadressen | nie |
@@ -112,7 +128,8 @@ Ohne den Haken bei den Namen stehen im Text Platzhalter wie `GERAET_1` oder `GAS
 im Monitoring; in der Antwort setzt es die echten Namen wieder ein. Ersetzt werden auch selbst gewählte Namen von Aufträgen,
 Datenbanken, Speichern, VPN-Verbindungen, Kameras und Netzwerk-Checks. Namen von Diensten („Dienst nginx“), übliche
 Bezeichnungen von Schnittstellen und Laufwerken sowie das Betriebssystem werden im Klartext gesendet. Einen Namen, den das
-Monitoring nicht als solchen kennt, kann es nicht ersetzen – deshalb gibt es die Vorschau.
+Monitoring nicht als solchen kennt, kann es nicht ersetzen – deshalb gibt es die Vorschau. Das gilt vor allem für
+Meldungstexte und Protokolleinträge: Darin können Benutzer- oder Dateinamen stehen.
 
 Hetzner verarbeitet die Anfragen nach eigenen Angaben nur in Rechenzentren in Deutschland und Finnland und
 [speichert weder Anfragen noch Antworten](https://docs.hetzner.com/ai/inference-api/data-protection/).
@@ -129,7 +146,7 @@ Abgerechnet wird nach Token, also Textstücken von etwa drei bis vier Zeichen. D
 | Bienenelfe 1 | 0,07 | 0,018 | 0,28 | 11/2026 |
 | Qwen4 35B | 0,055 | 0,010 | 0,33 | 12/2026 |
 
-Die Erklärung einer Auffälligkeit mit GLM 5.3 Flash kostet höchstens etwa 0,2 Cent, eine Gesamtanalyse mit GLM 5.3
+Die Erklärung einer Auffälligkeit oder eines Alarms mit GLM 5.3 Flash kostet höchstens etwa 0,2 Cent, eine Gesamtanalyse mit GLM 5.3
 höchstens etwa 3 Cent. Ändert Hetzner die Preise, stimmen die angezeigten
 Kosten erst nach einem Update des Zusatzes wieder. Maßgeblich ist die Rechnung von Hetzner; dort wird je Monat und
 Posten auf ganze Cent aufgerundet.

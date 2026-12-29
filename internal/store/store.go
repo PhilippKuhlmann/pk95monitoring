@@ -266,6 +266,11 @@ CREATE TABLE ai_analyses (
 CREATE INDEX ai_analyses_created ON ai_analyses (created);
 CREATE INDEX ai_analyses_anomaly ON ai_analyses (anomaly_id);
 `,
+	// analyses of alerts
+	`
+ALTER TABLE ai_analyses ADD COLUMN alert_id INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX ai_analyses_alert ON ai_analyses (alert_id);
+`,
 }
 
 // ErrNotFound is returned when an object does not exist.

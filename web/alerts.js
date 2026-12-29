@@ -28,7 +28,7 @@ function alertIcon(a) {
 
 // alertsTable shows alerts like the problems of the overview. opts.mode "open" and "acked" list the
 // active alerts, each kind under its heading and sortable; "all" is the history by day. device and check false
-// leave out these columns; foot (the pages) goes below the table.
+// leave out these columns; foot (the pages) goes below the table; ai: the AI can be asked (bindAlertAI).
 function alertsTable(list, opts) {
   const now = nowSec(), mode = opts.mode || "all", hist = mode === "all", hasDev = !!opts.device, hasCheck = opts.check !== false;
   const rank = (a) => ({ Offline: 0, Kritisch: 1, Warnung: 2 })[alertWord(a)];
@@ -50,9 +50,9 @@ function alertsTable(list, opts) {
       hist && td("Dauer", dur, "pk-nowrap pk-col-800"),
       mode === "acked" && td("Quittiert", acked, "mo-acked"),
     ].filter(Boolean);
-    const act = a.ended ? "" : a.acked_by
+    const act = alertAIButton(a, opts.ai) + (a.ended ? "" : a.acked_by
       ? `<button class="pk-iconbtn" type="button" data-unack="${esc(a.id)}" data-pk-tip="Quittierung aufheben, der Alarm zählt wieder als offen" aria-label="Quittierung aufheben: ${label}">${icon("restore")}</button>`
-      : `<button class="pk-iconbtn" type="button" data-ack="${esc(a.id)}" data-ack-label="${label}" data-pk-tip="Quittieren" aria-label="${label} quittieren">${icon("check")}</button>`;
+      : `<button class="pk-iconbtn" type="button" data-ack="${esc(a.id)}" data-ack-label="${label}" data-pk-tip="Quittieren" aria-label="${label} quittieren">${icon("check")}</button>`);
     return `<tr${hasCheck ? ` class="mo-rowlink" data-href="${href}"` : ""}>${cells.join("")}<td class="pk-table__act">${act}</td></tr>`;
   };
   const head = (hist ? [hasDev && "Gerät und Dienst", "Zustand", "Meldung", "Zeit", "Dauer@800"] : ["Zustand", hasDev && "Gerät", "Problem", "Seit", mode === "acked" && "Quittiert"]).filter(Boolean);
@@ -75,7 +75,7 @@ function pagerHTML(r, noun) {
 }
 
 // pagedList shows a list of the API in pages of 100, newest first. o: url() without the paging, key
-// and noun of the entries, html(list, foot), emptyHTML(), bind(), alive() and moved(page), called
+// and noun of the entries, html(list, foot, answer), emptyHTML(), bind(), alive() and moved(page), called
 // when another page is shown. load(page) shows a page, jump("2026-12-08") the one with that day.
 function pagedList(box, o) {
   let page = 1, busy = 0, seq = 0;
@@ -91,7 +91,7 @@ function pagedList(box, o) {
     const ev = act && act.closest("[data-ev]");
     const sel = !act ? "" : act.dataset.pgK ? `[data-pg-k="${act.dataset.pgK}"]:not(:disabled)` : act.dataset.ack ? `[data-ack="${act.dataset.ack}"]` : act.dataset.unack ? `[data-unack="${act.dataset.unack}"]` : ev ? `[data-ev="${ev.dataset.ev}"] [data-ev-open]` : "";
     page = r.page;
-    box.innerHTML = list.length ? o.html(list, pagerHTML(r, o.noun)) : o.emptyHTML();
+    box.innerHTML = list.length ? o.html(list, pagerHTML(r, o.noun), r) : o.emptyHTML();
     const back = act && sel && qs(sel, box);
     if (back) back.focus({ preventScroll: true });
     if (!same && old && box.getBoundingClientRect().top < 64) box.scrollIntoView({ block: "start" });
@@ -131,9 +131,10 @@ function bindJump(el, jump) {
 async function alertsBlock(box, query, opts, alive) {
   if (!box.innerHTML.trim()) box.innerHTML = loadingPanel();
   const emptyHTML = () => empty(opts.emptyTitle, opts.emptyText || "", "", "bell");
+  let shown = [], ai = false;
   if (opts.mode !== "open" && opts.mode !== "acked") {
     const pl = pagedList(box, { url: () => `/api/alerts?${query}`, key: "alerts", noun: "Alarme", alive, emptyHTML, moved: opts.moved,
-      html: (list, foot) => alertsTable(list, { ...opts, foot }), bind: () => { bindAck(box, pl.refresh); bindRowLinks(box); } });
+      html: (list, foot, r) => { shown = list; ai = !!r.ai; return alertsTable(list, { ...opts, foot, ai }); }, bind: () => { bindAck(box, pl.refresh); bindAlertAI(box, shown, ai, pl.refresh); bindRowLinks(box); } });
     await pl.load(opts.page || 1);
     return pl;
   }
@@ -144,8 +145,9 @@ async function alertsBlock(box, query, opts, alive) {
       if (!alive()) return;
       list = list.concat(r.alerts || []);
     } while (r.more && (r.alerts || []).length);
-    keepView(box, () => { box.innerHTML = list.length ? alertsTable(list, opts) : emptyHTML(); });
+    keepView(box, () => { box.innerHTML = list.length ? alertsTable(list, { ...opts, ai: r.ai }) : emptyHTML(); });
     bindAck(box, refresh);
+    bindAlertAI(box, list, r.ai, refresh);
     bindRowLinks(box);
   };
   await refresh();
