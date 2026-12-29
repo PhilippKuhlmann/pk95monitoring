@@ -376,7 +376,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     const ae = document.activeElement, fk = ae && head.contains(ae) ? ae.getAttribute("data-fk") : null;
     if (alive()) drawTitle(`${dv.name} ${name}`);
     head.innerHTML = pageHead(`${esc(name)} ${pillH}`, sub,
-      `${ackB}${updB}${remB}${goneB}${impB}${modeB}${pollBtn(dv)}`, back) + top;
+      `${ackB}${alert ? alertAIButton(alert, data.ai, true) : ""}${updB}${remB}${goneB}${impB}${modeB}${pollBtn(dv)}`, back) + top;
     if (fk) { const n = qs(`[data-fk="${CSS.escape(fk)}"]`, head); if (n) n.focus({ preventScroll: true }); }
     bindPoll(head);
     const mb = qs("[data-ck-mode]", head);
@@ -413,6 +413,7 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
       const hint = dv.test ? "Das ganze Gerät ist als Testsystem markiert (unter „Bearbeiten“): für Berichte zählt keiner seiner Checks." : !r ? "Für Berichte: nur kritische Zeit betriebskritischer Checks senkt die Verfügbarkeit." : r.match === key ? "Eigene Einstellung für diesen Check." : `Zurzeit durch das Muster <code>${esc(r.match)}</code>.`;
       modeMenu(ib, { title: name, current: impM, hint, options: impactModes(impDef), onPick: (mo) => saveImpact(ib, (l) => setImpact(l, key, mo)) });
     };
+    if (alert) bindAlertAI(head, [alert], data.ai, () => Promise.all([loadHist(), reload()]));
     const ab = qs("[data-ack-alert]", head);
     if (ab) ab.onclick = () => ackDialog([ab.dataset.ackAlert], (check().c || {}).name || key, async () => {
       state.ovAt = 0;
@@ -543,9 +544,10 @@ PAGES["/devices/:id/checks/:key"] = async (el, token) => {
     if (!alive()) return;
     const list = (r.alerts || []).filter((a) => a.check_key === key);
     const nm = list.length ? list[0].check_name : "";
-    hist.innerHTML = list.length ? alertsTable(list, { device: false, check: false }) + (r.more ? `<p class="pk-muted pk-small">Nur die letzten 500 Alarme des Geräts sind berücksichtigt – ältere unter <a href="/alerts?tab=history" data-go>Alarme</a>.</p>` : "")
+    hist.innerHTML = list.length ? alertsTable(list, { device: false, check: false, ai: r.ai }) + (r.more ? `<p class="pk-muted pk-small">Nur die letzten 500 Alarme des Geräts sind berücksichtigt – ältere unter <a href="/alerts?tab=history" data-go>Alarme</a>.</p>` : "")
       : empty("Noch keine Alarme", "Dieser Check war bisher nicht auffällig.", "", "bell");
     bindAck(hist, () => Promise.all([loadHist(), reload()])); // the head shows the acknowledgement, too
+    bindAlertAI(hist, list, r.ai, () => Promise.all([loadHist(), reload()]));
     if (nm && !alertName) { alertName = nm; if (!check().c) drawHead(); }
   };
 

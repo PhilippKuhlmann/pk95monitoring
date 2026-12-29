@@ -153,9 +153,11 @@ func Write(data string) string {
 			Name  string   `json:"Thema"`
 			Facts []string `json:"Fakten"`
 		} `json:"Themen"`
-		A       entry   `json:"Auffälligkeit"`
-		Same    []entry `json:"Gleichzeitig auffällig"`
-		Backups []entry `json:"Sicherungen im Zeitraum"`
+		A       entry    `json:"Auffälligkeit"`
+		Alert   entry    `json:"Alarm"`
+		Before  []string `json:"Frühere Alarme dieses Checks in 30 Tagen"`
+		Same    []entry  `json:"Gleichzeitig auffällig"`
+		Backups []entry  `json:"Sicherungen im Zeitraum"`
 	}
 	err := json.Unmarshal([]byte(data), &d)
 	if err == nil && len(d.Topics) > 0 {
@@ -164,6 +166,9 @@ func Write(data string) string {
 			topics[t.Name] = t.Facts
 		}
 		return review(topics)
+	}
+	if err == nil && d.Alert != nil {
+		return alert(d.Alert, d.Before)
 	}
 	if err != nil || d.A == nil {
 		return "Dazu kann ich nichts sagen."
@@ -183,6 +188,29 @@ func Write(data string) string {
 		b.WriteString("Der Anstieg beginnt und endet zu festen Zeiten. Das passt eher zu einem geplanten Vorgang als zu einem Fehler.\n\n")
 	}
 	fmt.Fprintf(&b, "Das kannst du prüfen\n- Geplante Aufgaben und Sicherungen auf %s in dieser Zeit\n- Große neue Dateien aus dieser Nacht\n- Verbindungen in der Firewall, dort steht auch das Ziel", d.A["Gerät"])
+	return b.String()
+}
+
+// alert answers the question about an alert.
+func alert(a map[string]string, before []string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Was ist passiert\n%s meldet seit %s beim Check „%s“ die Stufe %s.", a["Gerät"], a["Beginn"], a["Check"], a["Stufe"])
+	if m := a["Meldung"]; m != "" {
+		fmt.Fprintf(&b, " Die Meldung lautet: %s", m)
+	}
+	b.WriteString("\n\nWahrscheinliche Ursache\n")
+	if strings.Contains(a["Meldung"], "statt üblich") {
+		b.WriteString("Vermutlich wird eine Platte nicht mehr mitgesichert, oder es wurden viele Daten gelöscht. Belegt ist beides nicht.")
+	} else {
+		b.WriteString("Die Daten nennen keine eindeutige Ursache.")
+	}
+	b.WriteString("\n\nWas dafür spricht\n")
+	if len(before) > 0 {
+		fmt.Fprintf(&b, "Der Check hat schon früher Alarm geschlagen, zuletzt %s. Das spricht für ein Problem, das wiederkehrt.", before[0])
+	} else {
+		b.WriteString("In den 30 Tagen davor gab es hier keinen Alarm. Es hat sich also vermutlich erst kürzlich etwas geändert.")
+	}
+	fmt.Fprintf(&b, "\n\nDas kannst du tun\n- Zuerst nachsehen, was auf %s kurz vor dem Beginn geändert wurde\n- Das Protokoll zu „%s“ ansehen\n- Die Einstellungen mit einem System vergleichen, das keinen Alarm hat", a["Gerät"], a["Check"])
 	return b.String()
 }
 

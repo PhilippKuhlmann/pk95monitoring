@@ -111,13 +111,18 @@ func (s *Server) getDevice(w http.ResponseWriter, r *http.Request) {
 			return out.withoutAccess()
 		}
 	}
+	views, err := s.C.AlertViews(s.C.ExplainAlerts(alerts))
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	st := s.C.Status(id)
 	// whether each check is business-critical by its kind, for the setting on the check page
 	critical := map[string]bool{}
 	for _, ck := range st.Checks {
 		critical[ck.Key] = d.DefaultCritical(ck.Key)
 	}
-	out := map[string]any{"device": view(d), "status": st, "alerts": alertList(s.C.ExplainAlerts(alerts)),
+	out := map[string]any{"device": view(d), "status": st, "alerts": views, "ai": s.C.AIReady(),
 		"windows": s.C.DeviceWindows(id), "critical_default": critical, "depends": s.C.Depends(id)}
 	out["icon"], out["icon_auto"] = s.C.DeviceIcon(id)
 	if d.Type != model.TypeAgent {
@@ -644,7 +649,14 @@ func (s *Server) alerts(w http.ResponseWriter, r *http.Request) {
 			fail(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, pageJSON("alerts", alertList(s.C.ExplainAlerts(list)), p, s.C.Settings().General.RetentionAlertDays))
+		views, err := s.C.AlertViews(s.C.ExplainAlerts(list))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		out := pageJSON("alerts", views, p, s.C.Settings().General.RetentionAlertDays)
+		out["ai"] = s.C.AIReady()
+		writeJSON(w, http.StatusOK, out)
 		return
 	}
 	list, err := s.C.St.Alerts(r.Context(), aq)
@@ -656,7 +668,12 @@ func (s *Server) alerts(w http.ResponseWriter, r *http.Request) {
 	if more {
 		list = list[:limit]
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"alerts": alertList(s.C.ExplainAlerts(list)), "more": more})
+	views, err := s.C.AlertViews(s.C.ExplainAlerts(list))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"alerts": views, "more": more, "ai": s.C.AIReady()})
 }
 
 func (s *Server) ackAlert(w http.ResponseWriter, r *http.Request) {

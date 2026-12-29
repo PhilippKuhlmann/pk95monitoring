@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"pk95monitoring/internal/aiproto"
+	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/store"
 )
 
@@ -55,6 +56,8 @@ type AISettings struct {
 	SendNames   bool `json:"send_names"`
 	SendAlerts  bool `json:"send_alerts"`
 	SendBackups bool `json:"send_backups"`
+	// SendMessages: the message of an alert that is explained and the log entries behind it.
+	SendMessages bool `json:"send_messages"`
 }
 
 // aiAddon is what is known about the add-on; only the hash of its token is stored.
@@ -315,7 +318,7 @@ type AIPreview struct {
 	ID           string            `json:"id"`
 	Title        string            `json:"title"`
 	Review       bool              `json:"review"`
-	Left         []string          `json:"left,omitempty"` // review: what the settings keep out
+	Left         []string          `json:"left,omitempty"` // what the settings keep out
 	Model        aiproto.Model     `json:"model"`
 	Provider     string            `json:"provider"`
 	Region       string            `json:"region"`
@@ -329,9 +332,14 @@ type AIPreview struct {
 
 	created time.Time
 	names   map[string]string
-	anomaly int64 // 0 = review
+	topic   AITopic
 	facts   json.RawMessage
 }
+
+// AITopic is what a request is about: an anomaly, an alert or, without both, everything (review).
+type AITopic struct{ Anomaly, Alert int64 }
+
+func (t AITopic) review() bool { return t == AITopic{} }
 
 // Placeholder stands for a name in the texts of a request.
 type Placeholder struct {
@@ -347,11 +355,12 @@ func placeholders(names map[string]string) []Placeholder {
 	return out
 }
 
-// draftAI writes a request: about an anomaly, or with ID 0 the review of everything.
-func (c *Core) draftAI(ctx context.Context, anomalyID int64, set AISettings) (AIPreview, error) {
-	p := AIPreview{anomaly: anomalyID, Review: anomalyID == 0, MaxTokens: aiMaxTokens}
+// draftAI writes a request.
+func (c *Core) draftAI(ctx context.Context, topic AITopic, set AISettings) (AIPreview, error) {
+	p := AIPreview{topic: topic, Review: topic.review(), MaxTokens: aiMaxTokens}
 	var facts any
-	if p.Review {
+	switch {
+	case p.Review:
 		messages, names, f, err := c.aiReview(ctx, set)
 		if err != nil {
 			return p, err
@@ -363,8 +372,22 @@ func (c *Core) draftAI(ctx context.Context, anomalyID int64, set AISettings) (AI
 		if !set.SendBackups {
 			p.Left = append(p.Left, "Sicherungen")
 		}
-	} else {
-		a, err := c.St.Anomaly(anomalyID)
+	case topic.Alert > 0:
+		a, err := c.St.Alert(ctx, topic.Alert)
+		if err != nil {
+			return p, err
+		}
+		a = c.ExplainAlerts([]model.Alert{a})[0]
+		if p.Messages, p.names, err = c.aiAlertRequest(ctx, a, set); err != nil {
+			return p, err
+		}
+		p.Title = a.DeviceName + " – " + cmp.Or(a.CheckName, a.CheckKey) + ": " + stateWord(a.Worst())
+		facts = aiAlertFacts{true, a.DeviceID, a.CheckKey, a.Worst(), a.WorstMessage(), a.Started, a.Ended}
+		if !set.SendMessages {
+			p.Left = append(p.Left, "Der Meldungstext")
+		}
+	default:
+		a, err := c.St.Anomaly(topic.Anomaly)
 		if err != nil {
 			return p, err
 		}
@@ -384,12 +407,21 @@ const reviewTitle = "Gesamtanalyse der letzten 30 Tage"
 
 // PreviewAI writes the request about an anomaly (0 = the review) without sending anything.
 func (c *Core) PreviewAI(ctx context.Context, anomalyID int64) (AIPreview, error) {
-	model, err := c.aiModel(anomalyID == 0)
+	return c.previewAI(ctx, AITopic{Anomaly: anomalyID})
+}
+
+// PreviewAlertAI writes the request about an alert without sending anything.
+func (c *Core) PreviewAlertAI(ctx context.Context, alertID int64) (AIPreview, error) {
+	return c.previewAI(ctx, AITopic{Alert: alertID})
+}
+
+func (c *Core) previewAI(ctx context.Context, topic AITopic) (AIPreview, error) {
+	mdl, err := c.aiModel(topic.review())
 	if err != nil {
 		return AIPreview{}, err
 	}
 	set := c.Settings().AI
-	p, err := c.draftAI(ctx, anomalyID, set)
+	p, err := c.draftAI(ctx, topic, set)
 	if err != nil {
 		return AIPreview{}, err
 	}
@@ -405,8 +437,8 @@ func (c *Core) PreviewAI(ctx context.Context, anomalyID int64) (AIPreview, error
 	if _, err := rand.Read(b); err != nil {
 		return AIPreview{}, err
 	}
-	p.ID, p.Model, p.InputTokens, p.Spent, p.Limit, p.created = hex.EncodeToString(b), model, aiproto.Estimate(size), spent.Cost, set.MonthlyLimit, c.Now()
-	p.Estimate = model.Cost(aiproto.Usage{Input: p.InputTokens, Output: p.MaxTokens})
+	p.ID, p.Model, p.InputTokens, p.Spent, p.Limit, p.created = hex.EncodeToString(b), mdl, aiproto.Estimate(size), spent.Cost, set.MonthlyLimit, c.Now()
+	p.Estimate = mdl.Cost(aiproto.Usage{Input: p.InputTokens, Output: p.MaxTokens})
 	c.ai.Lock()
 	defer c.ai.Unlock()
 	p.Provider, p.Region = c.ai.addon.Hello.Provider, c.ai.addon.Hello.Region
@@ -440,7 +472,7 @@ func (c *Core) StartAI(previewID, user string) (AIBrief, error) {
 	if sum.Cost+p.Estimate > limit {
 		return AIBrief{}, aiErr("Das Monatslimit von %s reicht nicht: verbraucht sind %s, diese Auswertung kostet höchstens %s.", fmtEUR(limit), fmtEUR(sum.Cost), fmtEUR(p.Estimate))
 	}
-	a := store.AIAnalysis{AnomalyID: p.anomaly, Title: p.Title, Facts: p.facts, Created: c.Now().Unix(), CreatedBy: user,
+	a := store.AIAnalysis{AnomalyID: p.topic.Anomaly, AlertID: p.topic.Alert, Title: p.Title, Facts: p.facts, Created: c.Now().Unix(), CreatedBy: user,
 		State: store.AIQueued, Model: p.Model.ID, Messages: p.Messages, Names: p.names, MaxTokens: p.MaxTokens, Estimate: p.Estimate, Cost: p.Estimate, CostEstimated: true}
 	if a.ID, err = c.St.AddAIAnalysis(a); err != nil {
 		return AIBrief{}, err
@@ -574,21 +606,21 @@ func (c *Core) aiTick() {
 	}
 }
 
-// ExampleAI stores a finished analysis (anomaly 0 = the review) as if the add-on had delivered it (demo).
-func (c *Core) ExampleAI(ctx context.Context, anomalyID int64, m aiproto.Model, user string, answer func(messages []store.AIMessage) aiproto.Result) error {
-	p, err := c.draftAI(ctx, anomalyID, c.Settings().AI)
+// ExampleAI stores a finished analysis as if the add-on had delivered it (demo).
+func (c *Core) ExampleAI(ctx context.Context, topic AITopic, m aiproto.Model, user string, answer func(messages []store.AIMessage) aiproto.Result) error {
+	p, err := c.draftAI(ctx, topic, c.Settings().AI)
 	if err != nil {
 		return err
 	}
 	r, now := answer(p.Messages), c.Now().Unix()
 	u := r.Usage
-	_, err = c.St.AddAIAnalysis(store.AIAnalysis{AnomalyID: anomalyID, Title: p.Title, Facts: p.facts, Created: now - 600, Started: now - 598, Finished: now - 598 + r.DurationMS/1000, CreatedBy: user,
+	_, err = c.St.AddAIAnalysis(store.AIAnalysis{AnomalyID: topic.Anomaly, AlertID: topic.Alert, Title: p.Title, Facts: p.facts, Created: now - 600, Started: now - 598, Finished: now - 598 + r.DurationMS/1000, CreatedBy: user,
 		State: store.AIDone, Model: m.ID, Messages: p.Messages, Names: p.names, MaxTokens: p.MaxTokens, Estimate: m.Cost(aiproto.Usage{Input: u.Input * 3 / 2, Output: p.MaxTokens}), Cost: m.Cost(u),
 		Input: u.Input, Cached: u.Cached, Output: u.Output, Reasoning: u.Reasoning, DurationMS: r.DurationMS, Answer: r.Text, Request: r.Request, Response: r.Response})
 	return err
 }
 
-// AIBrief is an analysis as everybody sees it next to the anomaly.
+// AIBrief is an analysis as everybody sees it next to the anomaly or alert.
 type AIBrief struct {
 	ID        int64  `json:"id"`
 	AnomalyID int64  `json:"anomaly_id"`

@@ -220,6 +220,23 @@ func (s *Store) AlertsBetween(ctx context.Context, from, to int64) ([]model.Aler
 	return s.queryAlerts(ctx, "WHERE started < ? AND (ended = 0 OR ended > ?) ORDER BY started, id", to, from)
 }
 
+// Alert returns one alert (ErrNotFound when unknown).
+func (s *Store) Alert(ctx context.Context, id int64) (model.Alert, error) {
+	list, err := s.queryAlerts(ctx, "WHERE id = ?", id)
+	if err == nil && len(list) == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return model.Alert{}, err
+	}
+	return list[0], nil
+}
+
+// AlertsOfCheck lists the alerts of a check that started in from..to, newest first, without the one with the ID not.
+func (s *Store) AlertsOfCheck(ctx context.Context, device, check string, from, to, not int64) ([]model.Alert, error) {
+	return s.queryAlerts(ctx, "WHERE device_id = ? AND check_key = ? AND started >= ? AND started <= ? AND id != ? ORDER BY id DESC", device, check, from, to, not)
+}
+
 // PruneAlerts deletes alerts that ended before olderThan (unix seconds). Active alerts stay.
 func (s *Store) PruneAlerts(olderThan int64) error {
 	_, err := s.db.Exec("DELETE FROM alerts WHERE ended > 0 AND ended < ?", olderThan)

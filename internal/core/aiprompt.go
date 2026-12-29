@@ -103,7 +103,7 @@ func (c *Core) aiRequest(ctx context.Context, a store.Anomaly, set AISettings) (
 		d.Same = append(d.Same, c.aiSubject(p, x))
 	}
 	if set.SendAlerts {
-		list, err := c.aiAlerts(ctx, p, a)
+		list, err := c.aiAlerts(ctx, p, a, 0)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -115,14 +115,20 @@ func (c *Core) aiRequest(ctx context.Context, a store.Anomaly, set AISettings) (
 	}
 	d.Maint = c.aiMaintenance(a)
 
+	m, err := aiMessages(aiInstructions, d)
+	return m, p.names, err
+}
+
+// aiMessages are the instructions and, in a message of their own, the data.
+func aiMessages(instructions string, data any) ([]store.AIMessage, error) {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(d); err != nil {
-		return nil, nil, err
+	if err := enc.Encode(data); err != nil {
+		return nil, err
 	}
-	return []store.AIMessage{{Role: "system", Content: aiInstructions}, {Role: "user", Content: strings.TrimSpace(b.String())}}, p.names, nil
+	return []store.AIMessage{{Role: "system", Content: instructions}, {Role: "user", Content: strings.TrimSpace(b.String())}}, nil
 }
 
 // aiMaintenance lists the maintenance windows of the device around the anomaly, without their names.
@@ -155,15 +161,22 @@ func (c *Core) aiSubject(p *pseudonyms, a store.Anomaly) aiSubject {
 	if a.Instance != "" && !model.GuestCheck(a.CheckKey) && !strings.HasPrefix(a.CheckKey, "net:") {
 		s.Part = p.part(a.Instance)
 	}
+	s.Kind = c.aiKind(a.DeviceID)
+	return s
+}
+
+// aiKind says what a device is, "" when it is gone.
+func (c *Core) aiKind(id string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if d, ok := c.devices[a.DeviceID]; ok {
-		s.Kind = typeLabel(d.Type)
-		if d.Agent != nil && d.Agent.Platform != "" {
-			s.Kind = "Server, " + clipText(platformTitle(d.Agent.Platform), 60)
-		}
+	d, ok := c.devices[id]
+	switch {
+	case !ok:
+		return ""
+	case d.Agent != nil && d.Agent.Platform != "":
+		return "Server, " + clipText(platformTitle(d.Agent.Platform), 60)
 	}
-	return s
+	return typeLabel(d.Type)
 }
 
 func platformTitle(p string) string {
@@ -242,12 +255,14 @@ func (c *Core) aiCourse(a store.Anomaly) ([]string, error) {
 	return out, nil
 }
 
-func (c *Core) aiAlerts(ctx context.Context, p *pseudonyms, a store.Anomaly) ([]aiAlert, error) {
+// aiAlerts lists the alerts around the anomaly but the one with the ID not.
+func (c *Core) aiAlerts(ctx context.Context, p *pseudonyms, a store.Anomaly, not int64) ([]aiAlert, error) {
 	out := []aiAlert{}
 	list, err := c.St.AlertsBetween(ctx, a.Started-aiAround, a.Ended+aiAround)
 	if err != nil {
 		return nil, err
 	}
+	list = slices.DeleteFunc(list, func(x model.Alert) bool { return x.ID == not })
 	// Those of the device first, then those that began closest to it.
 	slices.SortStableFunc(list, func(x, y model.Alert) int {
 		if own := (x.DeviceID == a.DeviceID); own != (y.DeviceID == a.DeviceID) {
@@ -367,14 +382,17 @@ func guestName(check string) string {
 func isNumber(s string) bool { _, err := strconv.Atoi(s); return err == nil }
 
 // cleanName makes one short line of a name from outside.
-func cleanName(s string) string {
+func cleanName(s string) string { return clipText(cleanLine(s), 100) }
+
+// cleanLine makes one line of a text from outside.
+func cleanLine(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return ' '
 		}
 		return r
 	}, strings.ToValidUTF8(s, "?"))
-	return clipText(strings.Join(strings.Fields(s), " "), 100)
+	return strings.Join(strings.Fields(s), " ")
 }
 
 func clipText(s string, n int) string {
@@ -480,7 +498,7 @@ var (
 	reMAC  = regexp.MustCompile(`(?i)\b[0-9a-f]{2}([:-][0-9a-f]{2}){5}\b`)
 	reIP   = regexp.MustCompile(`(?i)[0-9a-f]*:[0-9a-f:]*:[0-9a-f:.]*|\b\d{1,3}(\.\d{1,3}){3}\b`)
 	reHost = regexp.MustCompile(`(?i)\b[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}\b`)
-	reFile = regexp.MustCompile(`(?i)\.(service|timer|socket|mount|exe|dll|conf|log)$`) // no host names
+	reFile = regexp.MustCompile(`(?i)\.(service|timer|socket|mount|slice|scope|target|exe|dll|conf|log)$`) // no host names
 )
 
 // text replaces addresses and, unless they may stay, the known names inside of a text.

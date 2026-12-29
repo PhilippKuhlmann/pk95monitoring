@@ -241,7 +241,7 @@ func demoAnomalies(c *core.Core) {
 		return
 	}
 	s := c.Settings()
-	s.AI.Enabled, s.AI.SendAlerts, s.AI.SendBackups = true, true, true
+	s.AI.Enabled, s.AI.SendAlerts, s.AI.SendBackups, s.AI.SendMessages = true, true, true, true
 	if errs, err := c.SaveSettings(s); err != nil || len(errs) > 0 {
 		log.Printf("demo: ai settings: %v %v", errs, err)
 	}
@@ -261,18 +261,26 @@ func demoAnomalies(c *core.Core) {
 	if i < 0 {
 		return
 	}
-	demoAnswer(c, list[i].ID, aiproto.Model{ID: aiproto.DefaultModel, Input: .10, Cached: .025, Output: .40}, 180, 4300)
+	demoAnswer(c, core.AITopic{Anomaly: list[i].ID}, aiproto.Model{ID: aiproto.DefaultModel, Input: .10, Cached: .025, Output: .40}, 180, 4300)
 }
 
-// demoReview has the whole demo reviewed once.
+// demoReview has the whole demo reviewed and one of its alerts explained once.
 func demoReview(c *core.Core) {
+	if open, err := c.St.ActiveAlerts(); err == nil {
+		i := slices.IndexFunc(open, func(a model.Alert) bool { return a.DeviceID == "demo-pve" && a.CheckKey == "pve:bak:102" })
+		if i >= 0 {
+			if asked, err := c.St.AlertAIAnalyses([]int64{open[i].ID}); err == nil && len(asked) == 0 {
+				demoAnswer(c, core.AITopic{Alert: open[i].ID}, aiproto.Model{ID: aiproto.DefaultModel, Input: .10, Cached: .025, Output: .40}, 210, 5100)
+			}
+		}
+	}
 	if list, err := c.St.AIReviews(1); err == nil && len(list) == 0 {
-		demoAnswer(c, 0, aiproto.Model{ID: aiproto.DefaultReviewModel, Input: .63, Cached: .158, Output: 2.52}, 900, 21400)
+		demoAnswer(c, core.AITopic{}, aiproto.Model{ID: aiproto.DefaultReviewModel, Input: .63, Cached: .158, Output: 2.52}, 900, 21400)
 	}
 }
 
-func demoAnswer(c *core.Core, anomaly int64, m aiproto.Model, thought int, ms int64) {
-	if err := c.ExampleAI(context.Background(), anomaly, m, "demo", func(messages []store.AIMessage) aiproto.Result {
+func demoAnswer(c *core.Core, topic core.AITopic, m aiproto.Model, thought int, ms int64) {
+	if err := c.ExampleAI(context.Background(), topic, m, "demo", func(messages []store.AIMessage) aiproto.Result {
 		r := aiproto.Result{Text: fakehetzner.Write(messages[len(messages)-1].Content), DurationMS: ms}
 		for _, x := range messages {
 			r.Usage.Input += fakehetzner.Tokens(x.Content)

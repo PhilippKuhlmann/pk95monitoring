@@ -35,6 +35,7 @@ body:not([data-role="admin"]) #page a:not(.pk-btn):is([href^="/settings"], [href
 .mo-review ul { display: grid; gap: var(--pk-space-2); margin: 0; padding-left: 20px; list-style: disc; line-height: 1.6; overflow-wrap: anywhere; }
 .pk .mo-ref { text-decoration: none; }
 .mo-anomalies .pk-table__act { white-space: nowrap; }
+.pk .mo-ai__has { color: var(--pk-blue-ink); }
 
 /* ---- overview and lists ---- */
 .mo-tiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); }
