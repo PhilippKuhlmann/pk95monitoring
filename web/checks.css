@@ -119,6 +119,12 @@
 .mo-menu button { align-items: flex-start; white-space: normal; text-align: left; }
 .mo-menu button > span { flex: 1; min-width: 0; }
 .mo-menu small { display: block; color: var(--pk-muted); font-weight: 400; }
+/* the guests have three columns with a bar */
+@media (min-width: 641px) and (max-width: 1279px) {
+  .pk-table[data-table="guests"] .pk-usage { min-width: 90px; }
+  .pk-table[data-table="guests"] :is(th, td) { padding-left: 8px; padding-right: 8px; }
+  .pk-table[data-table="guests"] :is(th, td):first-child { padding-left: 16px; }
+}
 /* four columns with a button stay inside a narrow window */
 @media (min-width: 641px) and (max-width: 799px) {
   .pk-table.mo-svc :is(th, td) { padding-left: 8px; padding-right: 8px; }
