@@ -609,15 +609,15 @@ function limitsOf(dv, c, n) {
 const usageTd = (label, p, sub = "", limits = "") => td(label, isNum(p) ? pctBar(p, "", limits) + (sub ? `<small>${sub}</small>` : "") : DASH, "", isNum(p) ? p : "");
 
 const KIND_VIEWS = {
-  node: (list, dv) => tableOf("nodes", ["Knoten", "Zustand", "CPU", "Arbeitsspeicher", "Root-Platte", "Laufzeit", "~CPU · 6 Std."], list.map((c) => {
+  node: (list, dv) => tableOf("nodes", ["Knoten", "Zustand", "CPU", "Arbeitsspeicher", "Root-Platte", "Laufzeit@800", "~CPU · 6 Std."], list.map((c) => {
     const mu = mval(c, "mem.used"), mtot = mval(c, "mem.total"), agf = (c.facts || {}).Agent, io = mval(c, "cpu.iowait"), up = mval(c, "uptime");
     return `<tr class="mo-rowlink" ${rowLink(dv.id, c)}><td>${ckLink(dv.id, c, `<b>${esc(c.name)}</b>`)}${c.state === "ok" ? "" : whyHTML(c)}${agf ? `<small data-pk-tip="Zugeordneter Agent">Agent ${esc(agf)}</small>` : ""}</td>
       ${stateTd(c)}${usageTd("CPU", mval(c, "cpu.usage"), isNum(io) ? `<span data-pk-tip="Anteil der Zeit, in der die CPUs auf Datenträger warten">IO-Wartezeit ${esc(fmtPct(io))}</span>` : "", limitsOf(dv, c, "cpu.usage"))}
       ${usageTd("Arbeitsspeicher", mval(c, "mem.usage"), mtot ? `${fmtBytes(mu)} von ${fmtBytes(mtot)}` : "", limitsOf(dv, c, "mem.usage"))}${usageTd("Root-Platte", mval(c, "disk.usage"), "", limitsOf(dv, c, "disk.usage"))}
-      ${td("Laufzeit", esc(isNum(up) ? fmtUptime(up) : "—"), "pk-nowrap", up ?? "")}${sparkTd(dv.id, c, "cpu.usage")}${actTd(c)}</tr>`;
+      ${td("Laufzeit", esc(isNum(up) ? fmtUptime(up) : "—"), "pk-nowrap pk-col-800", up ?? "")}${sparkTd(dv.id, c, "cpu.usage")}${actTd(c)}</tr>`;
   })),
   // the disk column only with containers of Proxmox VE: nobody else reports how full a guest is
-  guest: (list, dv, disk = list.some((c) => isNum(mval(c, "guest.disk")))) => tableOf("guests", ["Gast", "Zustand", "Status", "CPU", "Arbeitsspeicher", ...(disk ? ["Root-Platte"] : []), "#Netz ein/aus" + (disk ? "@1440" : ""), "~CPU · 6 Std."], [...list].sort((a, b) => RANK[b.state] - RANK[a.state] || (parseInt(a.key.split(":")[2], 10) || 0) - (parseInt(b.key.split(":")[2], 10) || 0) || String(a.name).localeCompare(String(b.name), "de", { numeric: true })).map((c) => {
+  guest: (list, dv, disk = list.some((c) => isNum(mval(c, "guest.disk")))) => tableOf("guests", ["Gast", "Zustand", "Status", "CPU", "Arbeitsspeicher", ...(disk ? ["Root-Platte"] : []), "#Netz ein/aus" + (disk ? "@1440" : "@800"), "~CPU · 6 Std."], [...list].sort((a, b) => RANK[b.state] - RANK[a.state] || (parseInt(a.key.split(":")[2], 10) || 0) - (parseInt(b.key.split(":")[2], 10) || 0) || String(a.name).localeCompare(String(b.name), "de", { numeric: true })).map((c) => {
     const kind = c.key.startsWith("pve:ct:") ? "CT" : c.key.startsWith("docker:ct:") ? "Docker" : "VM", name = c.name.replace(/^(VM|CT|Container)\s+/, "");
     // the message of Proxmox VE repeats values that have a column of their own here
     const st = c.reason || !c.key.startsWith("pve:") ? c : { ...c, msg: String(c.msg || "").split(" · ").filter((x) => !/^(CPU|RAM|Platte) \d/.test(x)).join(" · ") };
@@ -625,7 +625,7 @@ const KIND_VIEWS = {
     const snap = isNum(sa) ? `<small${sa >= 7 ? ' class="mo-yellow"' : ""}>${sn > 1 ? `${sn} Snapshots, ältester` : "Snapshot"}${sa < 1 ? " von heute" : sa < 2 ? " von gestern" : `${sn > 1 ? " " : ", "}${Math.floor(sa)} Tage alt`}</small>` : "";
     return `<tr class="mo-rowlink" ${rowLink(dv.id, c)}><td data-value="${esc(name)}">${pill(kind)} ${ckLink(dv.id, c, `<b>${esc(name)}</b>`)}${pendingTag(c)}${snap}</td>
       ${stateTd(c)}${td("Status", reasonHTML(st, "—"))}${usageTd("CPU", mval(c, "guest.cpu"), "", limitsOf(dv, c, "guest.cpu"))}${usageTd("Arbeitsspeicher", mval(c, "guest.mem"), mu ? fmtBytes(mu) : "", limitsOf(dv, c, "guest.mem"))}${disk ? usageTd("Root-Platte", mval(c, "guest.disk"), (c.facts || {})["Root-Platte"] ? `von ${esc(c.facts["Root-Platte"])}` : "", limitsOf(dv, c, "guest.disk")) : ""}
-      ${td("Netz ein/aus", isNum(nin) ? `${esc(fmtVal(nin, "B/s"))}<small>${esc(fmtVal(mval(c, "guest.netout"), "B/s"))}</small>` : DASH, "pk-table__num" + (disk ? " pk-col-1440" : ""), nin ?? "")}${sparkTd(dv.id, c, "guest.cpu")}${actTd(c)}</tr>`;
+      ${td("Netz ein/aus", isNum(nin) ? `${esc(fmtVal(nin, "B/s"))}<small>${esc(fmtVal(mval(c, "guest.netout"), "B/s"))}</small>` : DASH, "pk-table__num" + (disk ? " pk-col-1440" : " pk-col-800"), nin ?? "")}${sparkTd(dv.id, c, "guest.cpu")}${actTd(c)}</tr>`;
   })),
   storage: (list, dv) => tableOf("storage", ["Speicher", "Zustand", "Belegung", "#Frei", "~Belegung · 6 Std."], [...list].sort(stateFirst).map((c) => {
     const u = firstMetric(c, (m) => mUnit(m) === "%"), used = firstMetric(c, (m) => /\.used$/.test(m.n)), tot = firstMetric(c, (m) => /\.total$/.test(m.n));
