@@ -16,7 +16,7 @@ import (
 )
 
 // The monthly report: on the first of a month (from reportHour on) the availability report of
-// the previous month is mailed with the SMTP settings of the notifications – whether or not
+// the previous month is mailed the way the notifications are – whether or not
 // mail notifications are on – to its own recipients (default: the notification recipients).
 
 const (
@@ -75,8 +75,8 @@ func validateReport(s *Settings, errs map[string]string) {
 	}
 	if r.Enabled {
 		switch {
-		case s.Notify.SMTPHost == "" || s.Notify.MailFrom == "":
-			errs["report.enabled"] = "Zuerst unter „E-Mail“ den SMTP-Server und den Absender eintragen."
+		case !s.Notify.MailReady():
+			errs["report.enabled"] = "Zuerst unter „Benachrichtigungen“ den E-Mail-Versand einrichten: SMTP-Server und Absender oder Microsoft 365."
 		case len(s.reportRecipients()) == 0:
 			errs["report.mail_to"] = "Mindestens einen Empfänger angeben."
 		}
@@ -220,8 +220,8 @@ func (c *Core) sendReport(ctx context.Context, month time.Time) error {
 	automatic := month.Format("2006-01") == this.AddDate(0, -1, 0).Format("2006-01")
 	s := c.Settings()
 	to := s.reportRecipients()
-	if s.Notify.SMTPHost == "" || s.Notify.MailFrom == "" || len(to) == 0 {
-		return errors.New("Für den Monatsbericht SMTP-Server, Absender und Empfänger eintragen")
+	if !s.Notify.MailReady() || len(to) == 0 {
+		return errors.New("Für den Monatsbericht den E-Mail-Versand einrichten und Empfänger eintragen")
 	}
 	m, err := c.ReportMessage(ctx, month)
 	if err != nil {

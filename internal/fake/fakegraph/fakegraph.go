@@ -2,7 +2,8 @@
 // Graph that internal/collect/m365 reads, for tests and the demo: the tenant "Muster GmbH"
 // with Entra Connect, four domains (one unverified), licenses (one in its grace period, a
 // Copilot trial ending soon), app registrations with expiring secrets and an Exchange Online
-// incident. Point m365.Collector.LoginURL and GraphURL at URL().
+// incident. It also takes mails and lets an app for them be made (mail.go), as internal/graph
+// asks for. Point m365.Collector.LoginURL and GraphURL at URL().
 package fakegraph
 
 import (
@@ -35,6 +36,8 @@ type Server struct {
 	denied   map[string]bool // path prefixes answered with 403
 	syncAge  time.Duration
 	incident bool
+
+	mails mails // sending mails, mail.go
 }
 
 // New starts the simulation.
@@ -83,6 +86,9 @@ func graphErr(w http.ResponseWriter, status int, code, msg string) {
 
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	if s.Intercept(w, r) {
+		return
+	}
+	if s.mail(w, r) {
 		return
 	}
 	if strings.HasSuffix(r.URL.Path, "/oauth2/v2.0/token") {

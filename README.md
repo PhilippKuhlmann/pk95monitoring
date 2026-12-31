@@ -36,7 +36,7 @@ Oberfläche: was sie bedeuten und was zu tun ist.
 Dazu kommen:
 
 - **Eigene Dashboards** aus Balken, Säulen, Torten, Ringen, Tachos, Ampelbalken, Verläufen, Zahlen, offenen Problemen, Netzwerkkarte, Text und Uhr, z. B. für alle Hardware-Server – auch im Vollbild auf dem Fernseher, etwa mit einem Raspberry Pi. Die Übersichtsseite lässt sich genauso frei gestalten
-- **Alarme** per E-Mail, Telegram, ntfy, Gotify oder Webhook – mit Regeln, Eskalation, Ruhezeiten und Wartungsfenstern
+- **Alarme** per E-Mail (SMTP oder Microsoft 365), Telegram, ntfy, Gotify oder Webhook – mit Regeln, Eskalation, Ruhezeiten und Wartungsfenstern
 - **Abhängigkeiten:** Fällt ein Switch aus, meldet sich nur er und nicht jedes Gerät dahinter
 - **Netzwerkkarte**, die zeigt, welches Gerät und welche VM hinter welchem Gerät hängt
 - **Statusseiten** für Kunden hinter einem geheimen Link, je Seite für die letzte Stunde, 24 Stunden oder 30 Tage

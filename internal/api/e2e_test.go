@@ -546,7 +546,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("central %v", cen)
 	}
 	b, _ := json.Marshal(set)
-	if bytes.Contains(b, []byte("secret")) {
+	if bytes.Contains(b, []byte("hook-secret")) || bytes.Contains(b, []byte("central-secret")) { // the values: fields may be called so
 		t.Errorf("secret in settings: %s", b)
 	}
 

@@ -225,8 +225,9 @@ func (c *Core) Overview(ctx context.Context) (Overview, error) {
 		return Overview{}, err
 	}
 	t, offline, problems, infos := c.dashboard(now, nil)
+	keyEnds, _, _ := c.GraphKeyEnds()
 	return Overview{Counts: n, Totals: t, Offline: offline, Problems: problems, Infos: infos, Devices: rows, Alerts: alerts,
-		Events: events, Recent: recent, Groups: c.Groups(), Outlook: c.outlook(nil), NotifyFailed: c.NotifyFailures()}, nil
+		Events: events, Recent: recent, Groups: c.Groups(), Outlook: c.outlook(nil), NotifyFailed: c.NotifyFailures(), MailKeyEnds: keyEnds}, nil
 }
 
 // deviceSummary is a device of the external API; a parent includes its attached agents

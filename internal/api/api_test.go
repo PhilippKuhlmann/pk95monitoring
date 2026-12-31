@@ -114,19 +114,19 @@ func TestRedactDevice(t *testing.T) {
 func TestRedactSettings(t *testing.T) {
 	s := core.Settings{
 		General: core.GeneralSettings{Instance: "Muster", RetentionRawDays: 2},
-		Notify:  notify.Settings{MailEnabled: true, SMTPHost: "mail", SMTPPass: "pw", TelegramToken: "1:AA", TelegramChat: "42"},
+		Notify:  notify.Settings{MailEnabled: true, SMTPHost: "mail", SMTPPass: "pw", GraphSecret: "gs", TelegramToken: "1:AA", TelegramChat: "42"},
 		Central: core.CentralSettings{Enabled: true, URL: "https://central", Token: "tok", Interval: 5},
 		Agent:   core.AgentSettings{AutoUpdate: true},
 	}
 	b, _ := json.Marshal(redactSettings(s))
-	for _, secret := range []string{`"pw"`, `"1:AA"`, `"tok"`} {
+	for _, secret := range []string{`"pw"`, `"gs"`, `"1:AA"`, `"tok"`} {
 		if strings.Contains(string(b), secret) {
 			t.Errorf("secret %s in %s", secret, b)
 		}
 	}
 	m := toMap(t, redactSettings(s))
 	n := m["notify"].(map[string]any)
-	if n["smtp_password"] != "" || n["has_smtp_password"] != true || n["has_hook_token"] != false || n["has_telegram_token"] != true ||
+	if n["smtp_password"] != "" || n["has_smtp_password"] != true || n["graph_secret"] != "" || n["has_graph_secret"] != true || n["has_hook_token"] != false || n["has_telegram_token"] != true ||
 		n["telegram_token"] != "" || n["smtp_host"] != "mail" || n["telegram_chat"] != "42" || n["mail_enabled"] != true {
 		t.Errorf("notify %v", n)
 	}

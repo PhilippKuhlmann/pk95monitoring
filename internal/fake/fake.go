@@ -119,6 +119,8 @@ func Setup(c *core.Core) (stop func(), err error) {
 	// The demo's Microsoft 365 tenant is simulated; real tenants added in the demo would be
 	// asked there too.
 	c.M365.LoginURL, c.M365.GraphURL = graph.URL(), graph.URL()
+	c.Graph.Login, c.Graph.API = graph.URL(), graph.URL()+"/v1.0"
+	graph.TypeAfter(8 * time.Second) // nobody can type in the code of a simulated Microsoft
 	web := httptest.NewTLSServer(http.HandlerFunc(demoPage))
 	plain := httptest.NewServer(http.HandlerFunc(demoPage))
 	closeAll := func() {
