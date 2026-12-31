@@ -138,6 +138,10 @@ func TestBackupTasksUnreadable(t *testing.T) {
 
 func TestJobHistorySurvivesFailures(t *testing.T) {
 	srv, c, d := setup(t)
+	// Between 00:00 and 01:45 the fake moves its nightly runs along with the clock (lastBackupRun),
+	// so every poll would see new tasks. Real ones keep their time: start at noon.
+	now := srv.Now()
+	srv.Advance(time.Date(now.Year(), now.Month(), now.Day()+1, 12, 0, 0, 0, now.Location()).Sub(now))
 	for range 4 {
 		collect(t, c, d)
 	}
