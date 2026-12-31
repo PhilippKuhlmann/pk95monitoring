@@ -212,7 +212,7 @@ Ordner samt Unterordnern:
 Unter **Einstellungen → Benachrichtigungen**, mit „Melden ab“ (alles inkl. „Wieder OK“, Warnungen oder nur
 kritische Alarme) und „Testnachricht senden“:
 
-- **E-Mail** über SMTP (STARTTLS, TLS oder unverschlüsselt). Lehnt der Mailserver einzelne Empfänger ab, bekommen die
+- **E-Mail** über SMTP (STARTTLS, TLS oder unverschlüsselt) oder über [Microsoft 365](#e-mails-über-microsoft-365). Lehnt der Mailserver einzelne Empfänger ab, bekommen die
   übrigen die Nachricht trotzdem; die abgelehnten Adressen nennt die Fehlermeldung.
 - **Telegram:** Bot bei @BotFather anlegen (`/newbot`), dem Bot schreiben oder ihn in die Gruppe aufnehmen, dann
   „Chat-ID ermitteln“.
@@ -221,7 +221,7 @@ kritische Alarme) und „Testnachricht senden“:
   dabei erhalten bleibt (HTTP 307 und 308). Sonst nennt die Fehlermeldung das Ziel – dann die endgültige Adresse eintragen.
 
 Gespeicherte Passwörter und Tokens bleiben beim Speichern oder Testen nur erhalten, solange Server und Port (bei
-E-Mail) bzw. die Adresse (Webhook, Zentrale) gleich bleiben. Wer die Adresse ändert, gibt das Passwort neu ein – so
+E-Mail), die App (bei Microsoft 365) bzw. die Adresse (Webhook, Zentrale) gleich bleiben. Wer die Adresse ändert, gibt das Passwort neu ein – so
 gehen gespeicherte Zugangsdaten nie an einen anderen Server.
 
 **Wenn ein Weg gerade nicht geht** (Internet oder Mailserver weg), versucht der Server es nach 1, 5 und 15 Minuten und
@@ -261,6 +261,49 @@ Wer über mehrere Regeln dran ist, bekommt jede Meldung nur einmal. Systemmeldun
 höchstens 50 neue Alarme. Was darüber hinausgeht, fasst eine Nachricht „Gerät: viele Meldungen auf einmal“
 zusammen; die Alarme selbst stehen trotzdem unter **Alarme**. So kann ein Gerät mit sehr vielen Checks (oder ein
 manipulierter Agent) die Benachrichtigungswege nicht fluten.
+
+### E-Mails über Microsoft 365
+
+Microsoft lässt fremde Programme kaum noch mit Benutzername und Passwort an ein Postfach. Das Monitoring kann E-Mails
+deshalb auch über **Microsoft Graph** verschicken, Benachrichtigungen genauso wie den Monatsbericht. Unter
+**Einstellungen → Benachrichtigungen** wählst du dafür bei „Verschicken über“ **Microsoft 365**.
+
+| Zugang | Wofür | Was du brauchst |
+|---|---|---|
+| **App der Firma** | Firmen, auch gemeinsame Postfächer wie monitoring@firma.de | einmal die Anmeldung eines globalen Administrators |
+| **Mit einem Konto anmelden** | ein einzelnes Postfach, auch ein privates bei Outlook.com | App-Registrierung ohne Schlüssel, einmal anmelden mit einem Code |
+
+**Als Administrator anmelden:** Ein globaler Administrator meldet sich einmal mit einem Code bei Microsoft an. Das
+Monitoring legt dann in der Firma die App „PK95 Monitoring“ an, gibt ihr das Recht `Mail.Send` und erzeugt den geheimen
+Schlüssel für zwei Jahre. Die Anmeldung des Administrators wird nur dafür benutzt und nicht gespeichert. Geht etwas
+schief, wird die angefangene App wieder gelöscht.
+
+- Microsoft zeigt dabei den Namen **Microsoft Graph Command Line Tools**, Microsofts eigenes Werkzeug für
+  Administratoren. Wer die Zustimmung danach zurücknehmen will, löscht es in Entra ID unter „Unternehmensanwendungen“.
+- **Absender** ist das Postfach, das dort eingetragen ist. Es muss es geben. Mit einem Konto ist das Konto selbst der Absender.
+- Die App darf nur senden und keine E-Mails lesen. Unter „Gesendet“ liegen die Nachrichten nicht.
+- **30 und 7 Tage bevor der Schlüssel abläuft**, meldet sich das Monitoring, dazu steht es auf der Übersicht. „Noch
+  einmal anmelden“ gibt derselben App einen neuen. Bei einem Schlüssel, den du von Hand einträgst, kennt das Monitoring
+  das Datum nicht.
+- **Die Anmeldung mit einem Konto** hält, solange sie benutzt wird. Nach etwa 90 Tagen ohne E-Mail oder nach einem neuen
+  Passwort kann eine neue nötig sein. Für Alarme ist die App der Firma deshalb der bessere Weg.
+- Verbietet eine Firma die Anmeldung mit einem Code, bleibt „App-Registrierung von Hand“ im selben Formular.
+- Der Server muss `login.microsoftonline.com` und `graph.microsoft.com` erreichen (Port 443).
+
+**Nur ein Postfach:** Mit `Mail.Send` aus Entra ID darf die App mit **jedem** Postfach der Firma senden. Soll es nur eines
+sein, wähl vor dem Anmelden „Nur mit einem, das ich danach in Exchange freigebe“. Die App bekommt dann kein Recht in Entra
+ID, und du bekommst die Befehle fertig ausgefüllt. In der PowerShell, als Exchange-Administrator:
+
+```powershell
+Connect-ExchangeOnline
+New-ServicePrincipal -AppId <Anwendungs-ID> -ObjectId <Objekt-ID> -DisplayName "PK95 Monitoring"
+New-ManagementScope -Name "PK95 Monitoring" -RecipientRestrictionFilter "PrimarySmtpAddress -eq 'monitoring@firma.de'"
+New-ManagementRoleAssignment -App <Objekt-ID> -Role "Application Mail.Send" -CustomResourceScope "PK95 Monitoring"
+Test-ServicePrincipalAuthorization -Identity <Objekt-ID> -Resource monitoring@firma.de
+```
+
+Die Objekt-ID steht in Entra ID unter **Unternehmensanwendungen**, nicht bei der App-Registrierung. Bis eine Änderung
+wirkt, können Stunden vergehen. Mehr dazu bei [Microsoft](https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac).
 
 ## Abhängigkeiten zwischen Geräten
 

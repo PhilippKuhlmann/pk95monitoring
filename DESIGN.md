@@ -67,7 +67,7 @@ the overview for them. Shared types: `internal/model/model.go` (read it first �
 | `internal/fake/fakedocker` | simulated Docker Engine API (`/version`, `/info`, `/containers/json`, inspect, stats; httptest) – used by tests |
 | `internal/fake/fakeopnsense` | simulated OPNsense REST API (httptest TLS, basic auth; gateways, IPsec, WireGuard, CARP, services, firmware, 403 per path) – used by tests and demo |
 | `internal/fake/fakeunifi` | simulated UniFi OS console (Dream Machine Pro with Network and Protect, httptest TLS) – used by tests and demo |
-| `internal/fake/fakegraph` | simulated Entra token endpoint + Microsoft Graph (tenant "Muster GmbH", httptest) – used by tests and demo |
+| `internal/fake/fakegraph` | simulated Entra token endpoint + Microsoft Graph (tenant "Muster GmbH", httptest); takes mails and lets an app for them be made (`mail.go`) – used by tests and demo |
 | `web/` | SPA without a build step: `index.html`, `status.html` and one script per page (`core.js` has the router, `helpers.js` the shared parts, `checks.js` and `charts.js` the checks and charts); `ui/` is an unchanged copy of the PK95 design (styles, behaviour, fonts, logos), `checks.css` and `app.css` hold only what it has no block for (classes `mo-…`). PK95 Monitoring Zentrale uses `helpers.js`, `checks.js`, `charts.js` and `checks.css` unchanged; what differs between the two is in `ckHost` (`core.js`) |
 | `deploy/updater.sh` | update helper on the Docker host (systemd path unit; see "Server update") |
 | `Dockerfile`, `docker-compose.yml` | image (linux/amd64, linux/arm64) with the server and the agent binaries for linux/amd64, linux/arm64, windows/amd64 |
@@ -749,7 +749,13 @@ rule exists, only the enabled rules decide (alerts no rule matches are not sent;
   (0 = none), escalate_mail_to, escalate_telegram, escalate_hook, quiet_start, quiet_end ("22:00"; empty = no
   quiet time; over midnight allowed), quiet_days (weekday the quiet time starts, 0 = Sunday; empty = every day),
   quiet_critical, digest, created, updated}`. Channels are only used when switched on in the notify settings
-  (SMTP, Telegram chat, webhook stay global).
+  (mail server or Microsoft 365, Telegram chat, webhook stay global).
+- Mails go out over SMTP or Microsoft Graph (`notify.Settings.mail_via` smtp | graph; `notify.Sender.Graph` → `core.sendGraph` → `internal/graph`, taken from PK95 DMS). `graph_sign_in`:
+  `app` (client credentials, `Mail.Send` as application permission, sender = `mail_from`) or `person` (device code, `/me`; the long token changes with each use and is kept in the
+  setting `graph.token` with the app it belongs to). `core.GraphSetup` lets an administrator sign in once with Microsoft's own app (device code, no refresh token) and makes the app, its
+  right and a secret for two years; half an app is removed again. `graph_account`, `graph_object`, `graph_expires`, `graph_limited` are only set by the server (`keepGraph`). A mail is sent as
+  JSON (HTML, inline pictures, files; at most about 4 MB) and does not stay in the sent items. The end of the secret: event with notification 30 and 7 days before (`graphKeyTick`),
+  `mail_key_ends` of `/api/overview`.
 - Each alert notification (open, worse, "Wieder OK") goes once to the union of the matching rules' targets
   (`target` dedups mail addresses). "Wieder OK" only to rules that sent the alert, also to its escalation targets. Per
   alert and rule the progress (`model.RuleProgress`: sent, held, held_ok, escalated, first, last) is stored with the
@@ -1204,7 +1210,7 @@ notify passwords/tokens, central token) are never sent back: they come as `""` p
 `"has_secret": true`-style flags (`proxmox.has_secret`, `snmp.has_community`, `snmp.has_auth_pass`,
 `snmp.has_priv_pass`, `nut.has_password`); on save or test an empty secret keeps the stored one only for the
 same destination (`core.sameTarget`: host and port of the device, `sameApp`: tenant and client ID for Microsoft
-365, `keepNotifySecrets`/`sameOrigin`: SMTP host and port, webhook and central URL origin), otherwise it must be
+365, `keepNotifySecrets`/`keepGraph`/`sameOrigin`: SMTP host and port, app for mails, webhook and central URL origin), otherwise it must be
 entered again. CSP: `default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors
 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`.
 
@@ -1469,6 +1475,8 @@ Authenticated:
   `threshold_profiles.N.name`, `threshold_profiles.N.thresholds.M.field`), at most 50; devices of a removed profile
   lose it (`threshold_profile` cleared). A device saved with an unknown profile → 422 `threshold_profile`.
 - `POST /api/settings/test {notify?}` → `{ok}` (unsaved form values; missing secrets from the store); `POST /api/settings/telegram/chats {token?}` → `{chats}`
+- Microsoft 365 for mails: `POST /api/settings/graph/setup {limited}` and `POST /api/settings/graph/signin {graph_tenant, graph_client}` → `{code, url, minutes}` to type in at Microsoft;
+  `GET /api/settings/graph/signin` → `{waiting | making | done, notify?}` (asked every 3 s, only by who began; 409 nothing to wait for or expired, 502 refused by Microsoft); `DELETE` signs the person out
 - `GET /api/tokens` → `{tokens:[{id, name, prefix, created, last_used}]}`; `POST /api/tokens {name}` → `{token, …}` (plain token only once); `DELETE /api/tokens/{id}`
 - `GET /api/users` → `{users:[{id, username, role, created, last_login, passkeys, totp, me}]}` (administrators only, as all of
   these); `POST /api/users {username, password, role}`, `PUT /api/users/{id} {role}`, `POST /api/users/{id}/password
@@ -1817,13 +1825,13 @@ but visitors can only look. The rules are those of the UI kit ("Demo mode" in PK
   "Drucken / PDF" prints a clean report (print CSS: no navigation, details of every device with problems).
 - Monthly report (`core/report_mail.go`, settings `report: {enabled, mail_to}`): from the 1st of a month at 06:00
   local time (checked hourly) the report of the previous month is mailed once (setting `report.last` = "YYYY-MM"; in the background, never two at a time)
-  with the SMTP settings of the notifications – also when mail notifications are off – to `report.mail_to` (empty
+  the way the notifications are (SMTP or Microsoft 365) – also when mail notifications are off – to `report.mail_to` (empty
   = `notify.mail_to`): facts (period, availability, devices, outages, impairments, notes), the devices with outages,
   impairments or notes,
   a CSV of all devices (semicolons, decimal commas, BOM). `GET /api/report/mail?month=YYYY-MM` shows the mail as a
-  page (default last month), `POST /api/report/send {month?}` sends it now (502 with the SMTP error; only
+  page (default last month), `POST /api/report/send {month?}` sends it now (502 with the error of the mail server; only
   the previous month sets `report.last`). Recipients the server refuses do not stop the mail (`notify.Rejected`, counts as
-  sent). Events "Monatsbericht verschickt" / "Monatsbericht nicht verschickt" / "Monatsbericht nicht an alle verschickt". Saving `enabled` needs SMTP host, sender and a
+  sent). Events "Monatsbericht verschickt" / "Monatsbericht nicht verschickt" / "Monatsbericht nicht an alle verschickt". Saving `enabled` needs a way to send (`notify.Settings.MailReady`) and a
   recipient.
 - Page `/screen` (`screenPage`): no menu, no session. A network map that is the only tile fills the screen, whatever the size of its tile; from top to bottom it scrolls when the whole picture would be too small to read (`netMapMore`). Lays the dashboard out in its usual size on a page as wide as the shape
   of the screen asks for (at least 960 px) and scales it to fit; one that would need more than 2200 px is laid out on

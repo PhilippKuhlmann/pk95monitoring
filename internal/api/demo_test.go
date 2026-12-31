@@ -23,6 +23,7 @@ import (
 	"pk95monitoring/internal/fake/fakegraph"
 	"pk95monitoring/internal/fake/fakepbs"
 	"pk95monitoring/internal/fake/fakeredfish"
+	"pk95monitoring/internal/graph"
 	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/netguard"
 	"pk95monitoring/internal/notify"
@@ -309,6 +310,9 @@ func TestDemoStaysInside(t *testing.T) {
 		if err := e.s.C.TestNotify(ctx, n); err == nil || !strings.Contains(err.Error(), netguard.ErrLocked.Error()) {
 			t.Errorf("notification %+v: %v", n, err)
 		}
+	}
+	if _, err := graph.New().BeginSetup(ctx); !errors.Is(err, netguard.ErrLocked) {
+		t.Errorf("sign-in at Microsoft: %v", err)
 	}
 	if _, err := snmp.Dial(ctx, "192.0.2.1", model.SNMPConfig{Version: "2c", Port: 161, Community: "public"}, time.Second); !errors.Is(err, netguard.ErrLocked) {
 		t.Errorf("snmp: %v", err)

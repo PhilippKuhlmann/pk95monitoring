@@ -24,6 +24,7 @@ import (
 	"pk95monitoring/internal/collect/snmp"
 	"pk95monitoring/internal/collect/unifi"
 	"pk95monitoring/internal/collect/veeam"
+	"pk95monitoring/internal/graph"
 	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/netscan"
 	"pk95monitoring/internal/notify"
@@ -253,6 +254,8 @@ type Overview struct {
 	Outlook  Outlook       `json:"outlook"`
 	// NotifyFailed: channels that cannot deliver at the moment, usually empty.
 	NotifyFailed []NotifyFailure `json:"notify_failed"`
+	// MailKeyEnds: the day the key for Microsoft 365 ends that mails are sent with, when it is soon ("" = it is not).
+	MailKeyEnds string `json:"mail_key_ends,omitempty"`
 }
 
 // Core is the engine. Fields are set by New; collectors may be replaced (demo, tests)
@@ -272,14 +275,20 @@ type Core struct {
 	UniFi    *unifi.Collector
 	OPNsense *opnsense.Collector
 
-	// Notify delivers a notification (default notify.Send); tests replace it.
+	// Graph sends mails over Microsoft 365; tests and the demo lead it to a simulation.
+	Graph *graph.Client
+	// Notify delivers a notification (default notify.Sender.Send); tests replace it.
 	Notify func(ctx context.Context, s notify.Settings, m notify.Message) error
-	// Mail sends a mail to the given addresses (default notify.SendMail, the monthly report); tests replace it.
+	// Mail sends a mail to the given addresses (default notify.Sender.SendMail, the monthly report); tests replace it.
 	Mail func(ctx context.Context, s notify.Settings, m notify.Message, to []string) error
 	// Now is the clock (default time.Now); tests replace it before use.
 	Now func() time.Time
 	// Scanner runs a network scan (default netscan.Scan); the demo and tests replace it.
 	Scanner func(ctx context.Context, o netscan.Options) []netscan.Host
+
+	graphMu      sync.Mutex   // guards graphWait
+	graphWait    *graphSignIn // who is about to sign in at Microsoft
+	graphTokenMu sync.Mutex   // guards the long token in the store
 
 	smu      sync.RWMutex // guards settings and enrollKey; may be taken while holding mu
 	settings Settings

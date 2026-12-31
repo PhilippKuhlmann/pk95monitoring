@@ -1,4 +1,4 @@
-// Package notify sends notifications by e-mail (SMTP), Telegram and to a webhook (ntfy, Gotify, generic JSON).
+// Package notify sends notifications by e-mail (SMTP or Microsoft 365), Telegram and to a webhook (ntfy, Gotify, generic JSON).
 package notify
 
 import (
@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"pk95monitoring/internal/collect/httpx"
+	"pk95monitoring/internal/graph"
 	"pk95monitoring/internal/netguard"
 )
 
@@ -32,6 +33,7 @@ type Settings struct {
 	MinSeverity string `json:"min_severity"` // info, warning, critical
 
 	MailEnabled bool   `json:"mail_enabled"`
+	MailVia     string `json:"mail_via"` // ViaSMTP or ViaGraph
 	SMTPHost    string `json:"smtp_host"`
 	SMTPPort    int    `json:"smtp_port"`
 	SMTPSec     string `json:"smtp_security"` // starttls, tls, none
@@ -42,6 +44,16 @@ type Settings struct {
 	// MailLinks shows the "Details ansehen" button in mails – only useful when the
 	// recipients can log in to the appliance (customers usually cannot).
 	MailLinks bool `json:"mail_links"`
+
+	// The way into Microsoft 365. What the server found out or made itself is never taken from a form.
+	GraphSignIn  string `json:"graph_sign_in"` // GraphApp or GraphPerson
+	GraphTenant  string `json:"graph_tenant"`
+	GraphClient  string `json:"graph_client"` // the id of the app at Microsoft
+	GraphSecret  string `json:"graph_secret,omitempty"`
+	GraphAccount string `json:"graph_account"` // who signed in, set by the server
+	GraphObject  string `json:"graph_object"`  // of an app the server has made itself, "" = a person made it
+	GraphExpires string `json:"graph_expires"` // the day its secret ends ("2028-12-31"), if we know it
+	GraphLimited bool   `json:"graph_limited"` // it has no right yet: that is given in Exchange, for one mailbox
 
 	HookEnabled bool   `json:"hook_enabled"`
 	HookKind    string `json:"hook_kind"` // ntfy, gotify, json
@@ -54,9 +66,30 @@ type Settings struct {
 	TelegramFiles   bool   `json:"telegram_files"` // screenshots and reports as photos/files
 }
 
+// Ways a mail goes out (Settings.MailVia) and into Microsoft 365 (Settings.GraphSignIn).
+const (
+	ViaSMTP     = "smtp"
+	ViaGraph    = "graph"
+	GraphApp    = "app"    // an app of the company, with a secret
+	GraphPerson = "person" // somebody signed in; the mails come from their mailbox
+)
+
+// GraphReady reports whether Microsoft 365 is connected.
+func (s Settings) GraphReady() bool {
+	return s.GraphTenant != "" && s.GraphClient != "" && (s.GraphSignIn == GraphPerson && s.GraphAccount != "" || s.GraphSignIn != GraphPerson && s.GraphSecret != "")
+}
+
+// MailReady reports whether mails can go out: there is a way and a sender.
+func (s Settings) MailReady() bool {
+	if s.MailVia == ViaGraph {
+		return s.GraphReady() && (s.GraphSignIn == GraphPerson || s.MailFrom != "")
+	}
+	return s.SMTPHost != "" && s.MailFrom != ""
+}
+
 // Defaults are the settings on first start.
 func Defaults() Settings {
-	return Settings{MinSeverity: "warning", SMTPPort: 587, SMTPSec: "starttls", HookKind: "ntfy", TelegramFiles: true}
+	return Settings{MinSeverity: "warning", MailVia: ViaSMTP, GraphSignIn: GraphApp, SMTPPort: 587, SMTPSec: "starttls", HookKind: "ntfy", TelegramFiles: true}
 }
 
 // Message is one notification.
@@ -123,6 +156,10 @@ func (s Settings) Channels() []string {
 func (s Settings) Channel(name string) Settings {
 	switch name {
 	case ChannelMail:
+		if s.MailVia == ViaGraph {
+			return Settings{MailEnabled: s.MailEnabled, MailVia: s.MailVia, GraphSignIn: s.GraphSignIn, GraphTenant: s.GraphTenant, GraphClient: s.GraphClient,
+				GraphSecret: s.GraphSecret, GraphAccount: s.GraphAccount, MailFrom: s.MailFrom, MailTo: s.MailTo}
+		}
 		return Settings{MailEnabled: s.MailEnabled, SMTPHost: s.SMTPHost, SMTPPort: s.SMTPPort, SMTPSec: s.SMTPSec,
 			SMTPUser: s.SMTPUser, SMTPPass: s.SMTPPass, MailFrom: s.MailFrom, MailTo: s.MailTo}
 	case ChannelHook:
@@ -163,15 +200,28 @@ const (
 	telegramTimeout = 2 * time.Minute // the message and its pictures
 )
 
+// Sender delivers messages. Graph sends a mail over Microsoft 365; without it only SMTP works.
+type Sender struct {
+	Graph func(ctx context.Context, s Settings, m graph.Mail) error
+}
+
+// Send is Sender.Send without Microsoft 365.
+func Send(ctx context.Context, s Settings, m Message) error { return Sender{}.Send(ctx, s, m) }
+
+// SendMail is Sender.SendMail without Microsoft 365.
+func SendMail(ctx context.Context, s Settings, m Message, to []string) error {
+	return Sender{}.SendMail(ctx, s, m, to)
+}
+
 // Send delivers the message to all enabled channels at the same time, so one that hangs does not
 // hold up the others, and joins their errors in the order of Channels (ChannelErrors).
-func Send(ctx context.Context, s Settings, m Message) error {
+func (x Sender) Send(ctx context.Context, s Settings, m Message) error {
 	channels := s.Channels()
 	errs := make([]error, len(channels))
 	var wg sync.WaitGroup
 	for i, ch := range channels {
 		wg.Go(func() {
-			if err := sendChannel(ctx, ch, s, m); err != nil {
+			if err := x.sendChannel(ctx, ch, s, m); err != nil {
 				errs[i] = &ChannelError{ch, err}
 			}
 		})
@@ -181,10 +231,10 @@ func Send(ctx context.Context, s Settings, m Message) error {
 }
 
 // sendChannel delivers the message over one channel within its own time limit.
-func sendChannel(ctx context.Context, channel string, s Settings, m Message) error {
+func (x Sender) sendChannel(ctx context.Context, channel string, s Settings, m Message) error {
 	switch channel {
 	case ChannelMail:
-		return SendMail(ctx, s, m, Recipients(s.MailTo)) // has its own limit
+		return x.SendMail(ctx, s, m, Recipients(s.MailTo)) // has its own limit
 	case ChannelHook:
 		ctx, cancel := context.WithTimeout(ctx, hookTimeout)
 		defer cancel()
@@ -229,19 +279,43 @@ func (e *Rejected) Error() string {
 
 func (e *Rejected) Unwrap() error { return e.Err }
 
-// SendMail sends m by e-mail to the given addresses with the SMTP settings of s (whether or
+// SendMail sends m by e-mail to the given addresses with the mail settings of s (whether or
 // not mail notifications are switched on). It ends with ctx, after mailTimeout at the latest.
 // When the server refuses some of the addresses, the others still get the mail and the error is
 // a *Rejected; every other error means that the mail was not delivered.
-func SendMail(ctx context.Context, s Settings, m Message, to []string) error {
+func (x Sender) SendMail(ctx context.Context, s Settings, m Message, to []string) error {
 	ctx, cancel := context.WithTimeout(ctx, mailTimeout)
 	defer cancel()
+	if s.MailVia == ViaGraph {
+		return x.sendGraph(ctx, s, m, to)
+	}
 	err := sendMail(ctx, s, m, to)
 	var rejected *Rejected
 	if err != nil && ctx.Err() != nil && !errors.As(err, &rejected) {
 		return fmt.Errorf("Der Mailserver hat nicht rechtzeitig geantwortet: %w", ctx.Err())
 	}
 	return err
+}
+
+// sendGraph hands the mail to Microsoft 365: the same HTML and files as over SMTP. Exchange makes the text version itself.
+func (x Sender) sendGraph(ctx context.Context, s Settings, m Message, to []string) error {
+	if x.Graph == nil {
+		return errors.New("Der Versand über Microsoft 365 ist hier nicht möglich")
+	}
+	if !s.GraphReady() {
+		return errors.New("Zuerst Microsoft 365 verbinden")
+	}
+	if !s.MailReady() || len(to) == 0 {
+		return errors.New("Absender und Empfänger angeben")
+	}
+	if !s.MailLinks {
+		m.URL = "" // as in BuildMail
+	}
+	out := graph.Mail{To: to, Subject: Subject(m), HTML: HTML(m)}
+	for _, a := range m.Attachments {
+		out.Files = append(out.Files, graph.File{Name: a.Name, Type: a.ContentType, ID: a.ContentID, Data: a.Data})
+	}
+	return x.Graph(ctx, s, out)
 }
 
 func sendMail(ctx context.Context, s Settings, m Message, to []string) error {

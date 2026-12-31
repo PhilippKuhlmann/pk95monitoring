@@ -22,6 +22,10 @@ body:not([data-role="admin"]) #page a:not(.pk-btn):is([href^="/settings"], [href
 .mo-bell .pk-count { position: absolute; top: 0; right: -4px; }
 .mo-bell .mo-count--yellow { background: var(--pk-yellow-bg); color: var(--pk-yellow-ink); }
 
+/* ---- mails over Microsoft 365 ---- */
+.mo-code { display: block; margin: 6px 0; color: var(--pk-ink); font-size: 26px; font-weight: 600; letter-spacing: .12em; }
+.mo-graph .pk-command { min-width: 0; }
+
 /* ---- events ---- */
 .mo-clamp, .pk-table small.mo-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 [data-ev-open] .pk-icon { transition: transform .15s; }

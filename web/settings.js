@@ -775,11 +775,15 @@ PAGES["/settings"] = async (el, token) => {
           </div>
           <div class="pk-stack"><h3 class="pk-panel__title">E-Mail</h3><div class="pk-form">
             ${field({ name: "mail_enabled", label: "Per E-Mail", type: "checkbox", value: n.mail_enabled, wide: true })}
+            ${field({ name: "mail_via", label: "Verschicken über", type: "select", value: n.mail_via || "smtp", options: [["smtp", "Mailserver (SMTP)"], ["graph", "Microsoft 365"]], wide: true })}
+            <div class="pk-form pk-form__wide" data-via="smtp">
             ${field({ name: "smtp_host", label: "SMTP-Server", value: n.smtp_host, mono: true, placeholder: "smtp.example.org" })}
             ${field({ name: "smtp_port", label: "Port", type: "number", value: n.smtp_port || 587 })}
             ${field({ name: "smtp_security", label: "Verschlüsselung", type: "select", value: n.smtp_security || "starttls", options: [["starttls", "STARTTLS (587)"], ["tls", "TLS (465)"], ["none", "keine"]] })}
             ${field({ name: "smtp_user", label: "Benutzer", value: n.smtp_user })}
             ${field({ name: "smtp_password", label: "Passwort", type: "password", placeholder: has("smtp_password") ? "unverändert (gleicher Server und Port)" : "" })}
+            </div>
+            <div class="pk-form__wide pk-stack mo-graph" data-via="graph" data-graph>${graphHTML(n)}</div>
             ${field({ name: "mail_from", label: "Absender", value: n.mail_from, placeholder: "monitoring@example.org" })}
             ${field({ name: "mail_to", label: "Empfänger", value: n.mail_to, placeholder: "ich@example.org, …", wide: true })}
             ${field({ name: "mail_links", label: "Knopf „Im Monitoring ansehen“ in Mails", type: "checkbox", value: n.mail_links, wide: true, hint: "Nur einschalten, wenn die Empfänger sich hier anmelden können." })}
@@ -911,8 +915,9 @@ PAGES["/settings"] = async (el, token) => {
 
   // Benachrichtigungen
   const nf = qs("[data-notify]", el);
-  const nv = () => { const v = formValues(nf); delete v.tg_pick; v.smtp_port = Number(v.smtp_port) || 587; return { notify: v }; };
-  nf.onsubmit = async (e) => { e.preventDefault(); try { showErrors(nf, null); await busy(qs('button[type="submit"]', nf), () => PUT("/api/settings", nv())); saved(nf); toast("Gespeichert."); } catch (err) { showErrors(nf, stripErr(err, "notify")); } };
+  const nv = () => { const v = formValues(nf); delete v.tg_pick; delete v.graph_want; v.smtp_port = Number(v.smtp_port) || 587; return { notify: v }; };
+  const drawGraph = bindMail(nf, n);
+  nf.onsubmit = async (e) => { e.preventDefault(); try { showErrors(nf, null); const r = await busy(qs('button[type="submit"]', nf), () => PUT("/api/settings", nv())); saved(nf); if (r && r.notify) drawGraph(r.notify); toast("Gespeichert."); } catch (err) { showErrors(nf, stripErr(err, "notify")); } };
   const tgBtn = qs('[data-fbtn="telegram_chat"]', el), tgBox = qs("[data-tg-chats]", el);
   tgBtn.onclick = () => run(tgBtn, async () => {
     showErrors(nf, null);

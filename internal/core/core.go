@@ -27,6 +27,7 @@ import (
 	"pk95monitoring/internal/collect/snmp"
 	"pk95monitoring/internal/collect/unifi"
 	"pk95monitoring/internal/collect/veeam"
+	"pk95monitoring/internal/graph"
 	"pk95monitoring/internal/model"
 	"pk95monitoring/internal/netscan"
 	"pk95monitoring/internal/notify"
@@ -84,13 +85,15 @@ func New(st *store.Store, opt Options) (*Core, error) {
 		Agents:  agentdist.NewCatalog(opt.AgentDir, opt.Version),
 		Proxmox: proxmox.New(), SNMP: snmp.New(), NUT: nut.New(), Veeam: veeam.New(), PBS: pbs.New(), Redfish: redfish.New(), M365: m365.New(), UniFi: unifi.New(), OPNsense: opnsense.New(),
 		notifyFail: map[string]NotifyFailure{},
-		Notify:     notify.Send, Mail: notify.SendMail, Now: time.Now, Scanner: netscan.Scan,
+		Graph:      graph.New(), Now: time.Now, Scanner: netscan.Scan,
 		devices: map[string]model.Device{}, rt: map[string]*devState{}, open: map[string]*openAlert{},
 		windows: map[string]MaintWindow{}, winActive: map[string]int64{},
 		nrules: map[string]NotifyRule{}, digests: map[string]int64{},
 		outbox: map[string]*outItem{}, unclosed: map[int64]int64{},
 		wake: make(chan struct{}, 1), tm: defaultTimings(),
 	}
+	mails := notify.Sender{Graph: c.sendGraph}
+	c.Notify, c.Mail = mails.Send, mails.SendMail
 	c.settings = DefaultSettings()
 	if err := st.GetSetting(keySettings, &c.settings); err != nil {
 		return nil, fmt.Errorf("settings: %w", err)
@@ -288,6 +291,7 @@ func (c *Core) Run(ctx context.Context) {
 		case <-prune.C:
 			c.prune()
 			c.maybeMonthlyReport()
+			c.graphKeyTick()
 		case <-persist.C:
 			c.persist(false)
 		}
@@ -433,25 +437,15 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 	if !slices.Contains([]string{"starttls", "tls", "none"}, n.SMTPSec) {
 		errs["notify.smtp_security"] = "Ungültige Verschlüsselung."
 	}
-	if n.MailEnabled {
-		if n.SMTPHost == "" {
-			errs["notify.smtp_host"] = "SMTP-Server angeben."
-		}
-		if n.MailFrom == "" {
-			errs["notify.mail_from"] = "Absender angeben."
-		} else if !notify.ValidAddress(n.MailFrom) {
-			errs["notify.mail_from"] = "Keine gültige Mailadresse."
-		}
-		if n.MailTo == "" {
-			errs["notify.mail_to"] = "Mindestens einen Empfänger angeben."
-		}
-		for _, a := range notify.Recipients(n.MailTo) {
-			if !notify.ValidAddress(a) {
-				errs["notify.mail_to"] = "Keine gültige Mailadresse: " + a
-				break
-			}
-		}
+	if n.MailVia == "" {
+		n.MailVia = notify.ViaSMTP
 	}
+	if n.GraphSignIn == "" {
+		n.GraphSignIn = notify.GraphApp
+	}
+	old := c.Settings()
+	keepNotifySecrets(n, old.Notify)
+	validateMail(n, errs)
 	if n.HookKind == "" {
 		n.HookKind = "ntfy"
 	}
@@ -461,8 +455,6 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 	if n.HookEnabled && !validHTTPURL(n.HookURL) {
 		errs["notify.hook_url"] = "Adresse mit http:// oder https:// angeben."
 	}
-	old := c.Settings()
-	keepNotifySecrets(n, old.Notify)
 	if n.TelegramEnabled {
 		if !notify.ValidTelegramToken(n.TelegramToken) {
 			errs["notify.telegram_token"] = "Bot-Token im Format 123456:ABC… angeben."
@@ -548,6 +540,11 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 		}
 	}
 	c.forgetFailures(old.Notify, s.Notify)
+	if old.Notify.GraphAccount != "" && s.Notify.GraphAccount == "" { // what somebody signed in for is not there any more
+		if err := c.setGraphToken(graphToken{}); err != nil {
+			return nil, err
+		}
+	}
 	if s.Central != old.Central {
 		c.centralReset.Store(true) // push soon with the new settings, not after the old interval
 	}
@@ -646,13 +643,14 @@ func (c *Core) RotateEnrollKey() (string, error) {
 }
 
 // keepNotifySecrets fills empty secrets of n from the stored settings, but only for the
-// destination they were stored for (SMTP server and port, origin of the webhook): the API
+// destination they were stored for (SMTP server and port, app at Microsoft, origin of the webhook): the API
 // never shows them, and a changed destination must not receive them. The Telegram token
 // always goes to the Telegram API.
 func keepNotifySecrets(n *notify.Settings, old notify.Settings) {
 	if n.SMTPPass == "" && strings.EqualFold(strings.TrimSpace(n.SMTPHost), strings.TrimSpace(old.SMTPHost)) && n.SMTPPort == old.SMTPPort {
 		n.SMTPPass = old.SMTPPass
 	}
+	keepGraph(n, old)
 	if n.HookToken == "" && sameOrigin(old.HookURL, n.HookURL) {
 		n.HookToken = old.HookToken
 	}

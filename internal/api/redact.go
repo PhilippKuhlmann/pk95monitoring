@@ -160,16 +160,18 @@ func (d deviceOut) withoutAccess() deviceOut {
 type notifyOut struct {
 	notify.Settings
 	SMTPPass         string `json:"smtp_password"`
+	GraphSecret      string `json:"graph_secret"`
 	HookToken        string `json:"hook_token"`
 	TelegramToken    string `json:"telegram_token"`
 	HasSMTPPassword  bool   `json:"has_smtp_password"`
+	HasGraphSecret   bool   `json:"has_graph_secret"`
 	HasHookToken     bool   `json:"has_hook_token"`
 	HasTelegramToken bool   `json:"has_telegram_token"`
 }
 
 func redactNotify(n notify.Settings) notifyOut {
-	out := notifyOut{Settings: n, HasSMTPPassword: n.SMTPPass != "", HasHookToken: n.HookToken != "", HasTelegramToken: n.TelegramToken != ""}
-	out.Settings.SMTPPass, out.Settings.HookToken, out.Settings.TelegramToken = "", "", ""
+	out := notifyOut{Settings: n, HasSMTPPassword: n.SMTPPass != "", HasGraphSecret: n.GraphSecret != "", HasHookToken: n.HookToken != "", HasTelegramToken: n.TelegramToken != ""}
+	out.Settings.SMTPPass, out.Settings.GraphSecret, out.Settings.HookToken, out.Settings.TelegramToken = "", "", "", ""
 	return out
 }
 

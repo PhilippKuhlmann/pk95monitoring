@@ -57,7 +57,7 @@ function outlookRow(o) {
 function ovFrame(r) {
   const t = r.totals || {}, failed = r.notify_failed || [], lastPoll = (r.devices || []).reduce((a, d) => Math.max(a, d.last_poll || 0), 0);
   const notice = failed.length ? callout("red", `Benachrichtigungen kommen nicht an: ${failed.map((f) => f.channel).join(", ")}`,
-    failed.map((f) => `${failed.length > 1 ? `<b>${esc(f.channel)}</b> ` : ""}Seit ${esc(fmtTime(f.since))}: ${esc(f.error)}`).join("<br>"), `<a class="pk-btn pk-btn--plain pk-btn--small" href="/settings#notify" data-go>Einstellungen prüfen</a>`) : "";
+    failed.map((f) => `${failed.length > 1 ? `<b>${esc(f.channel)}</b> ` : ""}Seit ${esc(fmtTime(f.since))}: ${esc(f.error)}`).join("<br>"), `<a class="pk-btn pk-btn--plain pk-btn--small" href="/settings#notify" data-go>Einstellungen prüfen</a>`) : r.mail_key_ends ? callout("yellow", "Der Schlüssel für E-Mails über Microsoft 365 läuft ab", `Er gilt bis zum ${esc(graphDay(r.mail_key_ends))}. Danach kommt keine E-Mail mehr an.`, `<a class="pk-btn pk-btn--plain pk-btn--small" href="/settings#notify" data-go>Neuen Schlüssel holen</a>`) : "";
   const noData = int(t.devices) - int(t.online) - int(t.devices_offline) - int(t.maintenance);
   const more = [
     noData > 0 ? `<span data-pk-tip="Noch nicht abgefragt oder noch keine Meldung seit dem Start">${plural(noData, "Gerät", "Geräte")} ohne Daten</span>` : "",
