@@ -25,7 +25,9 @@ LABEL org.opencontainers.image.title="PK95 Monitoring AI add-on" \
 	org.opencontainers.image.description="KI-Zusatz für PK95 Monitoring: lässt Auffälligkeiten über die Hetzner Inference API erklären" \
 	org.opencontainers.image.source="https://github.com/PhilippKuhlmann/pk95monitoring" \
 	org.opencontainers.image.version="${VERSION}"
-RUN apk add --no-cache ca-certificates
+# Packages fixed since the base image was made. ARG VERSION above makes every release run this anew: without it the
+# build cache would keep the packages of the first build.
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates
 COPY --from=build /out/pk95ai /usr/local/bin/pk95ai
 # It keeps nothing and listens on nothing.
 USER 10001:10001
